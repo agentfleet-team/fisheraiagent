@@ -1,5 +1,17 @@
 # Deploy the transcript service on AWS
 
+> **This is a minimal self-host example, not the hosted AgentFleet
+> deployment.** The hosted service is deployed by the owner steps
+> `fisheraiagent-aws` (image) and `faiservice` (task definition and tunnel
+> ingress) and differs from this recipe: one task with five containers (`app`
+> on 8080, `bot`, `digest` on 8081, `voice` on 8082 and a `cloudflared`
+> sidecar), no load balancer (a Cloudflare Tunnel reaches the task), and its
+> `app` container has no `SERVICE_TOKEN` and no `SESSION_SECRET`, so the
+> public page stays open. This recipe runs only the `app` container behind an
+> ALB. The digest and voice tools are not part of it: run them the same way
+> with `command: ["dist/digest/server.js"]` or `["dist/voice/server.js"]` and
+> their own `PORT`.
+
 A generic recipe for running the HTTP service (with the web page, the job
 API and optional sign-in) as one container on ECS Fargate behind an HTTPS
 load balancer. Fill in your own account values wherever you see a
@@ -59,7 +71,8 @@ port 8080.
 aws ecr create-repository --repository-name <ecr-repo> --region <aws-region>
 aws ecr get-login-password --region <aws-region> \
   | docker login --username AWS --password-stdin <aws-account-id>.dkr.ecr.<aws-region>.amazonaws.com
-docker build -t <ecr-repo>:<image-tag> .
+docker build --build-arg APP_VERSION=<image-tag> --build-arg APP_COMMIT=<full-sha> \
+  -t <ecr-repo>:<image-tag> .
 docker tag <ecr-repo>:<image-tag> <aws-account-id>.dkr.ecr.<aws-region>.amazonaws.com/<ecr-repo>:<image-tag>
 docker push <aws-account-id>.dkr.ecr.<aws-region>.amazonaws.com/<ecr-repo>:<image-tag>
 ```
@@ -111,7 +124,18 @@ secret's ARN — attach an inline policy to `<execution-role-arn>`'s role.
 Copy `task-definition.template.json` next to this file, replace every
 `<placeholder>` (`<aws-account-id>`, `<aws-region>`, `<ecr-repo>`,
 `<image-tag>`, `<secret-name>`'s ARN, `<execution-role-arn>`, your domain in
-`OIDC_REDIRECT_URI`), then:
+`OIDC_REDIRECT_URI`).
+
+The template puts `SERVICE_TOKEN` on the `app` container, as the "Keep
+`SERVICE_TOKEN` set" note below advises. With it set, every `/v1` request
+needs `Authorization: Bearer <service-token>`, and the web page does not send
+one, so the page cannot submit a job. For a public page, delete the
+`SERVICE_TOKEN` entry from `secrets` (the hosted service does) and keep the
+per-client limits; for a private API, keep it and call `/v1` with the bearer.
+The `CAPTIONS_READER_*` entries are optional: delete them and the read stays
+off.
+
+Then:
 
 ```bash
 aws logs create-log-group --log-group-name /ecs/<service-name> --region <aws-region>
@@ -155,7 +179,8 @@ client, or sign-in is rejected at the provider.
   sign-in endpoints. The Discord bot is a separate process and is not part
   of this recipe.
 - Keep `SERVICE_TOKEN` set if the API is exposed beyond the web page: the
-  `/v1` endpoints otherwise accept any caller's jobs.
+  `/v1` endpoints otherwise accept any caller's jobs. The web page then
+  needs a bearer it does not send (see step 4); choose one of the two modes.
 - Without `SERVICE_TOKEN` the anonymous job API applies per-client limits
   (`MAX_CONCURRENT_JOBS_PER_CLIENT`, `MAX_JOBS_PER_HOUR_PER_CLIENT`; see the
   main README). Clients are keyed on `CF-Connecting-IP` only when the

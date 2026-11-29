@@ -7,18 +7,62 @@ git tags on `main`.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 ### Added
+
+- Digest tool (`dist/digest/server.js`, port 8081): N transcripts and their
+  video metadata in, one episode script out for a named profile, over the
+  same job API as the transcript tool. First profile `podcast-zh-tw-10min`
+  with a length band of 2,400-2,850 characters, up to two repair calls, a
+  concrete length target with a per-section budget, and a fit step that cuts
+  an overlong draft by whole sentences (agentfleet-team/fisheraiagent#83,
+  PR #88; band PRs #95, #105; budget and fit PRs #111, #113). It is deployed at https://digest.agentfleet.team.
+- Voice tool (`dist/voice/server.js`, port 8082): episode script sections in,
+  one zh-TW MP3 and one time mark per sentence out (Edge TTS), with a duration
+  check, over the same job API (agentfleet-team/fisheraiagent#84, PR #94;
+  render spike PR #82). It is deployed at https://voice.agentfleet.team.
+- Podcast-night router (`apps/podcast-night`, a Cloudflare Worker cron):
+  runs the morning-podcast night across the transcript, digest and voice
+  tools. It mints narrow GitHub App tokens for its repository access
+  (agentfleet-team/fisheraiagent#97, PR #101; tokens PR #115,
+  fisherivco/allen-ai-os#1974).
+- A tenant may fix an episode's `opening_line` and `closing_line` in its
+  `digest` block (each at most 200 characters)
+  (agentfleet-team/fisheraiagent#106, PR #109).
+- `EpisodeRequest` and `VoiceRequest` take an optional `tenant` slug. A
+  named tenant resolves only when the bearer also passes that tenant's
+  caller check; an unknown or unauthorized id is `403 tenant_forbidden`.
+  A `google-drive` destination may carry `folders.digest` and
+  `folders.voice` (agentfleet-team/fisheraiagent#112, PR #114).
+- Per-tenant captions policy `captions`: `manual`, `manual-or-auto` or
+  `off`; an unknown value fails the config load. `manual-or-auto` accepts an
+  auto track with zero Gemini calls (agentfleet-team/fisheraiagent#69,
+  PR #93).
+- The digest and voice servers save to the tenant's Google Drive folder when a
+  `GOOGLE_*` credential is set: `<date>-script.md` (digest) or
+  `<date>-episode.mp3` and `<date>-marks.json` (voice), reported in `saved`
+  (agentfleet-team/fisheraiagent#99, PR #100).
+- `GOOGLE_OAUTH_JSON`: a Google user's OAuth refresh-token credential for a
+  consumer My Drive, where a service account has no storage quota
+  (fisherivco/allen-ai-os#1507, PR #56).
+- The tools directory page generator (`node tools-site/render.mjs`) builds
+  the page from the README Tools table (agentfleet-team/fisheraiagent#85,
+  PR #91). The page is not published yet.
+- Markdown transcripts: a Drive save and a Discord delivery render the
+  transcript as Markdown, and the file extension follows the tenant setting
+  (fisherivco/allen-ai-os#1529, PR #57).
 
 - `transcribe captions <url-or-id> [--accept manual|manual-or-auto]
   [--receipt <file>]` prints a Transcript from the caption track alone, with
   no Gemini call and no key. Exit 0 found, 3 no acceptable track, 1 read
   failed (`captions_unavailable reason=<r>` on stderr). See README "Captions
-  only" (agentfleet-team/fisheraiagent#89).
+  only" (agentfleet-team/fisheraiagent#89, PR #90).
 - Caption reader tool (`dist/caption-reader.js`, compose service
   `caption-reader`, profile `caption-reader`): the caption reader behind
   `GET /v1/captions/{videoId}` with a bearer token, a concurrency cap and
   one JSONL receipt per request, for the Mac mini. See README "Caption
-  reader (Mac mini)" (agentfleet-team/fisheraiagent#78).
+  reader (Mac mini)" (agentfleet-team/fisheraiagent#78, PR #86).
 - The caption read can run remotely: `CAPTIONS_READER_URL` (https only,
   with `CAPTIONS_READER_TOKEN` as the bearer credential) points the
   service at a caption-reader tool over HTTP — on the hosted instance,
@@ -32,7 +76,7 @@ git tags on `main`.
   A remote read that times out, is unreachable, refuses or answers badly
   falls back to Gemini with the mapped reason; the adapter never throws,
   never retries and never logs a credential. `captions_read` gains
-  `origin=remote|local` (agentfleet-team/fisheraiagent#80).
+  `origin=remote|local` (agentfleet-team/fisheraiagent#80, PR #87).
 - Transcription reads the video's caption tracks before any Gemini call:
   a manual track in the spoken language becomes the timed transcript with
   zero Gemini calls (InnerTube `player` with the ANDROID client, plain
@@ -44,7 +88,7 @@ git tags on `main`.
   format version is bumped once and caption results are never cached. The
   CLI, the HTTP service and the MCP server all wire the reader; each job
   logs `captions_read` and `source_chosen`
-  (agentfleet-team/fisheraiagent#68).
+  (agentfleet-team/fisheraiagent#68, PR #76).
 - The Discord bot gains a tenant listener mode: when `TENANT_CALLER_TOKEN`,
   `TENANT_GUILD_ID` and `TENANT_CHANNEL_IDS` are set, the bot takes its
   enabled channels from configuration — no slash commands, no per-guild key,
@@ -53,7 +97,7 @@ git tags on `main`.
   parent channel) and `deliver_to` (the message's channel or thread). The
   service owns the transcript, the save and the delivery; the listener
   sends no replies and adds no reactions. BYOK mode is unchanged
-  (fisherivco/allen-ai-os#1539).
+  (fisherivco/allen-ai-os#1539, PR #60).
 - A tenant may hold a Discord delivery credential: the tenants document
   gains an optional `discord_delivery` block naming `token_env`, the
   environment variable that carries a dedicated file-deliverer bot token.
@@ -67,14 +111,35 @@ git tags on `main`.
   `delivery` (`sent` with the message id, or `failed` with a fixed code);
   the Drive save is unchanged, and the token reaches only
   https://discord.com with redirects never followed and is never logged
-  (fisherivco/allen-ai-os#1506).
+  (fisherivco/allen-ai-os#1506, PR #55).
 - A tenant may hold its own Gemini key: the tenants document gains an
   optional `gemini_key_env` naming an environment variable that carries the
   key. A `POST /v1/jobs` without `X-Gemini-Key`, from a caller whose bearer
   token passes that tenant's caller check, is transcribed with the tenant
   key. Bring-your-own-key requests are unchanged, a failed caller check
   never falls back to the tenant key, and the key never reaches logs, job
-  views or errors (fisherivco/allen-ai-os#1511).
+  views or errors (fisherivco/allen-ai-os#1511, PR #54).
+
+### Changed
+
+- The service's `POST /v1/jobs` accepts a body `tenant` field, and the
+  podcast-night router sends `tenants[mode]` (agentfleet-team/fisheraiagent#116,
+  PR #117).
+- The web page is redesigned on the AgentFleet brand (navy ground, ivory
+  text, one coral action, timestamp gutter); markup ids and behavior are
+  unchanged. CI runs a mechanical design check and fails on findings
+  (agentfleet-team/fisheraiagent#62, PRs #63, #64).
+- A caption read is off by default and no longer always local; see "Added"
+  for `CAPTIONS_READER_URL` and `CAPTIONS_READ=local` (PR #87).
+- Digest logs each failed check as `digest_check_failed` with its problem
+  list and no transcript text (agentfleet-team/fisheraiagent#104, PR #105).
+
+### Fixed
+
+- A Drive save no longer fails after a successful write: the link is built
+  from the validated file id, an update renames the file in the same
+  request, and a failed save logs the HTTP status and Google's reason
+  identifier (fisherivco/allen-ai-os#1534, PRs #58, #59).
 
 ## [0.1.1] - 2026-11-23
 
@@ -138,6 +203,7 @@ as a public page (bring your own Gemini key).
   `--build-arg APP_COMMIT=<sha>`; release images should set both so the
   deployed build reports its identity (#46).
 
-[Unreleased]: https://github.com/agentfleet-team/fisheraiagent/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/agentfleet-team/fisheraiagent/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/agentfleet-team/fisheraiagent/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/agentfleet-team/fisheraiagent/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/agentfleet-team/fisheraiagent/releases/tag/v0.1.0
