@@ -47,6 +47,20 @@ jobs:
           sarif_file: impeccable.sarif
           category: impeccable
 
+  changelog:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: git diff "origin/${{ github.base_ref }}...HEAD" | node scripts/check-changelog.mjs --labels "${{ join(github.event.pull_request.labels.*.name, ',') }}"
+
   podcast-night:
     runs-on: ubuntu-latest
     permissions:

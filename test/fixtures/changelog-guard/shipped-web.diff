@@ -1,0 +1,7 @@
+diff --git a/web/index.html b/web/index.html
+index e112430..a0125f4 100644
+--- a/web/index.html
++++ b/web/index.html
+@@ -1 +1 @@
+-<html><body>v1</body></html>
++<html><body>v2</body></html>

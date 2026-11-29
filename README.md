@@ -370,7 +370,7 @@ GEMINI_API_KEY=<your Gemini API key> npm start -- https://youtu.be/hWe-j78vNpc
 
 Error codes (stderr, non-zero exit): `invalid_url`, `video_unavailable`, `missing_key`, `key_rejected`, `quota_exceeded`, `upstream_timeout`, `upstream_rejected`, `upstream_media_error`, `model_not_found`, `bad_model_output`.
 
-Develop: `npm test` runs the offline unit tests (no key, no network). `npm run test:web` runs the browser test (`npx playwright-core install chromium` once first). `.github/workflows/ci.yml` runs both on every push.
+Develop: `npm test` runs the offline unit tests (no key, no network). `npm run test:web` runs the browser test (`npx playwright-core install chromium` once first). `.github/workflows/ci.yml` runs both on every push. A pull request that changes shipped code (`src/`, `web/`, `apps/`, `Dockerfile`, `openapi.yaml`) must add a CHANGELOG `[Unreleased]` entry, unless it carries the `no-changelog` label; the `changelog` CI job enforces it.
 
 ## How the YouTube transcript tool works
 

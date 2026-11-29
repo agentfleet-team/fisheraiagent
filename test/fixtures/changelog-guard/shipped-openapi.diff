@@ -1,0 +1,7 @@
+diff --git a/openapi.yaml b/openapi.yaml
+index c3b8a27..384a86d 100644
+--- a/openapi.yaml
++++ b/openapi.yaml
+@@ -1 +1 @@
+-openapi: 3.1.0
++openapi: 3.2.0
