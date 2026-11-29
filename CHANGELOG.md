@@ -7,6 +7,15 @@ git tags on `main`.
 
 ## [Unreleased]
 
+### Added
+
+- Poster tool, stage 1a (`dist/poster/server.js`, port 8084, `web-poster/`): an
+  invite-only page with one input box. A brief and the member's brand text in,
+  one structured copy draft out, through Gemini, OpenAI or xAI with the
+  member's own key (agentfleet-team/fisheraiagent#141). The brand text and keys
+  stay in the browser; the service stores neither. The draft check refuses
+  numbers, links and names that the brief and brand text do not hold.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

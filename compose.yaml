@@ -51,6 +51,30 @@ services:
     volumes:
       - ${CACHE_DIR:-./transcript-cache}:/data/cache
 
+  # Poster tool (stage 1a): one input box, a copy draft out. Same image, own
+  # command. Needs the sign-in variables below and an invite list; every
+  # member brings their own Gemini, OpenAI or xAI key in the browser.
+  # See src/poster/README.md.
+  poster:
+    build: *build-args
+    command: ["dist/poster/server.js"]
+    ports:
+      - "${POSTER_PORT:-8084}:8084"
+    environment:
+      PORT: 8084
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      POSTER_INVITED_EMAILS: ${POSTER_INVITED_EMAILS:-}
+      # Model id per provider; pass through only when set (defaults in src/poster/config.ts).
+      POSTER_GEMINI_MODEL: ${POSTER_GEMINI_MODEL:-}
+      POSTER_OPENAI_MODEL: ${POSTER_OPENAI_MODEL:-}
+      POSTER_XAI_MODEL: ${POSTER_XAI_MODEL:-}
+    profiles: ['poster']
+    restart: unless-stopped
+
   # Discord bot: post a YouTube URL in an enabled channel, get the transcript
   # back in the same channel or thread. Needs DISCORD_TOKEN and
   # BOT_ENCRYPTION_KEY; talks only to the api service.

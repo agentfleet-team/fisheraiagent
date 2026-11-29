@@ -4,7 +4,7 @@ import type { ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ROOT = resolve(fileURLToPath(new URL('../web/', import.meta.url)));
+const DEFAULT_ROOT = resolve(fileURLToPath(new URL('../web/', import.meta.url)));
 
 const CONTENT_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -23,6 +23,9 @@ export interface WebAssetOptions {
   // The request carried ?v= — the URL names the build, so the response
   // may be cached long.
   versioned?: boolean;
+  // Directory to serve; the transcript page's web/ when omitted. The poster
+  // tool serves its own web-poster/.
+  root?: string;
 }
 
 // The page and every unversioned URL can drift a build behind after a
@@ -55,6 +58,7 @@ export async function serveWebAsset(
   options: WebAssetOptions = {},
 ): Promise<boolean> {
   if (method !== 'GET' && method !== 'HEAD') return false;
+  const ROOT = options.root === undefined ? DEFAULT_ROOT : resolve(options.root);
   let rel: string;
   try {
     rel = decodeURIComponent(pathname === '/' ? '/index.html' : pathname);
