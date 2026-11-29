@@ -59,9 +59,9 @@ services:
     build: *build-args
     command: ["dist/poster/server.js"]
     ports:
-      - "${POSTER_PORT:-8083}:8083"
+      - "${POSTER_PORT:-8084}:8084"
     environment:
-      PORT: 8083
+      PORT: 8084
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_ISSUER: ${OIDC_ISSUER:-}

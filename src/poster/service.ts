@@ -13,7 +13,7 @@ import {
 } from './contract.js';
 import { errorView, type PosterErrorCode } from './errors.js';
 import { CopyJobStore } from './jobs.js';
-import { consoleSink, type PosterLogSink } from './log.js';
+import { consoleSink, logLine, type PosterLogSink } from './log.js';
 import type { CopyModel } from './models.js';
 
 export interface PosterServiceOptions {
@@ -124,15 +124,22 @@ export function createPosterService(options: PosterServiceOptions): Server {
   }
 
   async function submit(req: IncomingMessage, res: ServerResponse, owner: string): Promise<void> {
+    // The validate node: no job_id exists yet, so its lines carry none.
+    const failValidate = (code: PosterErrorCode, provider?: Provider): void => {
+      logLine(sink, 'node_fail', { node: 'validate', code, ...(provider === undefined ? {} : { provider }) });
+    };
+    logLine(sink, 'node_start', { node: 'validate' });
     let body: unknown;
     try {
       body = await readJsonBody(req);
     } catch {
+      failValidate('invalid_request');
       sendError(res, 400, 'invalid_request');
       return;
     }
     const request = parseCopyRequest(body);
     if (request === undefined) {
+      failValidate('invalid_request');
       sendError(res, 400, 'invalid_request');
       return;
     }
@@ -144,14 +151,17 @@ export function createPosterService(options: PosterServiceOptions): Server {
       const value = (Array.isArray(raw) ? raw[0] : raw)?.trim() ?? '';
       if (provider === request.provider) apiKey = value;
       else if (raw !== undefined) {
+        failValidate('invalid_request', request.provider);
         sendError(res, 400, 'invalid_request');
         return;
       }
     }
     if (apiKey === '') {
+      failValidate('missing_key', request.provider);
       sendError(res, 400, 'missing_key');
       return;
     }
+    logLine(sink, 'node_end', { node: 'validate', provider: request.provider });
     const outcome = jobs.submit(owner, request, apiKey);
     if (outcome.kind === 'too_many_jobs') {
       sendError(res, 429, 'too_many_jobs');

@@ -204,7 +204,7 @@ test('config: invited e-mails are lowercased and split; sign-in settings are req
   };
   const config = loadPosterConfig(env);
   assert.equal(config.models.openai, 'custom-model');
-  assert.equal(config.port, 8083);
+  assert.equal(config.port, 8084);
 });
 
 // --- the service ------------------------------------------------------------
@@ -580,6 +580,126 @@ test('config: lists the stages and the three providers with their key headers', 
       ],
     );
     assertNoLeak(JSON.stringify(body), Object.values(KEYS), '/v1/config');
+  } finally {
+    await h.close();
+  }
+});
+
+// --- node logs ---------------------------------------------------------------
+
+interface NodeEvent {
+  event: string;
+  node?: string;
+  job_id?: string;
+  provider?: string;
+  code?: string;
+  attempt?: number;
+}
+
+const nodeEvents = (h: Harness): NodeEvent[] =>
+  h.logs.map((l) => JSON.parse(l) as NodeEvent).filter((e) => e.event.startsWith('node_'));
+const jobNodeEvents = (h: Harness, jobId: string): NodeEvent[] => nodeEvents(h).filter((e) => e.job_id === jobId);
+const trace = (events: NodeEvent[]): string[] => events.map((e) => `${e.node}:${e.event}:${e.attempt ?? ''}`);
+
+test('node logs: a done job logs start and end for validate, draft and check', async () => {
+  const h = await startService(['alice@example.com']);
+  try {
+    const cookie = await sessionFor(h, 'alice@example.com');
+    const submitted = await post(h, cookie);
+    const job = await poll(h, cookie, submitted.body.job_id);
+    assert.equal(job.status, 'done');
+    const events = nodeEvents(h);
+    // validate ran before the job existed, so its lines carry no job_id.
+    assert.deepEqual(
+      events.filter((e) => e.node === 'validate').map((e) => e.event),
+      ['node_start', 'node_end'],
+    );
+    assert.ok(!events.some((e) => e.node === 'validate' && e.job_id !== undefined));
+    assert.deepEqual(trace(jobNodeEvents(h, submitted.body.job_id)), [
+      'draft:node_start:0',
+      'draft:node_end:0',
+      'check:node_start:0',
+      'check:node_end:0',
+    ]);
+    assert.ok(!events.some((e) => e.event === 'node_fail'), 'unexpected node_fail');
+    // The node lines hold no key, brief or brand text; the check can fail.
+    const needles = [...Object.values(KEYS), BRIEF, 'Mossback Ceramics', SEED_BRAND];
+    assert.throws(() => assertNoLeak(`seeded ${KEYS.xai}`, needles, 'seeded node logs'));
+    assertNoLeak(JSON.stringify(events), needles, 'node logs');
+  } finally {
+    await h.close();
+  }
+});
+
+test('node logs: a refused request logs validate fail with its fixed code', async () => {
+  const h = await startService(['alice@example.com']);
+  try {
+    const cookie = await sessionFor(h, 'alice@example.com');
+    const bad = await post(h, cookie, { body: { brief: 'x' } });
+    assert.equal(bad.status, 400);
+    const missing = await fetch(`${h.base}/v1/copy-jobs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ brief: BRIEF, brand_text: BRAND, provider: 'xai' }),
+    });
+    assert.equal(missing.status, 400);
+    const events = nodeEvents(h);
+    assert.deepEqual(
+      events.filter((e) => e.node === 'validate' && e.event === 'node_fail').map((e) => `${e.code}:${e.provider ?? ''}`).sort(),
+      ['invalid_request:', 'missing_key:xai'],
+    );
+    assert.ok(!events.some((e) => e.node === 'validate' && e.event === 'node_end'));
+    assert.equal(h.calls.length, 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test('node logs: a provider failure logs draft fail with the fixed code', async () => {
+  const h = await startService(['alice@example.com']);
+  try {
+    const cookie = await sessionFor(h, 'alice@example.com');
+    const r = await post(h, cookie, { provider: 'openai', headers: { 'x-openai-key': 'SEED-NOT-THE-KEY-000' } });
+    const job = await poll(h, cookie, r.body.job_id);
+    assert.equal(job.error.code, 'key_rejected');
+    const mine = jobNodeEvents(h, r.body.job_id);
+    assert.deepEqual(trace(mine), ['draft:node_start:0', 'draft:node_fail:0']);
+    assert.equal(mine[1]?.code, 'key_rejected');
+    assert.ok(!mine.some((e) => e.node === 'check'));
+    assertNoLeak(JSON.stringify(nodeEvents(h)), ['SEED-NOT-THE-KEY-000', ...Object.values(KEYS)], 'node logs');
+  } finally {
+    await h.close();
+  }
+});
+
+test('node logs: a check failure logs the repair attempt and check fail with its code', async () => {
+  const h = await startService(['alice@example.com']);
+  try {
+    const cookie = await sessionFor(h, 'alice@example.com');
+    h.texts.gemini = [INVENTED, INVENTED];
+    const invented = await poll(h, cookie, (await post(h, cookie)).body.job_id);
+    assert.equal(invented.error.code, 'invented_fact');
+    const mine = jobNodeEvents(h, invented.job_id);
+    assert.deepEqual(trace(mine), [
+      'draft:node_start:0',
+      'draft:node_end:0',
+      'check:node_start:0',
+      'check:node_end:0',
+      'draft:node_start:1',
+      'draft:node_end:1',
+      'check:node_start:1',
+      'check:node_fail:1',
+    ]);
+    assert.equal(mine.at(-1)?.code, 'invented_fact');
+
+    h.texts.xai = ['garbage', 'garbage'];
+    const unreadable = await poll(h, cookie, (await post(h, cookie, { provider: 'xai' })).body.job_id);
+    assert.equal(unreadable.error.code, 'bad_model_output');
+    const last = jobNodeEvents(h, unreadable.job_id).at(-1);
+    assert.equal(last?.node, 'check');
+    assert.equal(last?.event, 'node_fail');
+    assert.equal(last?.code, 'bad_model_output');
+    assertNoLeak(JSON.stringify(nodeEvents(h)), ['Kyoto', 'mossback.example', ...Object.values(KEYS)], 'node logs');
   } finally {
     await h.close();
   }

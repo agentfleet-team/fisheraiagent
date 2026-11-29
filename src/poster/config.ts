@@ -39,7 +39,7 @@ export function loadPosterConfig(env: NodeJS.ProcessEnv = process.env): PosterCo
     if (value === '') throw new Error(`${name} is required`);
     return value;
   };
-  const port = Number((env.PORT ?? '8083').trim() || '8083');
+  const port = Number((env.PORT ?? '8084').trim() || '8084');
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT is not a valid port');
   const modelOf = (p: Provider): string => (env[MODEL_ENV[p]] ?? '').trim() || DEFAULT_MODELS[p];
   const models: Record<Provider, string> = { gemini: modelOf('gemini'), openai: modelOf('openai'), xai: modelOf('xai') };

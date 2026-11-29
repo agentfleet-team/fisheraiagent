@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { checkDraft } from './check.js';
 import type { CopyDraft, CopyRequest, Provider, Stage } from './contract.js';
-import { errorView, PosterError, posterCodeOf, type PosterErrorView } from './errors.js';
-import { logLine, type PosterLogSink } from './log.js';
+import { errorView, PosterError, posterCodeOf, type PosterErrorCode, type PosterErrorView } from './errors.js';
+import { logLine, type PosterLogFields, type PosterLogSink } from './log.js';
 import type { CopyModel } from './models.js';
 import { buildDraftPrompt, buildRepairPrompt, SYSTEM_PROMPT } from './prompt.js';
 
@@ -88,7 +88,7 @@ export class CopyJobStore {
     record.status = 'running';
     try {
       const model = this.deps.modelFactory(request.provider, apiKey);
-      record.result = await draftAndCheck(model, request);
+      record.result = await draftAndCheck(model, request, { job_id: id, provider: request.provider, sink: this.deps.logSink });
       record.status = 'done';
       logLine(this.deps.logSink, 'job_done', { job_id: id, provider: request.provider });
     } catch (err) {
@@ -113,17 +113,47 @@ export class CopyJobStore {
   }
 }
 
+interface NodeLogContext {
+  job_id: string;
+  provider: Provider;
+  sink: PosterLogSink;
+}
+
 // The draft node and the check node: one model call, then up to
-// MAX_REPAIR_CALLS repair calls that name the failed checks.
-async function draftAndCheck(model: CopyModel, request: CopyRequest): Promise<CopyDraft> {
+// MAX_REPAIR_CALLS repair calls that name the failed checks. Every model
+// call is a draft attempt and every checkDraft run a check attempt; each
+// logs node_start then node_end, or node_fail with the fixed code that
+// ends the job.
+async function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogContext): Promise<CopyDraft> {
   const sources = { brief: request.brief, brandText: request.brand_text };
-  let output = await model({ system: SYSTEM_PROMPT, prompt: buildDraftPrompt(request) });
-  for (let attempt = 0; ; attempt += 1) {
-    const checked = checkDraft(output, sources);
-    if (checked.ok) return checked.draft;
-    if (attempt >= MAX_REPAIR_CALLS) {
-      throw new PosterError(checked.kind === 'invented' ? 'invented_fact' : 'bad_model_output');
+  const draft = async (attempt: number, prompt: string): Promise<string> => {
+    const fields: PosterLogFields = { node: 'draft', job_id: ctx.job_id, provider: ctx.provider, attempt };
+    logLine(ctx.sink, 'node_start', fields);
+    try {
+      const out = await model({ system: SYSTEM_PROMPT, prompt });
+      logLine(ctx.sink, 'node_end', fields);
+      return out;
+    } catch (err) {
+      logLine(ctx.sink, 'node_fail', { ...fields, code: posterCodeOf(err) });
+      throw err;
     }
-    output = await model({ system: SYSTEM_PROMPT, prompt: buildRepairPrompt(request, output, checked.problems) });
+  };
+  let output = await draft(0, buildDraftPrompt(request));
+  for (let attempt = 0; ; attempt += 1) {
+    const fields: PosterLogFields = { node: 'check', job_id: ctx.job_id, provider: ctx.provider, attempt };
+    logLine(ctx.sink, 'node_start', fields);
+    const checked = checkDraft(output, sources);
+    if (checked.ok) {
+      logLine(ctx.sink, 'node_end', fields);
+      return checked.draft;
+    }
+    if (attempt >= MAX_REPAIR_CALLS) {
+      const code: PosterErrorCode = checked.kind === 'invented' ? 'invented_fact' : 'bad_model_output';
+      logLine(ctx.sink, 'node_fail', { ...fields, code });
+      throw new PosterError(code);
+    }
+    // The check ran and named problems; the repair call is the next attempt.
+    logLine(ctx.sink, 'node_end', fields);
+    output = await draft(attempt + 1, buildRepairPrompt(request, output, checked.problems));
   }
 }

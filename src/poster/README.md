@@ -28,6 +28,8 @@ Sign-in is Google OIDC through the same `auth.ts` module the transcript page use
 
 The check is a floor under the prompt rule "use only facts from the brief and the brand text". It does not catch an invented plain-word claim. It expects sentence case: a title-cased Latin headline with words absent from the sources is flagged and repaired.
 
+Each node writes one allowlisted log line: `node_start`, then `node_end`, or `node_fail` with the fixed `code` that ends the job. Fields are `node`, `provider`, `attempt` (a repair call is the next attempt) and `job_id` when one exists — validate runs before the job does, so its lines carry none. A failed check that names problems for a repair ends `node_end`; only the check that fails the job ends `node_fail`. No event carries free text, a key, a brief or brand text.
+
 ## Provider port
 
 `models.ts` holds one function per provider behind `CopyModel`. A failure throws a `PosterError` with a fixed code; upstream text never leaves the module. Model ids are configuration (`POSTER_GEMINI_MODEL`, `POSTER_OPENAI_MODEL`, `POSTER_XAI_MODEL`).
@@ -44,7 +46,7 @@ Tests run each adapter against its own fake (`test/fakes-poster.ts`). Each fake 
 
 | Variable | Required | Default | What it does |
 |---|---|---|---|
-| `PORT` | no | `8083` | Listen port. |
+| `PORT` | no | `8084` | Listen port. |
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`, `SESSION_SECRET` | yes | none | Google sign-in. Startup fails without them. The redirect URI is `https://poster.agentfleet.team/auth/callback`. |
 | `OIDC_ISSUER` | no | `https://accounts.google.com` | Sign-in provider. |
 | `POSTER_INVITED_EMAILS` | no | empty | Invited e-mail addresses. Empty means nobody can sign in. |
@@ -55,8 +57,8 @@ Tests run each adapter against its own fake (`test/fakes-poster.ts`). Each fake 
 
 For the dotfiles owner step (the orchestrator runs it after merge; this repository does not deploy):
 
-- Container: the image's `dist/poster/server.js` on port 8083, health check `GET /healthz`.
-- Ingress row: `poster.agentfleet.team` to `http://localhost:8083` on the shared tunnel `agentfleet-tools`, with its DNS record.
+- Container: the image's `dist/poster/server.js` on port 8084, health check `GET /healthz`.
+- Ingress row: `poster.agentfleet.team` to `http://localhost:8084` on the shared tunnel `agentfleet-tools`, with its DNS record.
 - Secrets in the task: `OIDC_CLIENT_SECRET`, `SESSION_SECRET`. Plain settings: `OIDC_CLIENT_ID`, `OIDC_REDIRECT_URI`, `POSTER_INVITED_EMAILS`.
 - Google console: the OAuth client needs `https://poster.agentfleet.team/auth/callback` as an authorized redirect URI.
 - No volume. The tool keeps no files.

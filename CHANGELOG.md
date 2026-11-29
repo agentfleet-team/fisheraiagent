@@ -9,7 +9,7 @@ git tags on `main`.
 
 ### Added
 
-- Poster tool, stage 1a (`dist/poster/server.js`, port 8083, `web-poster/`): an
+- Poster tool, stage 1a (`dist/poster/server.js`, port 8084, `web-poster/`): an
   invite-only page with one input box. A brief and the member's brand text in,
   one structured copy draft out, through Gemini, OpenAI or xAI with the
   member's own key (agentfleet-team/fisheraiagent#141). The brand text and keys
