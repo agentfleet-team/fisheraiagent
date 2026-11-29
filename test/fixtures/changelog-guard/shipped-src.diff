@@ -1,0 +1,7 @@
+diff --git a/src/service.ts b/src/service.ts
+index ad1d380..25dfdc4 100644
+--- a/src/service.ts
++++ b/src/service.ts
+@@ -1 +1 @@
+-export const x = 1;
++export const x = 2;

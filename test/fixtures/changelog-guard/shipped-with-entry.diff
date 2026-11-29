@@ -1,0 +1,22 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 9e068f4..18ce296 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,10 @@
+ 
+ ## [Unreleased]
+ 
++### Added
++
++- A changelog guard for shipped-code pull requests (agentfleet-team/fisheraiagent#120).
++
+ ## [0.2.0] - 2026-11-30
+ 
+ ### Added
+diff --git a/src/service.ts b/src/service.ts
+index ad1d380..25dfdc4 100644
+--- a/src/service.ts
++++ b/src/service.ts
+@@ -1 +1 @@
+-export const x = 1;
++export const x = 2;

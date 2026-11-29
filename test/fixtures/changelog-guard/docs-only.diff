@@ -1,0 +1,14 @@
+diff --git a/README.md b/README.md
+index 596c383..dc64b92 100644
+--- a/README.md
++++ b/README.md
+@@ -1 +1 @@
+-# readme v1
++# readme v2
+diff --git a/docs/usage.md b/docs/usage.md
+index ca851dc..46c0863 100644
+--- a/docs/usage.md
++++ b/docs/usage.md
+@@ -1 +1 @@
+-# usage v1
++# usage v2
