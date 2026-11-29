@@ -57,3 +57,12 @@ h1 { font-size: clamp(1.8rem, 5vw, 2.6rem); margin: 0 0 8px; }
 #settings-drawer h3 { margin: 24px 0 0; font-size: 1rem; }
 .hint { color: var(--ink-2); font-size: 0.9rem; }
 .drawer-actions { display: flex; gap: 8px; margin-top: 20px; flex-wrap: wrap; }
+.asset-preview { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.asset-preview img { width: 72px; height: 72px; object-fit: contain; background: var(--navy); border: 1px solid var(--navy-line); border-radius: 6px; }
+.image-controls { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--navy-line); }
+.image-controls button { margin-left: auto; }
+#poster { margin-top: 32px; padding: 24px; background: var(--navy-raised); border: 1px solid var(--navy-line); border-radius: 12px; }
+#poster h2 { margin: 0 0 12px; font-size: 1.4rem; }
+#poster-img { display: block; max-width: 100%; border-radius: 8px; }
+#poster .form-row { margin-top: 16px; }
+#poster .form-row button { margin-left: auto; }

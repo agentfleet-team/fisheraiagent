@@ -3,15 +3,19 @@ info:
   title: fisheraiagent poster
   version: 0.1.0
   description: |
-    Stage 1 of the poster tool: a brief and a brand text in, one structured
+    Stage 2a of the poster tool: a brief and a brand text in, one structured
     copy draft out; a revision request adds the previous version and a
-    comment and produces the next version. Sign-in is a Google session
-    cookie (`af_session`) for an invited e-mail address. Every input of a
-    copy job is explicit. The service stores neither the brand text nor the
-    API key: both live only in the running job, and the key is sent in the
-    header of the chosen provider. A request that carries the key header of
-    another provider is refused. Versions and approval live in the browser
-    for this stage; approval makes no call to this API.
+    comment and produces the next version; an image job takes the approved
+    copy plus optional logo and product photos and returns a poster PNG.
+    Sign-in is a Google session cookie (`af_session`) for an invited e-mail
+    address. Every input of a job is explicit. The service stores neither
+    the brand text, the assets nor the API key: they live only in the
+    running job, and the key is sent in the header of the chosen provider. A
+    request that carries the key header of another provider is refused.
+    Versions, approval and assets live in the browser; approval makes no
+    call to this API, but the image job must carry `approved_hash`, the
+    sha256 hex of the canonical Markdown the page approved — a copy that
+    does not hash to it is `unapproved_copy`.
 paths:
   /healthz:
     get:
@@ -94,6 +98,52 @@ paths:
         '401': { description: unauthorized, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
         '403': { description: not_invited, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
         '404': { description: not_found, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+  /v1/image-jobs:
+    post:
+      summary: Submit an image job for the approved copy (202, then poll).
+      description: |
+        The picture node draws the poster art with the image model
+        (Gemini `interactions` — `image/jpeg` output only, OpenAI or xAI
+        `images/generations` or `images/edits` when reference images are
+        present); the compose node renders the PNG with resvg: the logo
+        top-left with its alpha and no frame, the approved copy over the
+        lower part in `text_mode` `compose` (default); in `text_mode`
+        `model` the copy goes into the image prompt instead and no text is
+        composited. A missing logo or photos never blocks the job — the
+        result lists the gaps.
+      parameters:
+        - { name: x-gemini-key, in: header, required: false, description: 'Required when provider is gemini; refused for any other provider.', schema: { type: string } }
+        - { name: x-openai-key, in: header, required: false, description: 'Required when provider is openai; refused for any other provider.', schema: { type: string } }
+        - { name: x-xai-key, in: header, required: false, description: 'Required when provider is xai; refused for any other provider.', schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ImageJobRequest' }
+      responses:
+        '202':
+          description: Accepted.
+          content:
+            application/json:
+              schema: { type: object, required: [job_id], properties: { job_id: { type: string } } }
+        '400': { description: 'invalid_request (bad body, undecodable or mime-mismatched asset bytes, or a key header of another provider), unapproved_copy (the copy does not hash to approved_hash) or missing_key', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '401': { description: unauthorized, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '403': { description: not_invited, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '429': { description: 'too_many_jobs: two jobs of this member are already running', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+  /v1/image-jobs/{job_id}:
+    get:
+      summary: Poll an image job. Visible only to the member who submitted it.
+      parameters:
+        - { name: job_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: The job view.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImageJobView' }
+        '401': { description: unauthorized, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '403': { description: not_invited, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '404': { description: not_found, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
 components:
   schemas:
     Provider:
@@ -101,8 +151,51 @@ components:
       enum: [gemini, openai, xai]
     Stage:
       type: string
-      description: The page stage, for the future dynamic layout. `copy` once a draft exists, `approved` once the member picks a final version (a browser-side event).
-      enum: [empty, copy, approved]
+      description: The page stage. `copy` once a draft exists, `approved` once the member picks a final version (a browser-side event), `image` once a poster exists.
+      enum: [empty, copy, approved, image]
+    TextMode:
+      type: string
+      description: Who draws the poster text. `compose` (default) — code places the approved copy; `model` — the copy goes into the image prompt and the model draws it.
+      enum: [compose, model]
+    ImageAsset:
+      type: object
+      additionalProperties: false
+      required: [mime_type, data]
+      properties:
+        mime_type: { type: string, enum: [image/png, image/jpeg, image/webp] }
+        data: { type: string, format: byte, description: 'Base64 of the image bytes. The decoded bytes must match mime_type by magic number. Decoded caps: 1 MB for the logo, 4 MB per photo, at most 6 photos.' }
+    ImageJobRequest:
+      type: object
+      additionalProperties: false
+      required: [copy, approved_hash, brand_text, provider]
+      properties:
+        copy: { $ref: '#/components/schemas/CopyDraft' }
+        approved_hash: { type: string, pattern: '^[0-9a-f]{64}$', description: 'The sha256 hex of the canonical Markdown of the approved version. A copy that does not hash to it is unapproved_copy.' }
+        brief: { type: string, maxLength: 4000, description: 'Optional context for the picture prompt.' }
+        brand_text: { type: string, maxLength: 50000 }
+        provider: { $ref: '#/components/schemas/Provider' }
+        text_mode: { $ref: '#/components/schemas/TextMode' }
+        logo: { $ref: '#/components/schemas/ImageAsset' }
+        photos: { type: array, maxItems: 6, items: { $ref: '#/components/schemas/ImageAsset' } }
+    ImageJobResult:
+      type: object
+      required: [mime_type, png, width, height, gaps]
+      properties:
+        mime_type: { type: string, enum: [image/png] }
+        png: { type: string, format: byte, description: 'Base64 of the composed poster PNG.' }
+        width: { type: integer }
+        height: { type: integer }
+        gaps: { type: array, items: { type: string, enum: [logo, photos] }, description: 'Inputs the job ran without.' }
+    ImageJobView:
+      type: object
+      required: [job_id, status, stage, provider]
+      properties:
+        job_id: { type: string }
+        status: { type: string, enum: [queued, running, done, failed] }
+        stage: { $ref: '#/components/schemas/Stage' }
+        provider: { $ref: '#/components/schemas/Provider' }
+        result: { $ref: '#/components/schemas/ImageJobResult' }
+        error: { $ref: '#/components/schemas/Error' }
     CopyRequest:
       type: object
       additionalProperties: false
@@ -149,17 +242,19 @@ components:
         error: { $ref: '#/components/schemas/Error' }
     Config:
       type: object
-      required: [stages, providers, limits, commit]
+      required: [stages, text_modes, providers, limits, commit]
       properties:
         stages: { type: array, items: { $ref: '#/components/schemas/Stage' } }
+        text_modes: { type: array, items: { $ref: '#/components/schemas/TextMode' } }
         providers:
           type: array
           items:
             type: object
-            required: [id, model, key_header]
+            required: [id, model, image_model, key_header]
             properties:
               id: { $ref: '#/components/schemas/Provider' }
               model: { type: string }
+              image_model: { type: string }
               key_header: { type: string }
         limits:
           type: object
@@ -167,6 +262,9 @@ components:
             max_brief_chars: { type: integer }
             max_brand_text_chars: { type: integer }
             max_comment_chars: { type: integer }
+            max_logo_bytes: { type: integer }
+            max_photo_bytes: { type: integer }
+            max_photos: { type: integer }
         commit: { type: string }
     ErrorBody:
       type: object
@@ -194,5 +292,7 @@ components:
             - unauthorized
             - not_invited
             - not_found
+            - unapproved_copy
+            - compose_failed
             - internal_error
         message: { type: string }

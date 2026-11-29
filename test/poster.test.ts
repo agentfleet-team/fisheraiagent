@@ -7,9 +7,11 @@ import { createAuth, createOidcClient } from '../src/auth.js';
 import { checkDraft, checkRevision } from '../src/poster/check.js';
 import { loadPosterConfig, parseInvitedEmails } from '../src/poster/config.js';
 import { PROVIDERS, type Provider } from '../src/poster/contract.js';
+import { createImageModel } from '../src/poster/imagemodels.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { createPosterService, NOT_INVITED_HTML } from '../src/poster/service.js';
-import { fakeProviderFetch, type FakeCall } from './fakes-poster.js';
+import { fakeImageProviderFetch, fakeProviderFetch, type FakeCall } from './fakes-poster.js';
+import { TEST_PICTURE_B64 } from './poster-image-helpers.js';
 import { cookiePair, FakeOidcProvider, freePort } from './fakes.js';
 
 const fixture = (name: string): string => readFileSync(new URL(`./fixtures/poster/${name}`, import.meta.url), 'utf8');
@@ -287,6 +289,7 @@ async function startService(invitedEmails: string[]): Promise<Harness> {
   const port = await freePort();
   const logs: string[] = [];
   const calls: FakeCall[] = [];
+  const imageCalls: FakeCall[] = [];
   const invited = new Set(invitedEmails);
   let harness: Harness | undefined;
   const texts: Record<Provider, string[]> = { gemini: [GOOD], openai: [GOOD], xai: [GOOD] };
@@ -303,6 +306,7 @@ async function startService(invitedEmails: string[]): Promise<Harness> {
     auth,
     invited: () => invited,
     models: MODELS,
+    imageModels: MODELS,
     modelFactory: (provider, apiKey) => {
       const fake = fakeProviderFetch({ provider, apiKey: KEYS[provider], texts: texts[provider], calls }, MODELS[provider]);
       return createCopyModel({
@@ -315,6 +319,16 @@ async function startService(invitedEmails: string[]): Promise<Harness> {
         },
       });
     },
+    imageModelFactory: (provider, apiKey) =>
+      createImageModel({
+        provider,
+        apiKey,
+        model: MODELS[provider],
+        fetchImpl: fakeImageProviderFetch(
+          { provider, apiKey: KEYS[provider], images: [TEST_PICTURE_B64], calls: imageCalls },
+          MODELS[provider],
+        ),
+      }),
     logSink: (line) => logs.push(line),
     commit: 'test-commit',
   });
@@ -764,13 +778,14 @@ test('config: lists the stages and the three providers with their key headers', 
   const h = await startService(['alice@example.com']);
   try {
     const body: any = await (await fetch(`${h.base}/v1/config`)).json();
-    assert.deepEqual(body.stages, ['empty', 'copy', 'approved']);
+    assert.deepEqual(body.stages, ['empty', 'copy', 'approved', 'image']);
+    assert.deepEqual(body.text_modes, ['compose', 'model']);
     assert.deepEqual(
-      body.providers.map((p: any) => [p.id, p.model, p.key_header]),
+      body.providers.map((p: any) => [p.id, p.model, p.image_model, p.key_header]),
       [
-        ['gemini', 'gem-model', 'x-gemini-key'],
-        ['openai', 'oai-model', 'x-openai-key'],
-        ['xai', 'xai-model', 'x-xai-key'],
+        ['gemini', 'gem-model', 'gem-model', 'x-gemini-key'],
+        ['openai', 'oai-model', 'oai-model', 'x-openai-key'],
+        ['xai', 'xai-model', 'xai-model', 'x-xai-key'],
       ],
     );
     assertNoLeak(JSON.stringify(body), Object.values(KEYS), '/v1/config');

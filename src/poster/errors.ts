@@ -11,6 +11,8 @@ export type PosterErrorCode =
   | 'model_not_found'
   | 'bad_model_output'
   | 'invented_fact'
+  | 'unapproved_copy'
+  | 'compose_failed'
   | 'too_many_jobs'
   | 'unauthorized'
   | 'not_invited'
@@ -27,6 +29,8 @@ const MESSAGES: Readonly<Record<PosterErrorCode, string>> = Object.freeze({
   model_not_found: 'the configured model was not found at the provider',
   bad_model_output: 'the model returned a draft the service could not read',
   invented_fact: 'the draft contained facts that are in neither the brief nor the brand text',
+  unapproved_copy: 'the copy is not the approved version',
+  compose_failed: 'the poster could not be composed',
   too_many_jobs: 'too many copy jobs are running for this member',
   unauthorized: 'sign in is required',
   not_invited: 'this account is not invited yet',

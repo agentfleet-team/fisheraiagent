@@ -2,3 +2,10 @@ fisheraiagent
 Copyright 2026 WWPlus (AgentFleet, https://agentfleet.team/)
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party font:
+
+- fonts/noto-sans-tc-regular.ttf, fonts/noto-sans-tc-bold.ttf — static
+  instances of Noto Sans TC (https://fonts.google.com/noto/specimen/Noto+Sans+TC),
+  Copyright 2012 Google Inc., licensed under the SIL Open Font License 1.1
+  (full text in fonts/OFL.txt).

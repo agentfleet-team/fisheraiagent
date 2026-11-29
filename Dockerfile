@@ -20,5 +20,7 @@ RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
 COPY web ./web
 COPY web-poster ./web-poster
+# OFL Noto Sans TC static instances for the poster compose node (resvg).
+COPY fonts ./fonts
 ENTRYPOINT ["node"]
 CMD ["dist/server.js"]

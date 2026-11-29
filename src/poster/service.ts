@@ -5,14 +5,23 @@ import { serveWebAsset } from '../web-static.js';
 import {
   KEY_HEADERS,
   parseCopyJobRequest,
+  parseImageJobRequest,
   PROVIDERS,
   STAGES,
+  TEXT_MODES,
+  approvedCopyHash,
+  sniffMime,
   MAX_BRAND_TEXT_CHARS,
   MAX_BRIEF_CHARS,
   MAX_COMMENT_CHARS,
+  MAX_LOGO_BYTES,
+  MAX_PHOTO_BYTES,
+  MAX_PHOTOS,
   type Provider,
 } from './contract.js';
 import { errorView, type PosterErrorCode } from './errors.js';
+import { ImageJobStore } from './imagejobs.js';
+import type { ImageModel } from './imagemodels.js';
 import { CopyJobStore } from './jobs.js';
 import { consoleSink, logLine, type PosterLogSink } from './log.js';
 import type { CopyModel } from './models.js';
@@ -23,14 +32,20 @@ export interface PosterServiceOptions {
   // so an entry removed from the set stops working at once.
   invited: () => ReadonlySet<string>;
   models: Readonly<Record<Provider, string>>;
+  imageModels: Readonly<Record<Provider, string>>;
   modelFactory: (provider: Provider, apiKey: string) => CopyModel;
+  imageModelFactory: (provider: Provider, apiKey: string) => ImageModel;
   commit?: string;
   logSink?: PosterLogSink;
   webRoot?: string;
 }
 
 const MAX_BODY_BYTES = 256 * 1024;
+// An image job carries the logo and up to MAX_PHOTOS photos as base64: the
+// cap is the encoded size of the decoded caps plus the copy payload.
+const MAX_IMAGE_BODY_BYTES = 40 * 1024 * 1024;
 const JOB_PATH = /^\/v1\/copy-jobs\/([^/]+)$/;
+const IMAGE_JOB_PATH = /^\/v1\/image-jobs\/([^/]+)$/;
 
 // The fixed page an uninvited sign-in gets. It holds no request text.
 export const NOT_INVITED_HTML =
@@ -39,6 +54,7 @@ export const NOT_INVITED_HTML =
 export function createPosterService(options: PosterServiceOptions): Server {
   const sink = options.logSink ?? consoleSink;
   const jobs = new CopyJobStore({ modelFactory: options.modelFactory, logSink: sink });
+  const imageJobs = new ImageJobStore({ modelFactory: options.imageModelFactory, logSink: sink });
   const webRoot = options.webRoot ?? fileURLToPath(new URL('../../web-poster/', import.meta.url));
 
   const send = (res: ServerResponse, status: number, body: unknown): void => {
@@ -132,7 +148,7 @@ export function createPosterService(options: PosterServiceOptions): Server {
     logLine(sink, 'node_start', { node: 'validate' });
     let body: unknown;
     try {
-      body = await readJsonBody(req);
+      body = await readJsonBody(req, MAX_BODY_BYTES);
     } catch {
       failValidate('invalid_request');
       sendError(res, 400, 'invalid_request');
@@ -144,18 +160,11 @@ export function createPosterService(options: PosterServiceOptions): Server {
       sendError(res, 400, 'invalid_request');
       return;
     }
-    // Only the chosen provider's key header may be present: a key for
-    // another provider is refused, never forwarded and never ignored.
-    let apiKey = '';
-    for (const provider of PROVIDERS) {
-      const raw = req.headers[KEY_HEADERS[provider]];
-      const value = (Array.isArray(raw) ? raw[0] : raw)?.trim() ?? '';
-      if (provider === request.provider) apiKey = value;
-      else if (raw !== undefined) {
-        failValidate('invalid_request', request.provider);
-        sendError(res, 400, 'invalid_request');
-        return;
-      }
+    const apiKey = keyOf(req, request.provider);
+    if (apiKey === undefined) {
+      failValidate('invalid_request', request.provider);
+      sendError(res, 400, 'invalid_request');
+      return;
     }
     if (apiKey === '') {
       failValidate('missing_key', request.provider);
@@ -164,6 +173,78 @@ export function createPosterService(options: PosterServiceOptions): Server {
     }
     logLine(sink, 'node_end', { node: 'validate', provider: request.provider });
     const outcome = jobs.submit(owner, request, apiKey);
+    if (outcome.kind === 'too_many_jobs') {
+      sendError(res, 429, 'too_many_jobs');
+      return;
+    }
+    send(res, 202, { job_id: outcome.jobId });
+  }
+
+  // Only the chosen provider's key header may be present: a key for another
+  // provider is refused (undefined), never forwarded and never ignored.
+  // An empty string means the chosen provider's header was missing.
+  function keyOf(req: IncomingMessage, provider: Provider): string | undefined {
+    let apiKey = '';
+    for (const p of PROVIDERS) {
+      const raw = req.headers[KEY_HEADERS[p]];
+      const value = (Array.isArray(raw) ? raw[0] : raw)?.trim() ?? '';
+      if (p === provider) apiKey = value;
+      else if (raw !== undefined) return undefined;
+    }
+    return apiKey;
+  }
+
+  async function submitImage(req: IncomingMessage, res: ServerResponse, owner: string): Promise<void> {
+    const failValidate = (code: PosterErrorCode, provider?: Provider): void => {
+      logLine(sink, 'node_fail', { node: 'validate', code, ...(provider === undefined ? {} : { provider }) });
+    };
+    logLine(sink, 'node_start', { node: 'validate' });
+    let body: unknown;
+    try {
+      body = await readJsonBody(req, MAX_IMAGE_BODY_BYTES);
+    } catch {
+      failValidate('invalid_request');
+      sendError(res, 400, 'invalid_request');
+      return;
+    }
+    const request = parseImageJobRequest(body);
+    if (request === undefined) {
+      failValidate('invalid_request');
+      sendError(res, 400, 'invalid_request');
+      return;
+    }
+    // The approved-copy gate: only the copy the member approved may become a
+    // poster. The hash pins it to the canonical Markdown bytes.
+    if (approvedCopyHash(request.copy) !== request.approved_hash) {
+      failValidate('unapproved_copy', request.provider);
+      sendError(res, 400, 'unapproved_copy');
+      return;
+    }
+    // Assets decode and sniff at the boundary: oversized, undecodable or
+    // mime-mismatched bytes are refused before a job exists.
+    const assets = [...(request.logo === undefined ? [] : [request.logo]), ...(request.photos ?? [])];
+    for (const asset of assets) {
+      const data = Buffer.from(asset.data, 'base64');
+      const cap = asset === request.logo ? MAX_LOGO_BYTES : MAX_PHOTO_BYTES;
+      if (data.length === 0 || data.length > cap || sniffMime(data) !== asset.mime_type) {
+        failValidate('invalid_request', request.provider);
+        sendError(res, 400, 'invalid_request');
+        return;
+      }
+    }
+    const apiKey = keyOf(req, request.provider);
+    if (apiKey === undefined) {
+      failValidate('invalid_request', request.provider);
+      sendError(res, 400, 'invalid_request');
+      return;
+    }
+    if (apiKey === '') {
+      failValidate('missing_key', request.provider);
+      sendError(res, 400, 'missing_key');
+      return;
+    }
+    logLine(sink, 'node_end', { node: 'validate', provider: request.provider });
+    const outcome = imageJobs.submit(owner, request, apiKey);
     if (outcome.kind === 'too_many_jobs') {
       sendError(res, 429, 'too_many_jobs');
       return;
@@ -199,8 +280,21 @@ export function createPosterService(options: PosterServiceOptions): Server {
     if (method === 'GET' && path === '/v1/config') {
       send(res, 200, {
         stages: STAGES,
-        providers: PROVIDERS.map((id) => ({ id, model: options.models[id], key_header: KEY_HEADERS[id] })),
-        limits: { max_brief_chars: MAX_BRIEF_CHARS, max_brand_text_chars: MAX_BRAND_TEXT_CHARS, max_comment_chars: MAX_COMMENT_CHARS },
+        text_modes: TEXT_MODES,
+        providers: PROVIDERS.map((id) => ({
+          id,
+          model: options.models[id],
+          image_model: options.imageModels[id],
+          key_header: KEY_HEADERS[id],
+        })),
+        limits: {
+          max_brief_chars: MAX_BRIEF_CHARS,
+          max_brand_text_chars: MAX_BRAND_TEXT_CHARS,
+          max_comment_chars: MAX_COMMENT_CHARS,
+          max_logo_bytes: MAX_LOGO_BYTES,
+          max_photo_bytes: MAX_PHOTO_BYTES,
+          max_photos: MAX_PHOTOS,
+        },
         commit: options.commit ?? 'unknown',
       });
       return;
@@ -209,6 +303,10 @@ export function createPosterService(options: PosterServiceOptions): Server {
     if (owner === undefined) return;
     if (method === 'POST' && path === '/v1/copy-jobs') {
       await submit(req, res, owner);
+      return;
+    }
+    if (method === 'POST' && path === '/v1/image-jobs') {
+      await submitImage(req, res, owner);
       return;
     }
     const match = JOB_PATH.exec(path);
@@ -225,6 +323,20 @@ export function createPosterService(options: PosterServiceOptions): Server {
       else sendError(res, 404, 'not_found');
       return;
     }
+    const imageMatch = IMAGE_JOB_PATH.exec(path);
+    if (method === 'GET' && imageMatch) {
+      let id: string;
+      try {
+        id = decodeURIComponent(imageMatch[1] ?? '');
+      } catch {
+        sendError(res, 404, 'not_found');
+        return;
+      }
+      const view = imageJobs.get(owner, id);
+      if (view) send(res, 200, view);
+      else sendError(res, 404, 'not_found');
+      return;
+    }
     sendError(res, 404, 'not_found');
   }
 
@@ -236,13 +348,13 @@ export function createPosterService(options: PosterServiceOptions): Server {
   });
 }
 
-function readJsonBody(req: IncomingMessage): Promise<unknown> {
+function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
     req.on('data', (chunk: Buffer) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > maxBytes) {
         reject(new Error('request body too large'));
         req.destroy();
         return;
