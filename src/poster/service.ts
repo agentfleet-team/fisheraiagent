@@ -4,11 +4,12 @@ import type { Auth } from '../auth.js';
 import { serveWebAsset } from '../web-static.js';
 import {
   KEY_HEADERS,
-  parseCopyRequest,
+  parseCopyJobRequest,
   PROVIDERS,
   STAGES,
   MAX_BRAND_TEXT_CHARS,
   MAX_BRIEF_CHARS,
+  MAX_COMMENT_CHARS,
   type Provider,
 } from './contract.js';
 import { errorView, type PosterErrorCode } from './errors.js';
@@ -137,7 +138,7 @@ export function createPosterService(options: PosterServiceOptions): Server {
       sendError(res, 400, 'invalid_request');
       return;
     }
-    const request = parseCopyRequest(body);
+    const request = parseCopyJobRequest(body);
     if (request === undefined) {
       failValidate('invalid_request');
       sendError(res, 400, 'invalid_request');
@@ -199,7 +200,7 @@ export function createPosterService(options: PosterServiceOptions): Server {
       send(res, 200, {
         stages: STAGES,
         providers: PROVIDERS.map((id) => ({ id, model: options.models[id], key_header: KEY_HEADERS[id] })),
-        limits: { max_brief_chars: MAX_BRIEF_CHARS, max_brand_text_chars: MAX_BRAND_TEXT_CHARS },
+        limits: { max_brief_chars: MAX_BRIEF_CHARS, max_brand_text_chars: MAX_BRAND_TEXT_CHARS, max_comment_chars: MAX_COMMENT_CHARS },
         commit: options.commit ?? 'unknown',
       });
       return;

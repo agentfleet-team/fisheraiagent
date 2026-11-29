@@ -72,12 +72,31 @@
       </form>
       <div id="status" role="status" aria-live="polite" hidden></div>
       <section id="result" hidden>
+        <nav id="versions" aria-label="Versions"></nav>
         <h2 id="r-headline"></h2>
         <p id="r-sub" class="sub"></p>
         <p id="r-body"></p>
         <ul id="r-points"></ul>
         <p class="cta"><span id="r-cta"></span></p>
-        <button id="copy-btn" type="button" data-i18n="copy">Copy</button>
+        <div class="form-row">
+          <button id="copy-btn" type="button" data-i18n="copy">Copy</button>
+          <button id="approve-btn" type="button" class="primary" data-i18n="approve">Approve this version</button>
+        </div>
+        <form id="revise-form">
+          <label for="comment-input"><span data-i18n="commentLabel">Revision comment</span> <span id="revise-target" class="hint"></span></label>
+          <textarea id="comment-input" rows="2" maxlength="1000"></textarea>
+          <div class="form-row">
+            <button id="revise-btn" type="submit" data-i18n="revise">Revise</button>
+          </div>
+        </form>
+      </section>
+      <section id="final" hidden>
+        <h2><span data-i18n="finalTitle">Final copy</span> <span id="final-version" class="hint"></span></h2>
+        <pre id="final-text"></pre>
+        <div class="form-row">
+          <button id="final-copy" type="button" data-i18n="copy">Copy</button>
+          <button id="final-download" type="button" data-i18n="downloadMd">Download .md</button>
+        </div>
       </section>
     </div>
   </main>

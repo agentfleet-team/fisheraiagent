@@ -14,12 +14,13 @@ export const KEY_HEADERS: Readonly<Record<Provider, string>> = {
   xai: 'x-xai-key',
 };
 
-// Stage of the page (intent rule 6). Stage 1a knows the first two.
-export type Stage = 'empty' | 'copy';
-export const STAGES: readonly Stage[] = ['empty', 'copy'];
+// Stage of the page (intent rule 6). Stage 1 knows the first three.
+export type Stage = 'empty' | 'copy' | 'approved';
+export const STAGES: readonly Stage[] = ['empty', 'copy', 'approved'];
 
 export const MAX_BRIEF_CHARS = 4000;
 export const MAX_BRAND_TEXT_CHARS = 50_000;
+export const MAX_COMMENT_CHARS = 1000;
 
 export const copyRequestSchema = z
   .object({
@@ -30,11 +31,6 @@ export const copyRequestSchema = z
   .strict();
 
 export type CopyRequest = z.infer<typeof copyRequestSchema>;
-
-export function parseCopyRequest(body: unknown): CopyRequest | undefined {
-  const parsed = copyRequestSchema.safeParse(body);
-  return parsed.success ? parsed.data : undefined;
-}
 
 export interface CopyDraft {
   headline: string;
@@ -53,3 +49,40 @@ export const draftSchema = z
     cta: z.string().trim().min(1).max(80),
   })
   .strict();
+
+// A revision request is the draft request plus the version it revises and the
+// comment that names the fields to change. The two are a pair: either one
+// alone is not a valid request.
+export const reviseRequestSchema = copyRequestSchema
+  .extend({
+    previous: draftSchema,
+    comment: z.string().trim().min(1).max(MAX_COMMENT_CHARS),
+  })
+  .strict();
+
+export type ReviseRequest = z.infer<typeof reviseRequestSchema>;
+export type CopyJobRequest = CopyRequest | ReviseRequest;
+
+export function isReviseRequest(request: CopyJobRequest): request is ReviseRequest {
+  return 'comment' in request;
+}
+
+export function parseCopyJobRequest(body: unknown): CopyJobRequest | undefined {
+  const draft = copyRequestSchema.safeParse(body);
+  if (draft.success) return draft.data;
+  const revise = reviseRequestSchema.safeParse(body);
+  return revise.success ? revise.data : undefined;
+}
+
+// The model's answer to a revision: only the fields the comment names, with
+// their new text. The code merges them onto the previous version, so every
+// other field stays byte-identical.
+export const revisionPatchSchema = z
+  .object({
+    changes: draftSchema.partial().refine((c) => Object.keys(c).length > 0, {
+      message: 'changes must name at least one field',
+    }),
+  })
+  .strict();
+
+export type RevisionPatch = z.infer<typeof revisionPatchSchema>;

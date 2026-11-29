@@ -30,6 +30,15 @@
       copy: 'Copy',
       copied: 'Copied to clipboard.',
       copyFailed: 'Copy failed. Select the text and copy it manually.',
+      commentLabel: 'Revision comment',
+      basedOn: 'based on',
+      revise: 'Revise',
+      revising: 'Revising the draft…',
+      approve: 'Approve this version',
+      approvedTag: 'approved',
+      finalTitle: 'Final copy',
+      downloadMd: 'Download .md',
+      needComment: 'Write what to change first.',
       needKey: 'Add the API key for the chosen model in Settings first.',
       queued: 'Job queued…',
       running: 'Writing the draft…',
@@ -77,6 +86,15 @@
       copy: '複製',
       copied: '已複製到剪貼簿。',
       copyFailed: '複製失敗，請選取文字後手動複製。',
+      commentLabel: '修改意見',
+      basedOn: '基於',
+      revise: '修改',
+      revising: '正在修改草稿……',
+      approve: '定稿此版本',
+      approvedTag: '已定稿',
+      finalTitle: '定稿文案',
+      downloadMd: '下載 .md',
+      needComment: '請先寫下要修改的內容。',
       needKey: '請先在設定中輸入所選模型的 API 金鑰。',
       queued: '工作已排入佇列……',
       running: '撰寫草稿中……',
@@ -124,6 +142,9 @@
   const PROVIDER_IDS = ['gemini', 'openai', 'xai'];
   const LS_BRAND = 'poster.brandText';
   const LS_PROVIDER = 'poster.provider';
+  const LS_BRIEF = 'poster.brief';
+  const LS_VERSIONS = 'poster.versions';
+  const LS_APPROVED = 'poster.approved';
   const lsKey = (id) => `poster.key.${id}`;
   const POLL_MS = 1500;
 
@@ -132,10 +153,14 @@
   const workspace = $('workspace');
   const statusBox = $('status');
   const resultBox = $('result');
+  const finalBox = $('final');
   const form = $('job-form');
+  const reviseForm = $('revise-form');
   const briefInput = $('brief-input');
+  const commentInput = $('comment-input');
   const providerSelect = $('provider-select');
   const submitBtn = $('submit-btn');
+  const reviseBtn = $('revise-btn');
   const drawer = $('settings-drawer');
   const backdrop = $('drawer-backdrop');
   const brandInput = $('brand-input');
@@ -143,8 +168,10 @@
   const keysState = $('keys-state');
   const settingsBtn = $('settings-btn');
 
-  let config = { providers: [], limits: { max_brand_text_chars: 50000 } };
-  let draft = null;
+  let config = { providers: [], limits: { max_brand_text_chars: 50000, max_comment_chars: 1000 } };
+  let versions = []; // [{draft, comment, from}] — comment and the 1-based parent version, null for a fresh draft
+  let selected = -1;
+  let approved = -1;
   let busy = false;
 
   function showStatus(text, { error = false } = {}) {
@@ -197,9 +224,13 @@
   });
   $('clear-settings').addEventListener('click', () => {
     localStorage.removeItem(LS_BRAND);
+    localStorage.removeItem(LS_BRIEF);
+    localStorage.removeItem(LS_VERSIONS);
+    localStorage.removeItem(LS_APPROVED);
     for (const id of PROVIDER_IDS) localStorage.removeItem(lsKey(id));
     brandInput.value = '';
     refreshSettingsState();
+    resetSession();
   });
   $('brand-file').addEventListener('change', async (event) => {
     const file = event.target.files?.[0];
@@ -257,11 +288,112 @@
     }
     const last = localStorage.getItem(LS_PROVIDER);
     if (last && config.providers.some((p) => p.id === last)) providerSelect.value = last;
+    briefInput.value = localStorage.getItem(LS_BRIEF) || '';
+    versions = loadVersions();
+    approved = loadApproved();
+    if (versions.length > 0) {
+      selected = versions.length - 1;
+      renderVersions();
+      renderDraft(versions[selected].draft);
+    }
+    if (approved >= 0) {
+      renderFinal();
+      stageBox.dataset.stage = 'approved';
+    } else if (versions.length > 0) {
+      stageBox.dataset.stage = 'copy';
+    }
     gate.hidden = true;
     workspace.hidden = false;
     settingsBtn.hidden = false;
   }
   providerSelect.addEventListener('change', () => localStorage.setItem(LS_PROVIDER, providerSelect.value));
+
+  // Versions in this browser -------------------------------------------
+  const isDraft = (d) =>
+    d &&
+    typeof d === 'object' &&
+    typeof d.headline === 'string' &&
+    typeof d.sub === 'string' &&
+    typeof d.body === 'string' &&
+    Array.isArray(d.selling_points) &&
+    typeof d.cta === 'string';
+
+  function loadVersions() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LS_VERSIONS) || '[]');
+      return Array.isArray(raw) ? raw.filter((v) => v && typeof v === 'object' && isDraft(v.draft)) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function loadApproved() {
+    const n = Number.parseInt(localStorage.getItem(LS_APPROVED) || '', 10);
+    return n >= 1 && n <= versions.length ? n - 1 : -1;
+  }
+
+  const saveVersions = () => localStorage.setItem(LS_VERSIONS, JSON.stringify(versions));
+
+  function resetSession() {
+    versions = [];
+    selected = -1;
+    approved = -1;
+    briefInput.value = '';
+    commentInput.value = '';
+    resultBox.hidden = true;
+    finalBox.hidden = true;
+    stageBox.dataset.stage = 'empty';
+    $('versions').replaceChildren();
+    $('revise-target').textContent = '';
+  }
+
+  function renderVersions() {
+    const nav = $('versions');
+    nav.replaceChildren();
+    versions.forEach((v, i) => {
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = 'version-tab';
+      tab.textContent = `v${i + 1}${i === approved ? ` (${t('approvedTag')})` : ''}`;
+      if (v.comment) tab.title = v.comment;
+      if (i === selected) {
+        tab.classList.add('selected');
+        tab.setAttribute('aria-current', 'true');
+      }
+      tab.addEventListener('click', () => selectVersion(i));
+      nav.append(tab);
+    });
+    $('revise-target').textContent = selected >= 0 ? `(${t('basedOn')} v${selected + 1})` : '';
+  }
+
+  function selectVersion(i) {
+    selected = i;
+    renderVersions();
+    renderDraft(versions[i].draft);
+  }
+
+  function renderDraft(d) {
+    $('r-headline').textContent = d.headline;
+    $('r-sub').textContent = d.sub;
+    $('r-body').textContent = d.body;
+    const list = $('r-points');
+    list.replaceChildren();
+    for (const point of d.selling_points) {
+      const li = document.createElement('li');
+      li.textContent = point;
+      list.append(li);
+    }
+    $('r-cta').textContent = d.cta;
+    resultBox.hidden = false;
+  }
+
+  function addVersion(draft, comment, from) {
+    versions.push({ draft, comment, from });
+    selected = versions.length - 1;
+    saveVersions();
+    renderVersions();
+    renderDraft(draft);
+  }
 
   // Copy job ---------------------------------------------------------
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -277,56 +409,50 @@
     }
   }
 
-  function renderDraft(d) {
-    draft = d;
-    $('r-headline').textContent = d.headline;
-    $('r-sub').textContent = d.sub;
-    $('r-body').textContent = d.body;
-    const list = $('r-points');
-    list.replaceChildren();
-    for (const point of d.selling_points) {
-      const li = document.createElement('li');
-      li.textContent = point;
-      list.append(li);
-    }
-    $('r-cta').textContent = d.cta;
-    resultBox.hidden = false;
-  }
-
-  const draftAsText = (d) =>
-    [d.headline, d.sub, '', d.body, '', ...d.selling_points.map((p) => `- ${p}`), '', d.cta].join('\n');
-
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    if (busy) return;
+  // The chosen provider's config row and stored key, or null (and the
+  // member told to add the key in Settings).
+  function providerAuth() {
     const provider = providerSelect.value;
     const entry = config.providers.find((p) => p.id === provider);
     const key = keyFor(provider);
     if (!entry || !key) {
       showStatus(t('needKey'), { error: true });
       openDrawer();
-      return;
+      return null;
     }
-    resultBox.hidden = true;
-    draft = null;
-    busy = true;
-    submitBtn.disabled = true;
+    return { provider, entry, key };
+  }
+
+  async function submitJob(payload, auth) {
+    const res = await fetch('/v1/copy-jobs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', [auth.entry.key_header]: auth.key },
+      body: JSON.stringify(payload),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (res.status !== 202) return { status: 'failed', error: body?.error ?? { code: 'internal_error' } };
+    return pollJob(body.job_id);
+  }
+
+  const setBusy = (on) => {
+    busy = on;
+    submitBtn.disabled = on;
+    reviseBtn.disabled = on;
+  };
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    const auth = providerAuth();
+    if (!auth) return;
+    const brief = briefInput.value.trim();
+    setBusy(true);
     showStatus(t('queued'));
     try {
-      const res = await fetch('/v1/copy-jobs', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', [entry.key_header]: key },
-        body: JSON.stringify({ brief: briefInput.value.trim(), brand_text: brandText(), provider }),
-      });
-      const body = await res.json().catch(() => ({}));
-      if (res.status !== 202) {
-        showStatus(codeMessage(body?.error?.code), { error: true });
-        return;
-      }
-      const job = await pollJob(body.job_id);
+      const job = await submitJob({ brief, brand_text: brandText(), provider: auth.provider }, auth);
       if (job.status === 'done' && job.result) {
-        renderDraft(job.result);
-        stageBox.dataset.stage = job.stage === 'copy' ? 'copy' : 'empty';
+        addVersion(job.result, null, null);
+        stageBox.dataset.stage = 'copy';
         hideStatus();
       } else {
         showStatus(codeMessage(job?.error?.code), { error: true });
@@ -334,20 +460,94 @@
     } catch {
       showStatus(t('errNetwork'), { error: true });
     } finally {
-      busy = false;
-      submitBtn.disabled = false;
+      setBusy(false);
     }
   });
 
-  $('copy-btn').addEventListener('click', async () => {
-    if (!draft) return;
-    const text = draftAsText(draft);
+  briefInput.addEventListener('input', () => localStorage.setItem(LS_BRIEF, briefInput.value));
+
+  reviseForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (busy || selected < 0) return;
+    const comment = commentInput.value.trim();
+    if (!comment) {
+      showStatus(t('needComment'), { error: true });
+      return;
+    }
+    const auth = providerAuth();
+    if (!auth) return;
+    const brief = briefInput.value.trim();
+    const previous = versions[selected].draft;
+    const from = selected + 1;
+    setBusy(true);
+    showStatus(t('queued'));
+    try {
+      const job = await submitJob(
+        { brief, brand_text: brandText(), provider: auth.provider, previous, comment },
+        auth,
+      );
+      if (job.status === 'done' && job.result) {
+        addVersion(job.result, comment, from);
+        commentInput.value = '';
+        stageBox.dataset.stage = 'copy';
+        hideStatus();
+      } else {
+        showStatus(codeMessage(job?.error?.code), { error: true });
+      }
+    } catch {
+      showStatus(t('errNetwork'), { error: true });
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  // Approve: no model call — the final copy is the selected version as is.
+  $('approve-btn').addEventListener('click', () => {
+    if (selected < 0) return;
+    approved = selected;
+    localStorage.setItem(LS_APPROVED, String(approved + 1));
+    renderVersions();
+    renderFinal();
+    stageBox.dataset.stage = 'approved';
+    hideStatus();
+  });
+
+  const draftAsMarkdown = (d) =>
+    [`# ${d.headline}`, '', d.sub, '', d.body, '', ...d.selling_points.map((p) => `- ${p}`), '', d.cta, ''].join('\n');
+
+  function renderFinal() {
+    if (approved < 0 || approved >= versions.length) {
+      finalBox.hidden = true;
+      return;
+    }
+    $('final-version').textContent = `v${approved + 1}`;
+    $('final-text').textContent = draftAsMarkdown(versions[approved].draft);
+    finalBox.hidden = false;
+  }
+
+  const copyText = async (text) => {
     try {
       await navigator.clipboard.writeText(text);
       showStatus(t('copied'));
     } catch {
       showStatus(t('copyFailed'), { error: true });
     }
+  };
+
+  $('copy-btn').addEventListener('click', () => {
+    if (selected >= 0) void copyText(draftAsMarkdown(versions[selected].draft));
+  });
+  $('final-copy').addEventListener('click', () => {
+    if (approved >= 0) void copyText(draftAsMarkdown(versions[approved].draft));
+  });
+  $('final-download').addEventListener('click', () => {
+    if (approved < 0) return;
+    const url = URL.createObjectURL(new Blob([draftAsMarkdown(versions[approved].draft)], { type: 'text/markdown' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `poster-copy-v${approved + 1}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
   });
 
   void start();

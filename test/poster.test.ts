@@ -4,7 +4,7 @@ import type { Server } from 'node:http';
 import { inspect } from 'node:util';
 import { test } from 'node:test';
 import { createAuth, createOidcClient } from '../src/auth.js';
-import { checkDraft } from '../src/poster/check.js';
+import { checkDraft, checkRevision } from '../src/poster/check.js';
 import { loadPosterConfig, parseInvitedEmails } from '../src/poster/config.js';
 import { PROVIDERS, type Provider } from '../src/poster/contract.js';
 import { createCopyModel } from '../src/poster/models.js';
@@ -188,6 +188,66 @@ test('check: unreadable output is reported as unreadable', () => {
 test('check: full-width digits in the source match the same number in the draft', () => {
   const draft = JSON.stringify({ ...JSON.parse(GOOD), body: 'Holds 350 ml.' });
   assert.equal(checkDraft(draft, { brief: 'Mug １２０ ml', brandText: '３５０ ml' }).ok, true);
+});
+
+// --- revision check: scoped patch merged onto the previous version -----------
+
+const PREVIOUS = JSON.parse(GOOD);
+const REV_SOURCES = { brief: BRIEF, brandText: BRAND, comment: 'a comment', previous: PREVIOUS };
+const patch = (changes: unknown) => JSON.stringify({ changes });
+
+test('revision check: a headline-only patch keeps every other field byte-identical (golden)', () => {
+  const r = checkRevision(patch({ headline: 'A mug thrown slowly' }), REV_SOURCES);
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  assert.equal(r.draft.headline, 'A mug thrown slowly');
+  // Every field the patch does not name is the previous bytes, not a rewrite.
+  const rest = ({ sub, body, selling_points, cta }: typeof PREVIOUS) => ({ sub, body, selling_points, cta });
+  assert.equal(JSON.stringify(rest(r.draft)), JSON.stringify(rest(PREVIOUS)));
+});
+
+test('revision check: the comment and the previous draft are fact sources', () => {
+  // The comment gives a fact: 25% is not in the brief or the brand text.
+  const fromComment = checkRevision(patch({ cta: 'Order now for 25% off' }), {
+    ...REV_SOURCES,
+    comment: 'Say 25% off in the call to action.',
+  });
+  assert.equal(fromComment.ok, true);
+  // A fact an earlier comment introduced stays valid through the previous draft.
+  const v2 = { ...PREVIOUS, cta: 'Order now for 25% off' };
+  const next = checkRevision(patch({ sub: 'Stoneware in moss green' }), {
+    ...REV_SOURCES,
+    comment: 'Shorten the sub.',
+    previous: v2,
+  });
+  assert.equal(next.ok, true);
+  if (next.ok) assert.equal(next.draft.cta, 'Order now for 25% off');
+});
+
+test('revision check: invented facts in changed fields are caught', () => {
+  const r = checkRevision(patch({ headline: 'Award-winning mugs, 50% off' }), REV_SOURCES);
+  assert.equal(r.ok === false && r.kind, 'invented');
+  if (r.ok) return;
+  assert.ok(r.problems.join('\n').includes('50'));
+});
+
+test('revision check: unreadable patches, unknown fields and empty changes are unreadable', () => {
+  const bad = [
+    'not json',
+    '{}',
+    '[]',
+    patch({}),
+    patch({ bogus: 'x' }),
+    patch({ headline: '' }),
+    JSON.stringify({ changes: { headline: 'x' }, extra: 1 }),
+    patch({ selling_points: ['only two', 'points'] }),
+  ];
+  for (const raw of bad) {
+    const r = checkRevision(raw, REV_SOURCES);
+    assert.equal(r.ok === false && r.kind, 'unreadable', raw.slice(0, 40));
+  }
+  const fenced = checkRevision('```json\n' + patch({ headline: 'A mug thrown slowly' }) + '\n```', REV_SOURCES);
+  assert.equal(fenced.ok, true);
 });
 
 // --- config -----------------------------------------------------------------
@@ -479,6 +539,140 @@ test('copy job: bad bodies are invalid_request', async () => {
   }
 });
 
+// --- revisions through the job API -------------------------------------------
+
+const PREV_DRAFT = JSON.parse(GOOD);
+const reviseBody = (over: Record<string, unknown> = {}) => ({
+  brief: BRIEF,
+  brand_text: BRAND,
+  provider: 'gemini',
+  previous: PREV_DRAFT,
+  comment: 'Punch up only the headline.',
+  ...over,
+});
+
+test('revise job: a headline-only comment keeps every other field byte-identical (golden)', async () => {
+  const h = await startService(['alice@example.com']);
+  try {
+    const cookie = await sessionFor(h, 'alice@example.com');
+    h.texts.gemini = [JSON.stringify({ changes: { headline: 'A mug thrown slowly' } })];
+    const r = await post(h, cookie, { body: reviseBody() });
+    assert.equal(r.status, 202);
+    const job = await poll(h, cookie, r.body.job_id);
+    assert.equal(job.status, 'done');
+    assert.equal(job.stage, 'copy');
+    assert.equal(job.result.headline, 'A mug thrown slowly');
+    for (const field of ['sub', 'body', 'selling_points', 'cta'] as const) {
+      assert.deepEqual(job.result[field], PREV_DRAFT[field], `${field} drifted`);
+    }
+    // The request sent the previous version and the comment explicitly.
+    const wire = h.calls.at(-1)?.body ?? '';
+    assert.ok(wire.includes('A mug made slowly'), 'previous version not in the prompt');
+    assert.ok(wire.includes('Punch up only the headline'), 'comment not in the prompt');
+  } finally {
+    await h.close();
+  }
+});
+
+test('revise job: a comment-given fact is allowed and survives the next revision', async () => {
+  const h = await startService(['alice@example.com']);
+  try {
+    const cookie = await sessionFor(h, 'alice@example.com');
+    h.texts.gemini = [JSON.stringify({ changes: { cta: 'Order now for 25% off' } })];
+    const r1 = await post(h, cookie, { body: reviseBody({ comment: 'Say 25% off in the call to action.' }) });
+    const v2 = await poll(h, cookie, r1.body.job_id);
+    assert.equal(v2.status, 'done');
+    assert.equal(v2.result.cta, 'Order now for 25% off');
+
+    h.texts.gemini = [JSON.stringify({ changes: { sub: 'Stoneware in moss green' } })];
+    const r2 = await post(h, cookie, { body: reviseBody({ previous: v2.result, comment: 'Shorten the sub.' }) });
+    const v3 = await poll(h, cookie, r2.body.job_id);
+    assert.equal(v3.status, 'done');
+    // The 25% from the earlier comment stays legal through the previous draft.
+    assert.equal(v3.result.cta, 'Order now for 25% off');
+    assert.equal(v3.result.sub, 'Stoneware in moss green');
+  } finally {
+    await h.close();
+  }
+});
+
+test('revise job: bad bodies are invalid_request; the pair previous+comment is required', async () => {
+  const h = await startService(['alice@example.com']);
+  try {
+    const cookie = await sessionFor(h, 'alice@example.com');
+    const bad: unknown[] = [
+      { brief: BRIEF, brand_text: BRAND, provider: 'gemini', comment: 'x' },
+      { brief: BRIEF, brand_text: BRAND, provider: 'gemini', previous: PREV_DRAFT },
+      reviseBody({ comment: '' }),
+      reviseBody({ comment: 'x'.repeat(1001) }),
+      reviseBody({ previous: { ...PREV_DRAFT, extra: 1 } }),
+      reviseBody({ previous: { ...PREV_DRAFT, headline: '' } }),
+      reviseBody({ previous: 'draft text' }),
+      reviseBody({ extra: 1 }),
+    ];
+    for (const body of bad) {
+      const r = await post(h, cookie, { body });
+      assert.equal(r.status, 400, JSON.stringify(body).slice(0, 60));
+      assert.equal(r.body.error.code, 'invalid_request');
+    }
+    assert.equal(h.calls.length, 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test('revise job: an invented change is repaired once, then fails with invented_fact', async () => {
+  const h = await startService(['alice@example.com']);
+  try {
+    const cookie = await sessionFor(h, 'alice@example.com');
+    const invented = JSON.stringify({ changes: { headline: 'Award-winning mugs, 50% off' } });
+    h.texts.gemini = [invented, invented];
+    const job = await poll(h, cookie, (await post(h, cookie, { body: reviseBody() })).body.job_id);
+    assert.equal(job.status, 'failed');
+    assert.equal(job.error.code, 'invented_fact');
+    assert.equal(job.result, undefined);
+    assert.equal(h.calls.length, 2);
+    assertNoLeak(JSON.stringify(job), ['Award-winning mugs, 50% off'], 'failed revise job view');
+  } finally {
+    await h.close();
+  }
+});
+
+test('revise job: an unreadable patch twice is bad_model_output', async () => {
+  const h = await startService(['alice@example.com']);
+  try {
+    const cookie = await sessionFor(h, 'alice@example.com');
+    h.texts.xai = ['the whole draft again'];
+    const job = await poll(h, cookie, (await post(h, cookie, { provider: 'xai', body: reviseBody({ provider: 'xai' }) })).body.job_id);
+    assert.equal(job.error.code, 'bad_model_output');
+  } finally {
+    await h.close();
+  }
+});
+
+test('revise job: node logs show validate, revise and check with their ends', async () => {
+  const h = await startService(['alice@example.com']);
+  try {
+    const cookie = await sessionFor(h, 'alice@example.com');
+    h.texts.gemini = [JSON.stringify({ changes: { headline: 'A mug thrown slowly' } })];
+    const r = await post(h, cookie, { body: reviseBody() });
+    const job = await poll(h, cookie, r.body.job_id);
+    assert.equal(job.status, 'done');
+    assert.deepEqual(trace(jobNodeEvents(h, r.body.job_id)), [
+      'revise:node_start:0',
+      'revise:node_end:0',
+      'check:node_start:0',
+      'check:node_end:0',
+    ]);
+    // The node lines hold no key, brief, brand text or comment.
+    const needles = [...Object.values(KEYS), BRIEF, 'Mossback Ceramics', 'Punch up only the headline'];
+    assert.throws(() => assertNoLeak(`seeded ${needles[3]}`, needles, 'seeded'));
+    assertNoLeak(JSON.stringify(jobNodeEvents(h, r.body.job_id)), needles, 'revise node logs');
+  } finally {
+    await h.close();
+  }
+});
+
 test('copy job: a draft with invented facts is repaired once, then fails with invented_fact', async () => {
   const h = await startService(['alice@example.com']);
   try {
@@ -570,7 +764,7 @@ test('config: lists the stages and the three providers with their key headers', 
   const h = await startService(['alice@example.com']);
   try {
     const body: any = await (await fetch(`${h.base}/v1/config`)).json();
-    assert.deepEqual(body.stages, ['empty', 'copy']);
+    assert.deepEqual(body.stages, ['empty', 'copy', 'approved']);
     assert.deepEqual(
       body.providers.map((p: any) => [p.id, p.model, p.key_header]),
       [
@@ -779,7 +973,7 @@ test('openapi documents the routes, the providers, the stages and every error co
   const codes = [...errors.matchAll(/^\s+\| '([a-z_]+)'/gm)].map((m) => m[1]);
   assert.ok(codes.length >= 14);
   for (const code of codes) assert.ok(spec.includes(`- ${code}`), `openapi lacks error code ${code}`);
-  for (const needle of ['/v1/copy-jobs', '/v1/copy-jobs/{job_id}', '/v1/config', '/healthz', 'x-gemini-key', 'x-openai-key', 'x-xai-key', 'brand_text', 'stage']) {
+  for (const needle of ['/v1/copy-jobs', '/v1/copy-jobs/{job_id}', '/v1/config', '/healthz', 'x-gemini-key', 'x-openai-key', 'x-xai-key', 'brand_text', 'previous', 'comment', 'changes', 'approved', 'stage']) {
     assert.ok(spec.includes(needle), `openapi lacks ${needle}`);
   }
 });

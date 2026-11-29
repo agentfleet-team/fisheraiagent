@@ -1,4 +1,4 @@
-import { draftSchema, type CopyDraft } from './contract.js';
+import { draftSchema, revisionPatchSchema, type CopyDraft, type RevisionPatch } from './contract.js';
 
 // The check node: parse the model output into a CopyDraft, then look for facts
 // the brief and the brand text do not hold. The fact check is a deterministic
@@ -59,25 +59,71 @@ function draftText(d: CopyDraft): string {
   return [d.headline, d.sub, d.body, ...d.selling_points, d.cta].join('\n');
 }
 
-export function checkDraft(raw: string, sources: { brief: string; brandText: string }): CheckResult {
-  const draft = parseDraft(raw);
-  if (draft === undefined) {
-    return { ok: false, kind: 'unreadable', problems: ['the output is not the required JSON object'] };
-  }
-  const source = norm(`${sources.brief}\n${sources.brandText}`);
+function factProblems(draft: CopyDraft, sourceRaw: string, sourcePhrase: string): string[] {
+  const source = norm(sourceRaw);
   const sourceLower = source.toLowerCase();
   const sourceNumbers = new Set(numbers(source));
   const sourceLinks = new Set(links(source));
   const text = draftText(draft);
   const problems: string[] = [];
   for (const n of new Set(numbers(text))) {
-    if (!sourceNumbers.has(n)) problems.push(`the number ${n} is in neither the brief nor the brand text`);
+    if (!sourceNumbers.has(n)) problems.push(`the number ${n} is in ${sourcePhrase}`);
   }
   for (const l of new Set(links(text))) {
-    if (!sourceLinks.has(l)) problems.push(`the link or address ${l} is in neither the brief nor the brand text`);
+    if (!sourceLinks.has(l)) problems.push(`the link or address ${l} is in ${sourcePhrase}`);
   }
   for (const name of new Set(names(text))) {
-    if (!sourceLower.includes(name)) problems.push(`the name ${name} is in neither the brief nor the brand text`);
+    if (!sourceLower.includes(name)) problems.push(`the name ${name} is in ${sourcePhrase}`);
   }
+  return problems;
+}
+
+export function checkDraft(raw: string, sources: { brief: string; brandText: string }): CheckResult {
+  const draft = parseDraft(raw);
+  if (draft === undefined) {
+    return { ok: false, kind: 'unreadable', problems: ['the output is not the required JSON object'] };
+  }
+  const problems = factProblems(draft, `${sources.brief}\n${sources.brandText}`, 'neither the brief nor the brand text');
+  return problems.length === 0 ? { ok: true, draft } : { ok: false, kind: 'invented', problems };
+}
+
+export interface ReviseSources {
+  brief: string;
+  brandText: string;
+  comment: string;
+  previous: CopyDraft;
+}
+
+// The revision patch: a {"changes": {...}} object. Fields it does not name are
+// not the model's to touch — the merge takes them from the previous version,
+// so they stay byte-identical.
+export function parseRevision(raw: string): RevisionPatch | undefined {
+  const trimmed = raw.trim();
+  const text = FENCE.exec(trimmed)?.[1] ?? trimmed;
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  const parsed = revisionPatchSchema.safeParse(json);
+  return parsed.success ? parsed.data : undefined;
+}
+
+// The fact sources of a revision add the comment and the previous draft: the
+// comment is a member-given fact source, and every fact the previous draft
+// holds already passed its own check (possibly against an earlier comment).
+export function checkRevision(raw: string, sources: ReviseSources): CheckResult {
+  const patch = parseRevision(raw);
+  if (patch === undefined) {
+    return {
+      ok: false,
+      kind: 'unreadable',
+      problems: ['the output is not a {"changes": {...}} object that names at least one field to change'],
+    };
+  }
+  const draft: CopyDraft = { ...sources.previous, ...patch.changes };
+  const source = `${sources.brief}\n${sources.brandText}\n${sources.comment}\n${draftText(sources.previous)}`;
+  const problems = factProblems(draft, source, 'none of the brief, the brand text, the comment or the previous draft');
   return problems.length === 0 ? { ok: true, draft } : { ok: false, kind: 'invented', problems };
 }

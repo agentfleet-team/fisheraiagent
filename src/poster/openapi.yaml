@@ -3,12 +3,15 @@ info:
   title: fisheraiagent poster
   version: 0.1.0
   description: |
-    Stage 1a of the poster tool: a brief and a brand text in, one structured
-    copy draft out. Sign-in is a Google session cookie (`af_session`) for an
-    invited e-mail address. Every input of a copy job is explicit. The service
-    stores neither the brand text nor the API key: both live only in the
-    running job, and the key is sent in the header of the chosen provider.
-    A request that carries the key header of another provider is refused.
+    Stage 1 of the poster tool: a brief and a brand text in, one structured
+    copy draft out; a revision request adds the previous version and a
+    comment and produces the next version. Sign-in is a Google session
+    cookie (`af_session`) for an invited e-mail address. Every input of a
+    copy job is explicit. The service stores neither the brand text nor the
+    API key: both live only in the running job, and the key is sent in the
+    header of the chosen provider. A request that carries the key header of
+    another provider is refused. Versions and approval live in the browser
+    for this stage; approval makes no call to this API.
 paths:
   /healthz:
     get:
@@ -63,7 +66,10 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/CopyRequest' }
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/CopyRequest'
+                - $ref: '#/components/schemas/ReviseRequest'
       responses:
         '202':
           description: Accepted.
@@ -95,8 +101,8 @@ components:
       enum: [gemini, openai, xai]
     Stage:
       type: string
-      description: The page stage, for the future dynamic layout. `copy` once a draft exists.
-      enum: [empty, copy]
+      description: The page stage, for the future dynamic layout. `copy` once a draft exists, `approved` once the member picks a final version (a browser-side event).
+      enum: [empty, copy, approved]
     CopyRequest:
       type: object
       additionalProperties: false
@@ -105,6 +111,22 @@ components:
         brief: { type: string, minLength: 1, maxLength: 4000 }
         brand_text: { type: string, maxLength: 50000, description: 'May be empty.' }
         provider: { $ref: '#/components/schemas/Provider' }
+    ReviseRequest:
+      description: |
+        A revision: the draft request plus the version to revise and the
+        comment that names the fields to change. `previous` and `comment`
+        are a pair; either one alone is invalid_request. The job result is
+        the next version: the model answers {"changes": {...}} and the
+        service merges it onto `previous`, so every field the comment does
+        not name keeps its previous text byte for byte.
+      allOf:
+        - $ref: '#/components/schemas/CopyRequest'
+        - type: object
+          additionalProperties: false
+          required: [previous, comment]
+          properties:
+            previous: { $ref: '#/components/schemas/CopyDraft' }
+            comment: { type: string, minLength: 1, maxLength: 1000 }
     CopyDraft:
       type: object
       additionalProperties: false
@@ -144,6 +166,7 @@ components:
           properties:
             max_brief_chars: { type: integer }
             max_brand_text_chars: { type: integer }
+            max_comment_chars: { type: integer }
         commit: { type: string }
     ErrorBody:
       type: object
