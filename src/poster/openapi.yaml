@@ -1,0 +1,175 @@
+openapi: 3.0.3
+info:
+  title: fisheraiagent poster
+  version: 0.1.0
+  description: |
+    Stage 1a of the poster tool: a brief and a brand text in, one structured
+    copy draft out. Sign-in is a Google session cookie (`af_session`) for an
+    invited e-mail address. Every input of a copy job is explicit. The service
+    stores neither the brand text nor the API key: both live only in the
+    running job, and the key is sent in the header of the chosen provider.
+    A request that carries the key header of another provider is refused.
+paths:
+  /healthz:
+    get:
+      summary: Liveness
+      responses:
+        '200': { description: ok }
+  /v1/config:
+    get:
+      summary: Page stages, providers with their model ids and key headers, input limits. No secrets.
+      responses:
+        '200':
+          description: The non-secret configuration.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Config' }
+  /auth/login:
+    get:
+      summary: Start Google sign-in (redirect).
+      responses:
+        '302': { description: Redirect to the provider. }
+  /auth/callback:
+    get:
+      summary: Finish sign-in.
+      responses:
+        '302': { description: Invited address; session cookie set; redirect to the page. }
+        '400': { description: 'invalid_request: unknown state, missing login cookie or rejected code', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '403': { description: 'Uninvited address. A fixed HTML page "Not invited yet"; no session cookie is set.', content: { text/html: { schema: { type: string } } } }
+  /auth/me:
+    get:
+      summary: Session state for the page.
+      responses:
+        '200':
+          description: Session state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, signed_in, invited]
+                properties:
+                  enabled: { type: boolean }
+                  signed_in: { type: boolean }
+                  invited: { type: boolean }
+                  email: { type: string }
+  /v1/copy-jobs:
+    post:
+      summary: Submit a copy job (202, then poll).
+      parameters:
+        - { name: x-gemini-key, in: header, required: false, description: 'Required when provider is gemini; refused for any other provider.', schema: { type: string } }
+        - { name: x-openai-key, in: header, required: false, description: 'Required when provider is openai; refused for any other provider.', schema: { type: string } }
+        - { name: x-xai-key, in: header, required: false, description: 'Required when provider is xai; refused for any other provider.', schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CopyRequest' }
+      responses:
+        '202':
+          description: Accepted.
+          content:
+            application/json:
+              schema: { type: object, required: [job_id], properties: { job_id: { type: string } } }
+        '400': { description: 'invalid_request (bad body, or a key header of another provider) or missing_key', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '401': { description: unauthorized, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '403': { description: not_invited, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '429': { description: 'too_many_jobs: two jobs of this member are already running', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+  /v1/copy-jobs/{job_id}:
+    get:
+      summary: Poll a copy job. Visible only to the member who submitted it.
+      parameters:
+        - { name: job_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: The job view.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CopyJobView' }
+        '401': { description: unauthorized, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '403': { description: not_invited, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '404': { description: not_found, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+components:
+  schemas:
+    Provider:
+      type: string
+      enum: [gemini, openai, xai]
+    Stage:
+      type: string
+      description: The page stage, for the future dynamic layout. `copy` once a draft exists.
+      enum: [empty, copy]
+    CopyRequest:
+      type: object
+      additionalProperties: false
+      required: [brief, brand_text, provider]
+      properties:
+        brief: { type: string, minLength: 1, maxLength: 4000 }
+        brand_text: { type: string, maxLength: 50000, description: 'May be empty.' }
+        provider: { $ref: '#/components/schemas/Provider' }
+    CopyDraft:
+      type: object
+      additionalProperties: false
+      required: [headline, sub, body, selling_points, cta]
+      properties:
+        headline: { type: string, maxLength: 120 }
+        sub: { type: string, maxLength: 240 }
+        body: { type: string, maxLength: 2000 }
+        selling_points: { type: array, minItems: 3, maxItems: 6, items: { type: string, maxLength: 200 } }
+        cta: { type: string, maxLength: 80 }
+    CopyJobView:
+      type: object
+      required: [job_id, status, stage, provider]
+      properties:
+        job_id: { type: string }
+        status: { type: string, enum: [queued, running, done, failed] }
+        stage: { $ref: '#/components/schemas/Stage' }
+        provider: { $ref: '#/components/schemas/Provider' }
+        result: { $ref: '#/components/schemas/CopyDraft' }
+        error: { $ref: '#/components/schemas/Error' }
+    Config:
+      type: object
+      required: [stages, providers, limits, commit]
+      properties:
+        stages: { type: array, items: { $ref: '#/components/schemas/Stage' } }
+        providers:
+          type: array
+          items:
+            type: object
+            required: [id, model, key_header]
+            properties:
+              id: { $ref: '#/components/schemas/Provider' }
+              model: { type: string }
+              key_header: { type: string }
+        limits:
+          type: object
+          properties:
+            max_brief_chars: { type: integer }
+            max_brand_text_chars: { type: integer }
+        commit: { type: string }
+    ErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error: { $ref: '#/components/schemas/Error' }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: Fixed codes. The message is fixed text for the code; it never holds upstream or request text.
+          enum:
+            - invalid_request
+            - missing_key
+            - key_rejected
+            - quota_exceeded
+            - upstream_timeout
+            - upstream_rejected
+            - model_not_found
+            - bad_model_output
+            - invented_fact
+            - too_many_jobs
+            - unauthorized
+            - not_invited
+            - not_found
+            - internal_error
+        message: { type: string }

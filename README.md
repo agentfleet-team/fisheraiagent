@@ -13,6 +13,7 @@ The directory page is generated from this table (`node tools-site/render.mjs`, f
 | YouTube transcript | One YouTube URL in, the full timed transcript out. A manual caption track in the spoken language becomes the transcript with zero Gemini calls; every other video goes to Gemini. Use it from a web page, a Discord bot, or the command line. | CLI + HTTP API + Discord bot + web page ready | [transcripts.agentfleet.team](https://transcripts.agentfleet.team/) |
 | Digest | N transcripts and their video metadata in, one episode script out for a named profile (first: `podcast-zh-tw-10min`). Same job API as the transcript tool; code and API in `src/digest/`. A tenant may fix the episode's `opening_line` and `closing_line` in the tenants document. | deployed at [digest.agentfleet.team](https://digest.agentfleet.team/) (bearer token required) | [Digest code](https://github.com/agentfleet-team/fisheraiagent/tree/main/src/digest) |
 | Voice | Episode script sections in, one zh-TW MP3 and one time mark per sentence out (Edge TTS), with a duration check. Same job API as the transcript tool; code and API in `src/voice/`. | deployed at [voice.agentfleet.team](https://voice.agentfleet.team/) (bearer token required) | [Voice code](https://github.com/agentfleet-team/fisheraiagent/tree/main/src/voice) |
+| Poster | A brief and your brand text in, one structured copy draft out (headline, sub, body, selling points, call to action). Invite-only. Bring your own Gemini, OpenAI or xAI key; brand text and keys stay in your browser. Code and API in `src/poster/`. | stage 1a built; not deployed yet | [Poster code](https://github.com/agentfleet-team/fisheraiagent/tree/main/src/poster) |
 
 Router app: [podcast-night](apps/podcast-night/README.md) runs the morning-podcast night across the transcript, digest, and voice tools.
 
@@ -26,6 +27,7 @@ Technical source code, operational templates, and architecture decision records 
 | Transcript tool | [`src/`](src/) | CLI, HTTP job service, Discord bot, MCP server, [`web/`](web/) page, and [`openapi.yaml`](openapi.yaml). |
 | Digest tool | [`src/digest/`](src/digest/) | Script generation job API ([README](src/digest/README.md)). |
 | Voice tool | [`src/voice/`](src/voice/) | Text-to-speech MP3 and time-mark job API ([README](src/voice/README.md)). |
+| Poster tool | [`src/poster/`](src/poster/) | Copy draft job API, sign-in with invite list, three model providers ([README](src/poster/README.md)); page in [`web-poster/`](web-poster/). |
 | Mac caption reader | [`src/caption-reader.ts`](src/caption-reader.ts) | Standalone HTTP caption reader ([`src/caption-reader-service.ts`](src/caption-reader-service.ts)) and remote adapter ([`src/captions-remote.ts`](src/captions-remote.ts)). |
 | Architecture decisions (ADRs) | [`docs/adr/`](docs/adr/) | Public technical ADRs, starting with [ADR 0001](docs/adr/0001-captions-first-transcript-source.md). |
 | Private technical RFCs and ADRs | allen-ai-os `docs/morning-podcast/rfc/` (RFC-001..004); allen-ai-os `docs/adr/0012-morning-podcast-night-loop.md` and `docs/adr/0013-mac-inbound-channels.md` | Text pointers only. The allen-ai-os repository is private. |

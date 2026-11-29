@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b2d50">
+  <title>Poster copy · AgentFleet</title>
+  <link rel="icon" href="/brand/agentfleet-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site-bar">
+    <a class="brand" href="/">
+      <img src="/brand/agentfleet-mark.svg" width="30" height="30" alt="">
+      <span class="brand-name">AgentFleet</span>
+    </a>
+    <div class="bar-end">
+      <span id="signed-in" hidden>
+        <span id="user-label"></span>
+        <a href="/auth/logout" data-i18n="signOut">Sign out</a>
+      </span>
+      <button id="settings-btn" type="button" aria-haspopup="dialog" hidden data-i18n="settings">Settings</button>
+    </div>
+  </header>
+
+  <div id="drawer-backdrop" hidden></div>
+  <aside id="settings-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
+    <h2 id="drawer-title" data-i18n="settings">Settings</h2>
+    <p class="hint" data-i18n="storeHint">Everything here stays in this browser (localStorage). The service receives it only when you press Generate.</p>
+
+    <h3 data-i18n="brandTitle">Brand text</h3>
+    <label for="brand-input" data-i18n="brandLabel">Paste your brand story, product notes and facts</label>
+    <textarea id="brand-input" rows="8" spellcheck="false"></textarea>
+    <label for="brand-file" data-i18n="brandFile">Or load a .txt or .md file</label>
+    <input id="brand-file" type="file" accept=".txt,.md,text/plain,text/markdown">
+    <p id="brand-state" class="hint"></p>
+
+    <h3 data-i18n="keysTitle">API keys</h3>
+    <label for="key-gemini">Gemini</label>
+    <input id="key-gemini" type="password" autocomplete="off" spellcheck="false">
+    <label for="key-openai">OpenAI</label>
+    <input id="key-openai" type="password" autocomplete="off" spellcheck="false">
+    <label for="key-xai">xAI (Grok)</label>
+    <input id="key-xai" type="password" autocomplete="off" spellcheck="false">
+    <p id="keys-state" class="hint"></p>
+    <div class="drawer-actions">
+      <button id="save-settings" type="button" class="primary" data-i18n="save">Save</button>
+      <button id="clear-settings" type="button" data-i18n="clear">Clear all</button>
+      <button id="close-drawer" type="button" data-i18n="close">Close</button>
+    </div>
+  </aside>
+
+  <main id="stage" class="home" data-stage="empty">
+    <div id="gate" hidden>
+      <h1 data-i18n="title">Poster copy</h1>
+      <p id="gate-text" class="tagline"></p>
+      <a id="signin-link" class="button primary" href="/auth/login" hidden data-i18n="signIn">Sign in with Google</a>
+    </div>
+
+    <div id="workspace" hidden>
+      <h1 data-i18n="title">Poster copy</h1>
+      <p class="tagline" data-i18n="tagline">Describe the poster you need. Get a full copy draft built from your brief and your brand text.</p>
+      <form id="job-form">
+        <label class="sr-only" for="brief-input" data-i18n="briefLabel">Brief</label>
+        <textarea id="brief-input" rows="3" required maxlength="4000"></textarea>
+        <div class="form-row">
+          <label for="provider-select" data-i18n="providerLabel">Model</label>
+          <select id="provider-select"></select>
+          <button id="submit-btn" type="submit" class="primary" data-i18n="submit">Generate</button>
+        </div>
+      </form>
+      <div id="status" role="status" aria-live="polite" hidden></div>
+      <section id="result" hidden>
+        <h2 id="r-headline"></h2>
+        <p id="r-sub" class="sub"></p>
+        <p id="r-body"></p>
+        <ul id="r-points"></ul>
+        <p class="cta"><span id="r-cta"></span></p>
+        <button id="copy-btn" type="button" data-i18n="copy">Copy</button>
+      </section>
+    </div>
+  </main>
+  <script src="/app.js" defer></script>
+</body>
+</html>
