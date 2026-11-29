@@ -1,6 +1,6 @@
-// Browser test for the poster page (agentfleet-team/fisheraiagent#141): a real
-// Chromium against the poster service with a fake OIDC provider and fake
-// provider APIs. No network, no real key.
+// Browser test for the poster page (agentfleet-team/fisheraiagent#141, #142):
+// a real Chromium against the poster service with a fake OIDC provider and
+// fake provider APIs. No network, no real key.
 // Run: npm run test:web (requires `npx playwright-core install chromium` once).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -24,6 +24,10 @@ let browser: Browser;
 let base = '';
 const calls: FakeCall[] = [];
 const invited = new Set(['alice@example.com']);
+// Texts the fake provider answers; each job's fake starts at index 0, so a
+// test sets the whole array before each submission.
+const TEXTS: string[] = [GOOD];
+const setTexts = (...texts: string[]) => TEXTS.splice(0, TEXTS.length, ...texts);
 
 before(async () => {
   oidc = new FakeOidcProvider();
@@ -47,7 +51,7 @@ before(async () => {
         provider,
         apiKey,
         model: MODELS[provider],
-        fetchImpl: fakeProviderFetch({ provider, apiKey: KEY, texts: [GOOD], calls }, MODELS[provider]),
+        fetchImpl: fakeProviderFetch({ provider, apiKey: KEY, texts: TEXTS, calls }, MODELS[provider]),
       }),
     logSink: () => undefined,
   });
@@ -119,5 +123,99 @@ test('an uninvited member sees the fixed not-invited page', async () => {
   await page.click('#signin-link');
   await page.waitForSelector('h1');
   assert.equal(await page.textContent('h1'), 'Not invited yet');
+  await context.close();
+});
+
+interface Draft {
+  headline: string;
+  sub: string;
+  body: string;
+  selling_points: string[];
+  cta: string;
+}
+const md = (d: Draft) =>
+  [`# ${d.headline}`, '', d.sub, '', d.body, '', ...d.selling_points.map((p) => `- ${p}`), '', d.cta, ''].join('\n');
+const tabCount = (page: import('playwright-core').Page) => page.locator('#versions .version-tab').count();
+
+test('revisions: brief -> 2 revisions -> approve v2 byte for byte; refresh keeps versions', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US', acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector('#job-form:not([hidden])');
+
+  await page.click('#settings-btn');
+  await page.fill('#brand-input', BRAND);
+  await page.fill('#key-openai', KEY);
+  await page.click('#save-settings');
+  await page.click('#close-drawer');
+  await page.selectOption('#provider-select', 'openai');
+
+  setTexts(GOOD);
+  await page.fill('#brief-input', 'Poster for the autumn mug launch. Highlight the 350 ml stoneware mug in moss green.');
+  await page.click('#submit-btn');
+  await page.waitForSelector('#result:not([hidden])');
+  assert.equal(await tabCount(page), 1);
+
+  setTexts(JSON.stringify({ changes: { headline: 'Autumn mugs, thrown slowly' } }));
+  await page.fill('#comment-input', 'Punch up only the headline.');
+  await page.click('#revise-btn');
+  await page.waitForFunction(() => document.querySelectorAll('#versions .version-tab').length === 2);
+  assert.equal((await page.textContent('#revise-target'))?.includes('v2'), true);
+
+  setTexts(JSON.stringify({ changes: { cta: 'Reserve your autumn mug' } }));
+  await page.fill('#comment-input', 'Change the call to action.');
+  await page.click('#revise-btn');
+  await page.waitForFunction(() => document.querySelectorAll('#versions .version-tab').length === 3);
+
+  // v2 = the first draft with only the headline changed; byte-identical elsewhere.
+  const v2: Draft = { ...JSON.parse(GOOD), headline: 'Autumn mugs, thrown slowly' };
+  const expected = md(v2);
+
+  // Pick v2, not the latest, and approve it. Approval makes no provider call.
+  await page.locator('#versions .version-tab').nth(1).click();
+  assert.equal(await page.textContent('#r-headline'), 'Autumn mugs, thrown slowly');
+  const callsBefore = calls.length;
+  await page.click('#approve-btn');
+  await page.waitForSelector('#final:not([hidden])');
+  assert.equal(await page.textContent('#final-version'), 'v2');
+  assert.equal(await page.textContent('#final-text'), expected);
+  assert.equal(await page.getAttribute('#stage', 'data-stage'), 'approved');
+  assert.equal(calls.length, callsBefore);
+
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#final-download')]);
+  assert.equal(download.suggestedFilename(), 'poster-copy-v2.md');
+  const downloadPath = await download.path();
+  assert.ok(downloadPath);
+  assert.equal(readFileSync(downloadPath, 'utf8'), expected);
+
+  await page.click('#final-copy');
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
+
+  await page.reload();
+  await page.waitForSelector('#job-form:not([hidden])');
+  assert.equal(await tabCount(page), 3);
+  assert.equal(await page.textContent('#final-text'), expected);
+  // The stored versions hold each draft as returned, byte for byte.
+  const stored = JSON.parse((await page.evaluate(() => localStorage.getItem('poster.versions'))) ?? '[]');
+  assert.equal(stored.length, 3);
+  assert.deepEqual(stored[1].draft, v2);
+  await context.close();
+});
+
+test('a cleared browser starts empty with no error', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector('#job-form:not([hidden])');
+  assert.equal(await tabCount(page), 0);
+  assert.ok(await page.isHidden('#result'));
+  assert.ok(await page.isHidden('#final'));
+  assert.ok(await page.isHidden('#status'));
+  assert.equal(await page.getAttribute('#stage', 'data-stage'), 'empty');
+  assert.equal(await page.inputValue('#brief-input'), '');
   await context.close();
 });

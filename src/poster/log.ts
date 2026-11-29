@@ -11,7 +11,7 @@ export type PosterLogEvent =
   | 'node_end'
   | 'node_fail';
 
-export type PosterNode = 'validate' | 'draft' | 'check';
+export type PosterNode = 'validate' | 'draft' | 'revise' | 'check';
 
 export interface PosterLogFields {
   job_id?: string;
@@ -36,7 +36,7 @@ export function logLine(sink: PosterLogSink, event: PosterLogEvent, fields: Post
   if (fields.provider !== undefined && /^(gemini|openai|xai)$/.test(fields.provider)) safe.provider = fields.provider;
   if (fields.code !== undefined && /^[a-z_]{1,40}$/.test(fields.code)) safe.code = fields.code;
   if (fields.port !== undefined) safe.port = fields.port;
-  if (fields.node !== undefined && /^(validate|draft|check)$/.test(fields.node)) safe.node = fields.node;
+  if (fields.node !== undefined && /^(validate|draft|revise|check)$/.test(fields.node)) safe.node = fields.node;
   if (fields.attempt !== undefined && Number.isInteger(fields.attempt) && fields.attempt >= 0) safe.attempt = fields.attempt;
   sink(JSON.stringify({ event, ...safe }));
 }

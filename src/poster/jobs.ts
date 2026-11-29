@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { checkDraft } from './check.js';
-import type { CopyDraft, CopyRequest, Provider, Stage } from './contract.js';
+import { checkDraft, checkRevision } from './check.js';
+import { isReviseRequest, type CopyDraft, type CopyJobRequest, type CopyRequest, type Provider, type ReviseRequest, type Stage } from './contract.js';
 import { errorView, PosterError, posterCodeOf, type PosterErrorCode, type PosterErrorView } from './errors.js';
-import { logLine, type PosterLogFields, type PosterLogSink } from './log.js';
+import { logLine, type PosterLogFields, type PosterLogSink, type PosterNode } from './log.js';
 import type { CopyModel } from './models.js';
-import { buildDraftPrompt, buildRepairPrompt, SYSTEM_PROMPT } from './prompt.js';
+import { buildDraftPrompt, buildRepairPrompt, buildRevisePrompt, buildReviseRepairPrompt, SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE } from './prompt.js';
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'failed';
 
@@ -53,7 +53,7 @@ export class CopyJobStore {
     return (this.deps.now ?? Date.now)();
   }
 
-  submit(owner: string, request: CopyRequest, apiKey: string): SubmitOutcome {
+  submit(owner: string, request: CopyJobRequest, apiKey: string): SubmitOutcome {
     this.prune();
     let running = 0;
     for (const r of this.records.values()) {
@@ -82,13 +82,16 @@ export class CopyJobStore {
     return view;
   }
 
-  private async run(id: string, request: CopyRequest, apiKey: string): Promise<void> {
+  private async run(id: string, request: CopyJobRequest, apiKey: string): Promise<void> {
     const record = this.records.get(id);
     if (!record) return;
     record.status = 'running';
     try {
       const model = this.deps.modelFactory(request.provider, apiKey);
-      record.result = await draftAndCheck(model, request, { job_id: id, provider: request.provider, sink: this.deps.logSink });
+      const ctx = { job_id: id, provider: request.provider, sink: this.deps.logSink };
+      record.result = isReviseRequest(request)
+        ? await reviseAndCheck(model, request, ctx)
+        : await draftAndCheck(model, request, ctx);
       record.status = 'done';
       logLine(this.deps.logSink, 'job_done', { job_id: id, provider: request.provider });
     } catch (err) {
@@ -119,18 +122,26 @@ interface NodeLogContext {
   sink: PosterLogSink;
 }
 
-// The draft node and the check node: one model call, then up to
+interface Pipeline {
+  // The model-call node ('draft' for a new draft, 'revise' for a revision).
+  node: PosterNode;
+  system: string;
+  firstPrompt: string;
+  repairPrompt: (output: string, problems: string[]) => string;
+  check: (output: string) => { ok: true; draft: CopyDraft } | { ok: false; kind: 'unreadable' | 'invented'; problems: string[] };
+}
+
+// The model node and the check node: one model call, then up to
 // MAX_REPAIR_CALLS repair calls that name the failed checks. Every model
-// call is a draft attempt and every checkDraft run a check attempt; each
+// call is an attempt of its node and every check run a check attempt; each
 // logs node_start then node_end, or node_fail with the fixed code that
 // ends the job.
-async function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogContext): Promise<CopyDraft> {
-  const sources = { brief: request.brief, brandText: request.brand_text };
-  const draft = async (attempt: number, prompt: string): Promise<string> => {
-    const fields: PosterLogFields = { node: 'draft', job_id: ctx.job_id, provider: ctx.provider, attempt };
+async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogContext): Promise<CopyDraft> {
+  const call = async (attempt: number, prompt: string): Promise<string> => {
+    const fields: PosterLogFields = { node: pipeline.node, job_id: ctx.job_id, provider: ctx.provider, attempt };
     logLine(ctx.sink, 'node_start', fields);
     try {
-      const out = await model({ system: SYSTEM_PROMPT, prompt });
+      const out = await model({ system: pipeline.system, prompt });
       logLine(ctx.sink, 'node_end', fields);
       return out;
     } catch (err) {
@@ -138,11 +149,11 @@ async function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLo
       throw err;
     }
   };
-  let output = await draft(0, buildDraftPrompt(request));
+  let output = await call(0, pipeline.firstPrompt);
   for (let attempt = 0; ; attempt += 1) {
     const fields: PosterLogFields = { node: 'check', job_id: ctx.job_id, provider: ctx.provider, attempt };
     logLine(ctx.sink, 'node_start', fields);
-    const checked = checkDraft(output, sources);
+    const checked = pipeline.check(output);
     if (checked.ok) {
       logLine(ctx.sink, 'node_end', fields);
       return checked.draft;
@@ -154,6 +165,40 @@ async function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLo
     }
     // The check ran and named problems; the repair call is the next attempt.
     logLine(ctx.sink, 'node_end', fields);
-    output = await draft(attempt + 1, buildRepairPrompt(request, output, checked.problems));
+    output = await call(attempt + 1, pipeline.repairPrompt(output, checked.problems));
   }
+}
+
+function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogContext): Promise<CopyDraft> {
+  return runPipeline(
+    model,
+    {
+      node: 'draft',
+      system: SYSTEM_PROMPT,
+      firstPrompt: buildDraftPrompt(request),
+      repairPrompt: (output, problems) => buildRepairPrompt(request, output, problems),
+      check: (output) => checkDraft(output, { brief: request.brief, brandText: request.brand_text }),
+    },
+    ctx,
+  );
+}
+
+function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: NodeLogContext): Promise<CopyDraft> {
+  return runPipeline(
+    model,
+    {
+      node: 'revise',
+      system: SYSTEM_PROMPT_REVISE,
+      firstPrompt: buildRevisePrompt(request),
+      repairPrompt: (output, problems) => buildReviseRepairPrompt(request, output, problems),
+      check: (output) =>
+        checkRevision(output, {
+          brief: request.brief,
+          brandText: request.brand_text,
+          comment: request.comment,
+          previous: request.previous,
+        }),
+    },
+    ctx,
+  );
 }

@@ -15,6 +15,14 @@ git tags on `main`.
   member's own key (agentfleet-team/fisheraiagent#141). The brand text and keys
   stay in the browser; the service stores neither. The draft check refuses
   numbers, links and names that the brief and brand text do not hold.
+- Poster tool, stage 1b (agentfleet-team/fisheraiagent#142): a comment on a
+  copy version produces the next version. `POST /v1/copy-jobs` accepts
+  `previous` + `comment`; the model answers `{"changes": {...}}` naming only
+  the fields to change and the service merges the patch onto the previous
+  version, so unnamed fields keep their bytes. The page lists every version
+  (kept in the browser), the member picks any one and approves it; approval
+  makes no model call and the final copy downloads as `.md` or copies to the
+  clipboard.
 
 ## [0.2.0] - 2026-11-30
 
