@@ -7,6 +7,8 @@ git tags on `main`.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
 ### Added
 
 - Poster tool, stage 1a (`dist/poster/server.js`, port 8084, `web-poster/`): an
@@ -23,11 +25,6 @@ git tags on `main`.
   (kept in the browser), the member picks any one and approves it; approval
   makes no model call and the final copy downloads as `.md` or copies to the
   clipboard.
-
-## [0.2.0] - 2026-11-30
-
-### Added
-
 - Digest tool (`dist/digest/server.js`, port 8081): N transcripts and their
   video metadata in, one episode script out for a named profile, over the
   same job API as the transcript tool. First profile `podcast-zh-tw-10min`
