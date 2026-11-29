@@ -2,17 +2,17 @@
 
 Open-source AI agent tools by [AgentFleet](https://agentfleet.team/). Self-host them for free, or use them through AgentFleet.
 
-> Status: the YouTube transcript CLI, HTTP job API, web page, Discord bot, optional web sign-in with per-tenant limits, and an AWS deployment recipe work.
+> Status: the YouTube transcript CLI, HTTP job API, web page, Discord bot, optional web sign-in with per-tenant limits, the digest and voice tools, the podcast-night router, and a self-host AWS example work. The hosted AgentFleet service runs the transcript tool, the Discord bot, the digest tool and the voice tool.
 
 ## Tools
 
-The directory page [tools.agentfleet.team](https://tools.agentfleet.team/) is generated from this table (`node tools-site/render.mjs`, folder `tools-site/`). Each row needs an https link in the Link column.
+The directory page is generated from this table (`node tools-site/render.mjs`, folder `tools-site/`). It is not published yet: `tools.agentfleet.team` does not serve it today. Each row needs an https link in the Link column.
 
 | Tool | What it does | Status | Link |
 |---|---|---|---|
 | YouTube transcript | One YouTube URL in, the full timed transcript out. A manual caption track in the spoken language becomes the transcript with zero Gemini calls; every other video goes to Gemini. Use it from a web page, a Discord bot, or the command line. | CLI + HTTP API + Discord bot + web page ready | [transcripts.agentfleet.team](https://transcripts.agentfleet.team/) |
-| Digest | N transcripts and their video metadata in, one episode script out for a named profile (first: `podcast-zh-tw-10min`). Same job API as the transcript tool; code and API in `src/digest/`. A tenant may fix the episode's `opening_line` and `closing_line` in the tenants document. | built, not deployed | [Digest code](https://github.com/agentfleet-team/fisheraiagent/tree/main/src/digest) |
-| Voice | Episode script sections in, one zh-TW MP3 and one time mark per sentence out (Edge TTS), with a duration check. Same job API as the transcript tool; code and API in `src/voice/`. | built, not deployed | [Voice code](https://github.com/agentfleet-team/fisheraiagent/tree/main/src/voice) |
+| Digest | N transcripts and their video metadata in, one episode script out for a named profile (first: `podcast-zh-tw-10min`). Same job API as the transcript tool; code and API in `src/digest/`. A tenant may fix the episode's `opening_line` and `closing_line` in the tenants document. | deployed at [digest.agentfleet.team](https://digest.agentfleet.team/) (bearer token required) | [Digest code](https://github.com/agentfleet-team/fisheraiagent/tree/main/src/digest) |
+| Voice | Episode script sections in, one zh-TW MP3 and one time mark per sentence out (Edge TTS), with a duration check. Same job API as the transcript tool; code and API in `src/voice/`. | deployed at [voice.agentfleet.team](https://voice.agentfleet.team/) (bearer token required) | [Voice code](https://github.com/agentfleet-team/fisheraiagent/tree/main/src/voice) |
 
 Router app: [podcast-night](apps/podcast-night/README.md) runs the morning-podcast night across the transcript, digest, and voice tools.
 
@@ -423,22 +423,27 @@ Gemini reads public or unlisted YouTube videos only, one video per request. See 
 
 ## Release checklist
 
-Releases are semantic-version git tags on `main` (`vMAJOR.MINOR.PATCH`); user-visible changes and migration notes live in [CHANGELOG.md](CHANGELOG.md). The image records its identity (`APP_VERSION`, `APP_COMMIT`) so the deployed build reports itself at `GET /v1/config` and in the page footer.
+Releases are semantic-version git tags on `main` (`vMAJOR.MINOR.PATCH`); user-visible changes and migration notes live in [CHANGELOG.md](CHANGELOG.md). Every image records its identity (`APP_VERSION`, `APP_COMMIT`) so the deployed build reports itself at `GET /v1/config` and in the page footer. A sha build reports `git describe --long`, for example `v0.2.0-3-g<sha>`, and the readback of `ownerrun fisheraiagent-aws` prints `version=` and `commits_since_tag=`.
 
-1. Move the `Unreleased` changelog entries under `## [X.Y.Z] - YYYY-MM-DD` and merge to `main`.
-2. On `main`: `npm ci && npm run build && npm test && npm run test:web && npm run typecheck` all green, then the live acceptance gate (the 9-run D2 oracle) on the same commit.
-3. Tag the accepted commit: `git tag -a vX.Y.Z -m "vX.Y.Z" <sha>` and `git push origin vX.Y.Z`.
-4. Build the image with the version and full commit sha baked in, tagged by both:
+The hosted AgentFleet service deploys through two owner steps, run by the owner on the host in this order. `fisheraiagent-aws` builds and pushes the image; `faiservice` rolls it out. `<sha>` is a full commit sha on `main`.
 
-   ```bash
-   docker build \
-     --build-arg APP_VERSION=vX.Y.Z --build-arg APP_COMMIT=<full sha> \
-     -t <ecr-repo>:vX.Y.Z -t <ecr-repo>:<full sha> .
-   docker push <ecr-repo>:vX.Y.Z && docker push <ecr-repo>:<full sha>
-   ```
+1. Open a changelog PR: move the `Unreleased` entries under `## [X.Y.Z] - YYYY-MM-DD`, check that every user-visible commit since the last tag has a line, and merge it to `main`.
+2. On `main`: `npm ci && npm run build && npm test && npm run test:web && npm run typecheck` all green.
+3. Live check of the sha: `ownerrun fisheraiagent-aws <sha>`, then `ownerrun faiservice <sha>`. Run the live acceptance gate (the 9-run D2 oracle) against the service.
+4. Tag the accepted commit: `git tag -a vX.Y.Z -m "vX.Y.Z" <sha>` and `git push origin vX.Y.Z`.
+5. Release: `ownerrun fisheraiagent-aws vX.Y.Z`, then `ownerrun faiservice vX.Y.Z`. The commit already has a sha image, so the step rebuilds the same commit with `APP_VERSION=vX.Y.Z` and pushes only the version tag.
+6. Readback: `GET /v1/config` on the site reports `"version": "vX.Y.Z"`, and the page footer shows it.
+7. Rollback: run `ownerrun faiservice <previous vX.Y.Z>`.
 
-5. Deploy the `vX.Y.Z` image tag, then live check: `GET /v1/config` on the site reports `"version": "vX.Y.Z"` and the page footer shows it.
-6. Rollback: deploy the previous version tag.
+A self-hoster builds the image with the version and commit baked in, and deploys it by their own means ([deploy/aws](deploy/aws/README.md) is one example):
+
+```bash
+docker build \
+  --build-arg APP_VERSION=vX.Y.Z --build-arg APP_COMMIT=<full sha> \
+  -t <ecr-repo>:vX.Y.Z -t <ecr-repo>:<full sha> .
+```
+
+Without `--build-arg APP_VERSION` the image reports `0.0.0-dev`.
 
 ## License
 
