@@ -133,6 +133,19 @@ test('the next-addition hint names a product from recent briefs that has no phot
   assert.deepEqual(BV.suggest(s2, old.slice(1).concat([{ brief: 'VEGGIE PLATE' }])), { kind: 'photo', product: 'Veggie Plate' });
 });
 
+test('a Latin product name matches whole words only; a CJK name matches as a substring', () => {
+  const store = BV.emptyStore();
+  BV.commit(store, { products: [{ name: 'tea', contents: [] }] }, T0);
+  assert.deepEqual(BV.suggest(store, [{ brief: 'A poster for tea' }]), { kind: 'photo', product: 'tea' });
+  assert.deepEqual(BV.suggest(store, [{ brief: 'Tea, please.' }]), { kind: 'photo', product: 'tea' });
+  assert.equal(BV.suggest(store, [{ brief: 'A poster for steak' }]), null);
+  assert.equal(BV.suggest(store, [{ brief: 'a poster for teapots' }]), null);
+  const cjk = BV.emptyStore();
+  BV.commit(cjk, { products: [{ name: '菜盤', contents: [] }] }, T0);
+  assert.deepEqual(BV.suggest(cjk, [{ brief: '新品菜盤上市海報' }]), { kind: 'photo', product: '菜盤' });
+  assert.equal(BV.suggest(cjk, [{ brief: '新品海報' }]), null);
+});
+
 test('the job log is capped and a damaged store reads as empty', () => {
   let log: unknown[] = [];
   for (let i = 0; i < 80; i++) log = BV.logJob(log, { brief: `b${i}` });

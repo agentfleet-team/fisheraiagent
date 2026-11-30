@@ -1,4 +1,4 @@
-(() => {
+(async () => {
   'use strict';
 
   const STRINGS = {
@@ -25,6 +25,7 @@
       logoLabel: 'Logo (PNG, JPEG or WebP)',
       photosLabel: 'Product photos (up to 6)',
       assetsSaved: 'Stored in this browser: ',
+      storeFailed: 'This browser could not save your brand profile, so nothing new was saved. Your previous saved version is unchanged.',
       assetsNone: 'No logo or photos stored.',
       assetsTooBig: 'A file was too large and was not kept.',
       productsTitle: 'Products',
@@ -166,6 +167,7 @@
       logoLabel: 'Logo（PNG、JPEG 或 WebP）',
       photosLabel: '產品照片（至多 6 張）',
       assetsSaved: '已儲存在此瀏覽器：',
+      storeFailed: '此瀏覽器無法儲存品牌設定，這次的內容沒有存下。先前已儲存的版本不受影響。',
       assetsNone: '尚未儲存 Logo 或照片。',
       assetsTooBig: '有檔案太大，未保存。',
       productsTitle: '產品',
@@ -443,15 +445,50 @@
   // the working logo and photos below point into it, so a photo kept across
   // versions costs the browser quota one copy.
   const BV = globalThis.BrandVersions;
-  let brandStore = BV.parseStore(loadJson(LS_BRAND_STORE, null));
+  // Photo bytes and the profile history live in IndexedDB, which holds far
+  // more than the localStorage quota (about 5 MB). One record holds the
+  // history store and the working logo and photo references, so a save is
+  // all-or-nothing: when it fails the previous saved version stays whole.
+  // localStorage keeps only small settings.
+  const IDB_NAME = 'poster-brand';
+  const IDB_STORE = 'kv';
+  const IDB_KEY = 'profile';
+  const idbOpen = () => new Promise((resolve, reject) => {
+    if (!globalThis.indexedDB) {
+      reject(new Error('indexedDB unavailable'));
+      return;
+    }
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error('indexedDB blocked'));
+  });
+  // Runs work(objectStore) in one transaction; resolves with the request
+  // result it returns once the transaction has committed.
+  const idbTx = (db, mode, work) => new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, mode);
+    const req = work(tx.objectStore(IDB_STORE));
+    tx.oncomplete = () => resolve(req?.result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('transaction aborted'));
+  });
+  let idb = null;
+  let savedRecord;
+  try {
+    idb = await idbOpen();
+    savedRecord = await idbTx(idb, 'readonly', (os) => os.get(IDB_KEY));
+  } catch {
+    idb = null;
+  }
+  const fromIdb = savedRecord !== null && typeof savedRecord === 'object';
+  let brandStore = BV.parseStore(fromIdb ? savedRecord.store : loadJson(LS_BRAND_STORE, null));
   let jobLog = (loadJson(LS_JOB_LOG, []) || []).filter((e) => e && typeof e.brief === 'string');
-  let legacyAssets = false;
   // A stored asset is a reference into the history store; a full asset from
-  // before the history existed is accepted once and moved into the store.
+  // before the history existed is accepted and moved into IndexedDB below.
   const hydrateAsset = (e) => {
     if (!e || typeof e !== 'object') return null;
     if (isAsset(e)) {
-      legacyAssets = true;
       return { ...e };
     }
     const a = brandStore.assets[e.asset];
@@ -464,8 +501,8 @@
     if (typeof e.description === 'string' && e.description.trim() !== '') base.description = e.description.trim().slice(0, 300);
     return base;
   };
-  let logo = hydrateAsset(loadJson(LS_LOGO, null));
-  let photos = (loadJson(LS_PHOTOS, []) || []).map(hydratePhoto).filter(Boolean).slice(0, 6);
+  let logo = hydrateAsset(fromIdb ? savedRecord.logo : loadJson(LS_LOGO, null));
+  let photos = ((fromIdb ? savedRecord.photos : loadJson(LS_PHOTOS, [])) || []).map(hydratePhoto).filter(Boolean).slice(0, 6);
   // The structured brand profile: the member's tenant data the engines read
   // later — products with contents, audience segments, colour codes — kept
   // browser-side like the assets and sent inside brand_profile on each job.
@@ -608,14 +645,13 @@
     }
     return Object.keys(p).length ? p : undefined;
   };
-  const persistBrandStore = () => {
-    try {
-      localStorage.setItem(LS_BRAND_STORE, JSON.stringify(brandStore));
-    } catch {
-      // Quota exceeded: the history still works for this session.
-    }
+  const storageFailed = () => {
+    $('assets-state').textContent = t('storeFailed');
+    showStatus(t('storeFailed'), { error: true });
   };
-  const persistAssets = () => {
+  // The record a save writes: the history store plus the working logo and
+  // photo references into it. Built and cloned now, written in order.
+  const buildRecord = () => {
     const logoId = logo ? BV.intern(brandStore, logo) : null;
     const photoRefs = photos.map((p) => ({
       asset: BV.intern(brandStore, p),
@@ -623,16 +659,34 @@
       ...(p.description === undefined ? {} : { description: p.description }),
     }));
     BV.prune(brandStore, [...(logoId ? [logoId] : []), ...photoRefs.map((r) => r.asset)]);
-    try {
-      if (logoId) localStorage.setItem(LS_LOGO, JSON.stringify({ asset: logoId }));
-      else localStorage.removeItem(LS_LOGO);
-      localStorage.setItem(LS_PHOTOS, JSON.stringify(photoRefs));
-    } catch {
-      // Quota exceeded: the assets still work for this session.
-    }
-    persistBrandStore();
+    return structuredClone({ store: brandStore, logo: logoId ? { asset: logoId } : null, photos: photoRefs });
   };
-  if (legacyAssets) persistAssets();
+  let writeChain = Promise.resolve();
+  // Resolves when the record is in IndexedDB; rejects when it is not. One
+  // transaction, so a failure leaves the previous record untouched.
+  const saveProfile = () => {
+    if (!idb) return Promise.reject(new Error('no storage'));
+    const record = buildRecord();
+    const done = writeChain.then(() => idbTx(idb, 'readwrite', (os) => os.put(record, IDB_KEY)));
+    writeChain = done.catch(() => {});
+    return done;
+  };
+  const persistAssets = () => {
+    saveProfile().catch(storageFailed);
+  };
+  // The first load after this change moves a localStorage profile into
+  // IndexedDB once; the old keys go only after the new copy is written.
+  const hasLegacyProfile = [LS_BRAND_STORE, LS_LOGO, LS_PHOTOS].some((k) => localStorage.getItem(k) !== null);
+  if (!fromIdb && hasLegacyProfile) {
+    try {
+      await saveProfile();
+      localStorage.removeItem(LS_BRAND_STORE);
+      localStorage.removeItem(LS_LOGO);
+      localStorage.removeItem(LS_PHOTOS);
+    } catch {
+      storageFailed();
+    }
+  }
   const renderAssets = () => {
     const lp = $('logo-preview');
     const pp = $('photos-preview');
@@ -713,19 +767,29 @@
   // one; returns the version number, or null when nothing was ever saved.
   // The drawer's Save, an import and every job call it, so a job always
   // names a version that exists in the history.
-  const commitProfile = () => {
+  // A failed save rolls the version back and returns undefined, so no job
+  // ever names a version that is not in storage.
+  const commitProfile = async () => {
     const wire = brandProfile(true);
     const before = brandStore.versions.length;
     const version = BV.commit(brandStore, wire ?? {}, Date.now());
-    if (brandStore.versions.length !== before) persistBrandStore();
-    return version;
+    if (brandStore.versions.length === before) return version;
+    try {
+      await saveProfile();
+      return version;
+    } catch {
+      brandStore.versions.length = before;
+      storageFailed();
+      return undefined;
+    }
   };
   // The profile fields a job carries, the version they were saved as, and a
   // log line so the suggestion can read recent briefs. An empty profile adds
   // nothing and never blocks a job.
-  const jobBrand = (withAssets, kind, brief) => {
+  const jobBrand = async (withAssets, kind, brief) => {
     const profile = brandProfile(withAssets);
-    const version = commitProfile();
+    const version = await commitProfile();
+    if (version === undefined) return null;
     jobLog = BV.logJob(jobLog, { at: new Date().toISOString(), kind, brief, ...(version ? { brand_profile_version: version } : {}) });
     try {
       localStorage.setItem(LS_JOB_LOG, JSON.stringify(jobLog));
@@ -825,7 +889,7 @@
   $('close-drawer').addEventListener('click', closeDrawer);
   backdrop.addEventListener('click', closeDrawer);
 
-  $('save-settings').addEventListener('click', () => {
+  $('save-settings').addEventListener('click', async () => {
     const text = brandInput.value.trim();
     if (text) localStorage.setItem(LS_BRAND, text);
     else localStorage.removeItem(LS_BRAND);
@@ -834,8 +898,8 @@
       if (value) localStorage.setItem(lsKey(id), value);
       $(`key-${id}`).value = '';
     }
-    commitProfile();
     refreshSettingsState();
+    await commitProfile();
     renderKnow();
   });
   $('clear-settings').addEventListener('click', () => {
@@ -856,6 +920,9 @@
     localStorage.removeItem(LS_JOB_LOG);
     brandStore = BV.emptyStore();
     jobLog = [];
+    if (idb) {
+      writeChain = writeChain.then(() => idbTx(idb, 'readwrite', (os) => os.delete(IDB_KEY))).catch(storageFailed);
+    }
     for (const id of PROVIDER_IDS) localStorage.removeItem(lsKey(id));
     logo = null;
     photos = [];
@@ -917,7 +984,7 @@
         }));
     }
     persistAssets();
-    commitProfile();
+    await commitProfile();
     refreshSettingsState();
     renderAssets();
     renderProfile();
@@ -1332,7 +1399,11 @@
     const brief = briefInput.value.trim();
     setBusy(true);
     showStatus(t('queued'));
-    const brand = jobBrand(false, 'copy', brief);
+    const brand = await jobBrand(false, 'copy', brief);
+    if (!brand) {
+      setBusy(false);
+      return;
+    }
     try {
       const job = await submitJob(
         { brief, brand_text: brandText(), provider: auth.provider, ...brand },
@@ -1367,7 +1438,8 @@
     const brief = briefInput.value.trim();
     const v = versions[selected];
     const from = selected + 1;
-    const brand = jobBrand(false, 'copy', brief);
+    const brand = await jobBrand(false, 'copy', brief);
+    if (!brand) return;
     setBusy(true);
     showStatus(t('queued'));
     try {
@@ -1653,7 +1725,8 @@
       showStatus(t('errInternal'), { error: true });
       return;
     }
-    const brand = jobBrand(true, 'image', briefInput.value.trim());
+    const brand = await jobBrand(true, 'image', briefInput.value.trim());
+    if (!brand) return;
     const payload = {
       copy: draft,
       approved_hash,
@@ -1707,7 +1780,8 @@
       showStatus(t('errInternal'), { error: true });
       return;
     }
-    const brand = jobBrand(true, 'image', briefInput.value.trim());
+    const brand = await jobBrand(true, 'image', briefInput.value.trim());
+    if (!brand) return;
     const payload = {
       copy,
       approved_hash,
@@ -1751,7 +1825,8 @@
     const auth = providerAuth();
     if (!auth) return;
     const v = imageVersions[iselected];
-    const brand = jobBrand(true, 'image', briefInput.value.trim());
+    const brand = await jobBrand(true, 'image', briefInput.value.trim());
+    if (!brand) return;
     const payload = {
       copy: v.copy,
       approved_hash: v.approved_hash,

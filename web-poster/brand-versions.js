@@ -193,6 +193,22 @@
 
   const norm = (s) => s.trim().toLowerCase();
 
+  // A product name is in a brief when it appears there. Latin-script names
+  // match whole words only ('tea' is not in 'steak'); a name with CJK
+  // characters, which have no spaces between words, matches as a substring.
+  const CJK = /[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+  const isWordChar = (c) => c !== undefined && /[\p{L}\p{N}_]/u.test(c);
+  function mentions(brief, name) {
+    const b = norm(brief);
+    const n = norm(name);
+    if (n === '') return false;
+    if (CJK.test(n)) return b.includes(n);
+    for (let at = b.indexOf(n); at !== -1; at = b.indexOf(n, at + 1)) {
+      if (!isWordChar(b[at - 1]) && !isWordChar(b[at + n.length])) return true;
+    }
+    return false;
+  }
+
   // At most one suggestion, chosen by code from gaps in recent jobs: a
   // product the member named in a recent brief that has no photo. The most
   // recent brief wins; within a brief, the first product in profile order.
@@ -204,10 +220,10 @@
     const photographed = new Set((last.profile.photos ?? []).map((ph) => (ph.product ? norm(ph.product) : '')));
     const recent = log.slice(-RECENT_JOBS).reverse();
     for (const job of recent) {
-      const brief = norm(String(job.brief ?? ''));
-      if (brief === '') continue;
+      const brief = String(job.brief ?? '');
+      if (brief.trim() === '') continue;
       for (const p of products) {
-        if (brief.includes(norm(p.name)) && !photographed.has(norm(p.name))) {
+        if (mentions(brief, p.name) && !photographed.has(norm(p.name))) {
           return { kind: 'photo', product: p.name };
         }
       }

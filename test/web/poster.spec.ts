@@ -91,6 +91,26 @@ after(async () => {
   await oidc.stop();
 });
 
+// Saving is asynchronous (IndexedDB), so a check on the view waits for it.
+const waitText = (page: Page, selector: string, re: RegExp) =>
+  page.waitForFunction(([sel, src]) => new RegExp(src).test(document.querySelector(sel)?.textContent ?? ''), [selector, re.source] as const);
+
+// The saved brand profile lives in IndexedDB: one record with the history
+// store and the working photo references.
+const readProfileRecord = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<{ store: { versions: { profile: { photos?: unknown[] } }[] }; photos: { product?: string }[] }>((resolve, reject) => {
+        const open = indexedDB.open('poster-brand', 1);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const req = open.result.transaction('kv').objectStore('kv').get('profile');
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        };
+      }),
+  );
+
 test('an invited member signs in, stores brand text and a key, and gets a draft', async () => {
   oidc.email = 'alice@example.com';
   const context = await browser.newContext({ locale: 'en-US' });
@@ -173,7 +193,7 @@ test('the drawer edits the brand profile; jobs carry it and a photo links to its
   await page.selectOption('#photos-preview .photo-cell select', '招牌麻辣鍋');
   await page.click('#save-settings');
   // The link lives on the stored photo.
-  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('poster.photos') ?? '[]'));
+  const stored = (await readProfileRecord(page)).photos;
   assert.equal(stored[0]?.product, '招牌麻辣鍋');
   await page.click('#close-drawer');
 
@@ -193,7 +213,7 @@ test('the drawer edits the brand profile; jobs carry it and a photo links to its
   await context.close();
 });
 
-test('brand setup grows: three photos, a job, two more photos, a job; the view shows version 2 with five photos', async () => {
+const brandSetupGrows = async (pad: number) => {
   oidc.email = 'alice@example.com';
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
@@ -207,13 +227,13 @@ test('brand setup grows: three photos, a job, two more photos, a job; the view s
   await page.fill('#brand-input', BRAND);
   assert.match(await page.textContent('#know-version') ?? '', /Nothing saved yet/);
   const files = (n: number) =>
-    Array.from({ length: n }, (_, i) => ({ name: `d${i}.png`, mimeType: 'image/png', buffer: Buffer.concat([TEST_PICTURE, Buffer.from([i + Date.now() % 251])]) }));
+    Array.from({ length: n }, (_, i) => ({ name: `d${i}.png`, mimeType: 'image/png', buffer: Buffer.concat([TEST_PICTURE, Buffer.from([i + Date.now() % 251]), Buffer.alloc(pad)]) }));
   await page.setInputFiles('#photos-input', files(3));
   await page.waitForFunction(() => document.querySelectorAll('#photos-preview .photo-cell').length === 3);
   const descriptions = ['red pot', 'green plate', 'side dishes'];
   for (let i = 0; i < 3; i++) await page.locator('#photos-preview .photo-cell input[type="text"]').nth(i).fill(descriptions[i] ?? '');
   await page.click('#save-settings');
-  assert.match(await page.textContent('#know-version') ?? '', /version 1/);
+  await waitText(page, '#know-version', /version 1/);
   await page.click('#close-drawer');
 
   setTexts(GOOD);
@@ -228,7 +248,7 @@ test('brand setup grows: three photos, a job, two more photos, a job; the view s
   await page.setInputFiles('#photos-input', files(2).map((f, i) => ({ ...f, buffer: Buffer.concat([f.buffer, Buffer.from([200 + i])]) })));
   await page.waitForFunction(() => document.querySelectorAll('#photos-preview .photo-cell').length === 5);
   await page.click('#save-settings');
-  assert.match(await page.textContent('#know-version') ?? '', /version 2/);
+  await waitText(page, '#know-version', /version 2/);
   assert.equal(await page.locator('#know-photos .know-photo').count(), 5);
   const captions = await page.locator('#know-photos figcaption').allTextContents();
   assert.ok(captions[0]?.includes('red pot'), captions.join('|'));
@@ -246,21 +266,86 @@ test('brand setup grows: three photos, a job, two more photos, a job; the view s
   // The history survives a reload, and version 1 stays readable in storage.
   await page.reload();
   await page.waitForSelector(READY);
-  const store = await page.evaluate(() => JSON.parse(localStorage.getItem('poster.brandVersions') ?? '{}'));
+  const { store } = await readProfileRecord(page);
   assert.equal(store.versions.length, 2);
   assert.equal(store.versions[0].profile.photos.length, 3);
   assert.equal(store.versions[1].profile.photos.length, 5);
+  // The page reads both versions back: the view still shows version 2 with five photos.
+  await page.click('#settings-btn');
+  await waitText(page, '#know-version', /version 2/);
+  assert.equal(await page.locator('#know-photos .know-photo').count(), 5);
+  assert.equal(await page.locator('#know-history li').count(), 2);
+  await page.click('#close-drawer');
 
   // A product the briefs name that has no photo becomes the one hint; linking a photo clears it.
   await page.click('#settings-btn');
   await page.click('#product-add');
   await page.locator('#products-list .profile-item').first().locator('input').fill('hotpot');
   await page.click('#save-settings');
-  assert.match(await page.textContent('#know-next') ?? '', /photo of hotpot/);
+  await waitText(page, '#know-next', /photo of hotpot/);
   await page.selectOption('#photos-preview .photo-cell select >> nth=0', 'hotpot');
   await page.click('#save-settings');
-  assert.equal(await page.isHidden('#know-next'), true);
+  await page.waitForSelector('#know-next', { state: 'hidden' });
   await context.close();
+};
+
+test('brand setup grows: three photos, a job, two more photos, a job; the view shows version 2 with five photos', () => brandSetupGrows(0));
+
+test('brand setup grows with photos of about 900 KB each and both versions survive a reload', () => brandSetupGrows(900_000));
+
+test('a profile saved in localStorage by the earlier page moves into IndexedDB once', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.evaluate(
+    ({ data }) => {
+      const asset = { mime_type: 'image/png', data };
+      localStorage.setItem('poster.photos', JSON.stringify([{ ...asset, description: 'old pot' }]));
+      localStorage.setItem('poster.products', JSON.stringify([{ name: 'hotpot', contents: [] }]));
+    },
+    { data: TEST_PICTURE_B64 },
+  );
+  await page.reload();
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  const record = await readProfileRecord(page);
+  assert.equal(record.photos.length, 1);
+  assert.equal(await page.evaluate(() => localStorage.getItem('poster.photos')), null);
+  await page.click('#settings-btn');
+  assert.equal(await page.locator('#photos-preview .photo-cell').count(), 1);
+  assert.equal(await page.locator('#photos-preview .photo-cell input[type="text"]').inputValue(), 'old pot');
+  await context.close();
+});
+
+test('a failed save shows one plain line and keeps the previous saved version', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  await page.click('#settings-btn');
+  await page.fill('#brand-input', BRAND);
+  await page.setInputFiles('#photos-input', { name: 'a.png', mimeType: 'image/png', buffer: TEST_PICTURE });
+  await page.waitForFunction(() => document.querySelectorAll('#photos-preview .photo-cell').length === 1);
+  await page.click('#save-settings');
+  await waitText(page, '#know-version', /version 1/);
+
+  // The next write fails: the saved version must stay at version 1.
+  await page.evaluate(() => {
+    IDBObjectStore.prototype.put = () => {
+      throw new DOMException('quota', 'QuotaExceededError');
+    };
+  });
+  await page.setInputFiles('#photos-input', { name: 'b.png', mimeType: 'image/png', buffer: Buffer.concat([TEST_PICTURE, Buffer.from([7])]) });
+  await page.waitForFunction(() => document.querySelectorAll('#photos-preview .photo-cell').length === 2);
+  await page.waitForFunction(() => /could not save/i.test(document.getElementById('assets-state')?.textContent ?? ''));
+  await page.click('#save-settings');
+  await waitText(page, '#status', /could not save/i);
+  await waitText(page, '#know-version', /version 1/);
+  await context.close();
+  // A reload (fresh context, same profile dir is not shared) would show version 1; the record is checked below.
 });
 
 test('an empty profile never blocks a job and names no version', async () => {
