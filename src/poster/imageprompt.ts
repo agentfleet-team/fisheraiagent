@@ -16,7 +16,7 @@ export interface PicturePromptVersion {
 }
 
 export const PICTURE_PROMPT_VERSION: Readonly<PicturePromptVersion> = {
-  id: 'photo-1',
+  id: 'photo-2',
   date: '2026-11-30',
   lessons:
     'https://github.com/fisherivco/allen-state/blob/main/research/agentfleet-poster-20261130/research-image-prompt-lessons.md',
@@ -92,8 +92,13 @@ const LIGHT =
   'Light: soft window light from the upper left, diffused, with a gentle highlight on the product surface and a soft shadow falling to the lower right.';
 const REGISTER =
   'Photographic, editorial product photography, natural texture, no over-retouched stock-photo look. Shallow depth of field, the background softly out of focus.';
-const NEGATIVE_COMPOSE = 'No text, letters, numbers, logos or watermarks anywhere in the picture.';
-const NEGATIVE_MODEL = 'No logos or watermarks anywhere in the picture.';
+// The model never draws text or brand marks on an object (intent rules 26-27,
+// lesson 7): the risk is named, food and packaging included, because a model
+// stamps or embosses a brand-like mark on a tofu block when only told "no logos".
+const NO_OBJECT_MARKS =
+  'No letters, numbers, stamps, embossing, engraving, labels or brand marks on any object, including food and packaging; every surface stays plain.';
+const NEGATIVE_COMPOSE = `No text, letters, numbers, logos or watermarks anywhere in the picture. ${NO_OBJECT_MARKS}`;
+const NEGATIVE_MODEL = `No logos or watermarks anywhere in the picture. Apart from the type rendered below, ${NO_OBJECT_MARKS.charAt(0).toLowerCase()}${NO_OBJECT_MARKS.slice(1)}`;
 
 export interface ImagePromptInput {
   request: ImageJobRequest;

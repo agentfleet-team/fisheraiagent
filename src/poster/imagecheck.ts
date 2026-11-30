@@ -48,6 +48,11 @@ export function checkTargets(roles: readonly PhotoRole[]): CheckTarget[] {
   return targets;
 }
 
+// Visible text or a mark on an object is a mismatch too (#168): the judge
+// reports it as an "extra" entry that starts with this phrase, so the typed
+// finding and the one self-correction stay as they are.
+export const MARK_PREFIX = 'visible text or mark';
+
 export const JUDGE_SYSTEM =
   'You compare one picture with written contents descriptions and report differences. You answer with one JSON object and nothing else.';
 
@@ -56,6 +61,7 @@ export function buildJudgePrompt(targets: readonly CheckTarget[]): string {
     'Look at the attached picture. For each product below, the contents description lists exactly what the product holds or shows.',
     'Report, per product: "missing" (listed items that are not visible), "extra" (visible items that are on or in the product but are not listed), "count_issues" (an item shown with a different number than listed).',
     'Judge only the listed products. Ignore the background, the surface and props that are not part of a product. Use empty lists when nothing differs. Each entry is a short plain phrase.',
+    `Also report any visible letters, numbers, stamps, embossing, labels, logos or brand marks on any object in the picture, including food and packaging. Add each as an "extra" entry of the product it is on, or of the first product when it is on no listed product, written "${MARK_PREFIX}: <what and where>". This rule overrides the limit above: it covers every object, the background and props too.`,
     'Answer as JSON: {"products":[{"product":"<name>","missing":[],"extra":[],"count_issues":[]}]}',
     '<products>',
   ];
@@ -118,13 +124,19 @@ export const mismatchCount = (findings: readonly CheckFinding[]): number =>
 export const withIssues = (findings: readonly CheckFinding[]): CheckFinding[] =>
   findings.filter((f) => f.missing.length + f.extra.length + f.count_issues.length > 0);
 
+const isMark = (entry: string): boolean => entry.toLowerCase().startsWith(MARK_PREFIX);
+const markDetail = (entry: string): string => entry.slice(MARK_PREFIX.length).replace(/^\s*:\s*/, '') || 'unspecified';
+
 // The sentence the one self-correction puts in the picture prompt: it names
 // the mismatch and limits the change to it.
 export function correctionComment(findings: readonly CheckFinding[]): string {
   const parts: string[] = [];
   for (const f of withIssues(findings)) {
     const bits: string[] = [];
-    if (f.extra.length > 0) bits.push(`added ${f.extra.join(', ')}`);
+    const marks = f.extra.filter(isMark);
+    const extra = f.extra.filter((e) => !isMark(e));
+    if (extra.length > 0) bits.push(`added ${extra.join(', ')}`);
+    if (marks.length > 0) bits.push(`showed text or a brand mark that must be removed, every surface plain (${marks.map(markDetail).join(', ')})`);
     if (f.missing.length > 0) bits.push(`left out ${f.missing.join(', ')}`);
     if (f.count_issues.length > 0) bits.push(`showed a wrong count (${f.count_issues.join(', ')})`);
     parts.push(`on ${f.product} the previous picture ${bits.join(' and ')}`);
