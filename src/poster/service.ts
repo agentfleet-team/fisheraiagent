@@ -27,6 +27,7 @@ import {
 import { errorView, type PosterErrorCode } from './errors.js';
 import { FORMAT_IDS, FORMATS } from './formats.js';
 import { ImageJobStore } from './imagejobs.js';
+import { createVisionModel, type VisionModel } from './visionmodels.js';
 import type { ImageModel } from './imagemodels.js';
 import { CopyJobStore } from './jobs.js';
 import { consoleSink, logLine, type PosterLogSink } from './log.js';
@@ -41,6 +42,9 @@ export interface PosterServiceOptions {
   imageModels: Readonly<Record<Provider, string>>;
   modelFactory: (provider: Provider, apiKey: string) => CopyModel;
   imageModelFactory: (provider: Provider, apiKey: string) => ImageModel;
+  // The vision call of the image check node; defaults to the provider's
+  // text model (`models`), which reads images.
+  visionModelFactory?: (provider: Provider, apiKey: string) => VisionModel;
   commit?: string;
   logSink?: PosterLogSink;
   webRoot?: string;
@@ -60,7 +64,13 @@ export const NOT_INVITED_HTML =
 export function createPosterService(options: PosterServiceOptions): Server {
   const sink = options.logSink ?? consoleSink;
   const jobs = new CopyJobStore({ modelFactory: options.modelFactory, logSink: sink });
-  const imageJobs = new ImageJobStore({ modelFactory: options.imageModelFactory, logSink: sink });
+  const imageJobs = new ImageJobStore({
+    modelFactory: options.imageModelFactory,
+    visionFactory:
+      options.visionModelFactory ??
+      ((provider, apiKey) => createVisionModel({ provider, apiKey, model: options.models[provider] })),
+    logSink: sink,
+  });
   const webRoot = options.webRoot ?? fileURLToPath(new URL('../../web-poster/', import.meta.url));
 
   const send = (res: ServerResponse, status: number, body: unknown): void => {

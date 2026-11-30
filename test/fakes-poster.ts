@@ -330,3 +330,139 @@ export function fakeImageProviderFetch(options: FakeImageProviderOptions, model:
     return reply(200, { data: [{ b64_json: payload }] });
   };
 }
+
+// --- vision providers ---------------------------------------------------
+// The text endpoints with image parts in the user turn (the check node's
+// call). Same strictness as the copy fakes, plus the image part shapes the
+// real APIs accept: Gemini `inlineData` {mimeType, data}, Responses
+// `input_image` with a data-URL `image_url`. A shape the real API would
+// refuse is refused here with its status.
+
+export interface FakeVisionProviderOptions {
+  provider: Provider;
+  apiKey: string;
+  // The JSON texts the judge returns, one per call; the last one repeats.
+  texts: string[];
+  failStatus?: number;
+  calls: FakeCall[];
+}
+
+const IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/webp'];
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+function geminiVisionProblem(url: URL, body: unknown, model: string): string | undefined {
+  if (url.origin !== 'https://generativelanguage.googleapis.com') return 'wrong host';
+  if (url.pathname !== `/v1beta/models/${model}:generateContent`) return 'wrong path';
+  if (!isObject(body)) return 'body is not an object';
+  const extra = onlyKeys(body, ['contents', 'systemInstruction', 'generationConfig']);
+  if (extra) return extra;
+  if (!Array.isArray(body.contents) || body.contents.length === 0) return 'contents is required';
+  let images = 0;
+  for (const c of body.contents) {
+    if (!isObject(c) || onlyKeys(c, ['role', 'parts'])) return 'bad contents entry';
+    if (!Array.isArray(c.parts) || c.parts.length === 0) return 'parts is required';
+    for (const p of c.parts) {
+      if (!isObject(p)) return 'bad part';
+      if ('text' in p) {
+        if (typeof p.text !== 'string' || onlyKeys(p, ['text'])) return 'bad text part';
+      } else if ('inlineData' in p) {
+        const d = p.inlineData;
+        if (onlyKeys(p, ['inlineData']) || !isObject(d) || onlyKeys(d, ['mimeType', 'data'])) return 'bad inlineData part';
+        if (!IMAGE_MIMES.includes(String(d.mimeType))) return 'bad mimeType';
+        if (typeof d.data !== 'string' || !BASE64.test(d.data)) return 'bad inlineData data';
+        images += 1;
+      } else return 'bad part';
+    }
+  }
+  if (images === 0) return 'the check call carries no image';
+  const s = body.systemInstruction;
+  if (s !== undefined && (!isObject(s) || !Array.isArray(s.parts))) return 'bad systemInstruction';
+  if (body.generationConfig !== undefined) {
+    const g = body.generationConfig;
+    if (!isObject(g) || onlyKeys(g, ['responseMimeType']) || !['text/plain', 'application/json'].includes(String(g.responseMimeType))) {
+      return 'bad generationConfig';
+    }
+  }
+  return undefined;
+}
+
+function responsesVisionProblem(url: URL, body: unknown, provider: Provider, model: string): string | undefined {
+  if (url.origin !== (provider === 'openai' ? 'https://api.openai.com' : 'https://api.x.ai')) return 'wrong host';
+  if (url.pathname !== '/v1/responses') return 'wrong path';
+  if (!isObject(body)) return 'body is not an object';
+  const extra = onlyKeys(body, provider === 'openai' ? ['model', 'input', 'instructions', 'text', 'store'] : ['model', 'input', 'text', 'store']);
+  if (extra) return `Unknown parameter: ${extra}`;
+  if (body.model !== model) return 'unknown model';
+  if (body.store !== false) return 'store must be false';
+  if (!Array.isArray(body.input) || body.input.length === 0) return 'input is required';
+  let jsonText = typeof body.instructions === 'string' ? body.instructions : '';
+  let images = 0;
+  for (const m of body.input) {
+    if (!isObject(m) || onlyKeys(m, ['role', 'content'])) return 'bad input item';
+    if (!['user', 'system', 'developer'].includes(String(m.role))) return 'bad role';
+    if (typeof m.content === 'string') {
+      jsonText += m.content;
+      continue;
+    }
+    if (!Array.isArray(m.content) || m.role !== 'user') return 'bad content';
+    for (const part of m.content) {
+      if (!isObject(part)) return 'bad content part';
+      if (part.type === 'input_text') {
+        if (typeof part.text !== 'string' || onlyKeys(part, ['type', 'text'])) return 'bad input_text';
+        jsonText += part.text;
+      } else if (part.type === 'input_image') {
+        if (onlyKeys(part, ['type', 'image_url', 'detail']) || !IMAGE_DATA_URL.test(String(part.image_url))) return 'bad input_image';
+        images += 1;
+      } else return 'bad content part type';
+    }
+  }
+  if (images === 0) return 'the check call carries no image';
+  if (body.text !== undefined) {
+    const t = body.text;
+    if (!isObject(t) || onlyKeys(t, ['format']) || !isObject(t.format) || t.format.type !== 'json_object') return 'bad text';
+    if (!/json/i.test(jsonText)) return "input must contain the word 'json' for json_object";
+  }
+  return undefined;
+}
+
+export function fakeVisionProviderFetch(options: FakeVisionProviderOptions, model: string): typeof fetch {
+  let n = 0;
+  return async (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries((init?.headers ?? {}) as Record<string, string>)) headers[k.toLowerCase()] = v;
+    const bodyText = typeof init?.body === 'string' ? init.body : '';
+    options.calls.push({ provider: options.provider, url: url.href, headers, body: bodyText });
+    const reply = (status: number, payload: unknown): Response =>
+      new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } });
+    if (init?.method !== 'POST') return reply(405, { error: 'method' });
+    if (headers['content-type'] !== 'application/json') return reply(415, { error: 'content-type' });
+    const authOk =
+      options.provider === 'gemini'
+        ? headers['x-goog-api-key'] === options.apiKey && headers.authorization === undefined
+        : headers.authorization === `Bearer ${options.apiKey}` && headers['x-goog-api-key'] === undefined;
+    if (!authOk) return reply(401, { error: { message: 'Incorrect API key provided' } });
+    if (options.failStatus !== undefined) return reply(options.failStatus, { error: { message: 'boom' } });
+    let body: unknown;
+    try {
+      body = JSON.parse(bodyText);
+    } catch {
+      return reply(400, { error: { message: 'invalid JSON' } });
+    }
+    const problem =
+      options.provider === 'gemini'
+        ? geminiVisionProblem(url, body, model)
+        : responsesVisionProblem(url, body, options.provider, model);
+    if (problem) return reply(400, { error: { message: problem } });
+    const text = options.texts[Math.min(n, options.texts.length - 1)] ?? '';
+    n += 1;
+    if (options.provider === 'gemini') {
+      return reply(200, { candidates: [{ content: { role: 'model', parts: [{ text }] }, finishReason: 'STOP' }] });
+    }
+    return reply(200, {
+      id: 'resp_fake',
+      status: 'completed',
+      output: [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] }],
+    });
+  };
+}

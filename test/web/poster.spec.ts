@@ -12,8 +12,9 @@ import { chromium, type Browser, type Page } from 'playwright-core';
 import { createAuth, createOidcClient } from '../../src/auth.js';
 import { createImageModel } from '../../src/poster/imagemodels.js';
 import { createCopyModel } from '../../src/poster/models.js';
+import { createVisionModel } from '../../src/poster/visionmodels.js';
 import { createPosterService } from '../../src/poster/service.js';
-import { fakeImageProviderFetch, fakeProviderFetch, type FakeCall } from '../fakes-poster.js';
+import { fakeImageProviderFetch, fakeProviderFetch, fakeVisionProviderFetch, type FakeCall } from '../fakes-poster.js';
 import { FakeOidcProvider, freePort } from '../fakes.js';
 import { TEST_PICTURE, TEST_PICTURE_B64 } from '../poster-image-helpers.js';
 
@@ -33,6 +34,7 @@ const invited = new Set(['alice@example.com']);
 // Texts the fake provider answers; each job's fake starts at index 0, so a
 // test sets the whole array before each submission.
 const TEXTS: string[] = [GOOD];
+const JUDGE: string[] = [];
 const setTexts = (...texts: string[]) => TEXTS.splice(0, TEXTS.length, ...texts);
 
 before(async () => {
@@ -66,6 +68,14 @@ before(async () => {
         apiKey,
         model: MODELS[provider],
         fetchImpl: fakeImageProviderFetch({ provider, apiKey: KEY, images: [TEST_PICTURE_B64], calls }, MODELS[provider]),
+      }),
+    // The check node's judge: a fresh fake per job, replying with JUDGE.
+    visionModelFactory: (provider, apiKey) =>
+      createVisionModel({
+        provider,
+        apiKey,
+        model: MODELS[provider],
+        fetchImpl: fakeVisionProviderFetch({ provider, apiKey: KEY, texts: JUDGE, calls }, MODELS[provider]),
       }),
     logSink: () => undefined,
   });
@@ -615,4 +625,46 @@ test('the layout follows the stage; no horizontal scroll at phone or desktop wid
       await context.close();
     }
   }
+});
+
+test('a remaining mismatch shows as one plain line under the poster and never blocks', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  await page.click('#settings-btn');
+  await page.fill('#brand-input', BRAND);
+  await page.fill('#key-openai', KEY);
+  await page.click('#product-add');
+  const product = page.locator('#products-list .profile-item').first();
+  await product.locator('input').fill('Harbor Fruit Tart');
+  await product.locator('textarea').fill('3 strawberry halves\n1 mint leaf');
+  await page.setInputFiles('#photos-input', { name: 'tart.png', mimeType: 'image/png', buffer: TEST_PICTURE });
+  await page.waitForSelector('#photos-preview .photo-cell select');
+  await page.selectOption('#photos-preview .photo-cell select', 'Harbor Fruit Tart');
+  await page.click('#save-settings');
+  await page.click('#close-drawer');
+  await page.selectOption('#provider-select', 'openai');
+  setTexts(GOOD);
+  await page.fill('#brief-input', 'Poster for the tart launch.');
+  await page.click('#submit-btn');
+  await page.waitForSelector('#result:not([hidden])');
+  await page.locator('#versions .version-card').nth(0).locator('.v-approve').click();
+  await page.waitForSelector('#final:not([hidden])');
+
+  // The judge finds an extra item both times: one regeneration, then the line.
+  const extra = JSON.stringify({ products: [{ product: 'Harbor Fruit Tart', missing: [], extra: ['lemon slice'], count_issues: [] }] });
+  JUDGE.splice(0, JUDGE.length, extra, extra);
+  const before = calls.length;
+  await page.click('#image-btn');
+  await page.waitForSelector('#poster:not([hidden])', { timeout: 20_000 });
+  assert.equal(calls.slice(before).filter((c) => c.url.includes('/images/')).length, 2, 'one regeneration, no more');
+  assert.equal(await page.isVisible('#poster-check'), true);
+  assert.equal((await page.textContent('#poster-check')) ?? '', 'May not match: extra lemon slice');
+  const stored = JSON.parse((await page.evaluate(() => localStorage.getItem('poster.imageVersions'))) ?? '[]');
+  assert.equal(stored[0]?.check?.status, 'mismatch');
+  await page.screenshot({ path: join(SHOTS, 'poster-check-line.png'), fullPage: true });
+  await context.close();
 });
