@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { createAuth, createOidcClient } from '../src/auth.js';
 import { imageDims, renderPoster } from '../src/poster/compose.js';
 import { approvedCopyHash, parseImageJobRequest, PROVIDERS, type Provider } from '../src/poster/contract.js';
+import { activeTemplates, TEMPLATES } from '../src/poster/templates.js';
 import { DEFAULT_FORMAT_ID, FORMAT_IDS, FORMATS } from '../src/poster/formats.js';
 import { ImageJobStore } from '../src/poster/imagejobs.js';
 import { createImageModel } from '../src/poster/imagemodels.js';
@@ -40,7 +41,7 @@ const V1 = {
   copy: TEST_DRAFT,
   approved_hash: approvedCopyHash(TEST_DRAFT),
   format: DEFAULT_FORMAT_ID,
-  layout: FMT.layout,
+  layout: 'full-bleed-bottom-band',
   text_mode: 'compose',
   comment: null,
   parent: null,
@@ -66,13 +67,14 @@ test('revise contract: comment needs previous; previous needs its fields', () =>
 // --- formats are data -----------------------------------------------------
 
 test('formats: every entry in the data file renders its own canvas size', () => {
-  assert.deepEqual(Object.keys(FORMATS).sort(), ['ig-4x5', 'story-9x16']);
+  assert.deepEqual(Object.keys(FORMATS).sort(), ['ig-4x5', 'square-1x1', 'story-9x16']);
   for (const id of FORMAT_IDS) {
     const poster = renderPoster({
       picture: { data: TEST_PICTURE, mime_type: 'image/png' },
       copy: TEST_DRAFT,
       text_mode: 'compose',
       format: FORMATS[id],
+      template: TEMPLATES['full-bleed-bottom-band'],
     });
     assert.deepEqual({ width: poster.width, height: poster.height }, FORMATS[id].canvas, id);
     assert.deepEqual(imageDims(poster.png), FORMATS[id].canvas, id);
@@ -80,6 +82,7 @@ test('formats: every entry in the data file renders its own canvas size', () => 
   // The two formats the ticket names, with their pixel canvases.
   assert.deepEqual(FORMATS['ig-4x5'].canvas, { width: 1080, height: 1350 });
   assert.deepEqual(FORMATS['story-9x16'].canvas, { width: 1080, height: 1920 });
+  assert.deepEqual(FORMATS['square-1x1'].canvas, { width: 1080, height: 1080 });
 });
 
 // --- the service ----------------------------------------------------------
@@ -231,7 +234,7 @@ test('recompose: a text-only revision makes zero model calls on every fake and k
   }
 });
 
-test('recompose: a format switch is a cover crop, not a model call', async () => {
+test('a format switch draws a new picture at the new ratio (#136)', async () => {
   const h = await startImageService();
   try {
     const v1 = await postImage(h, jobBody({ format: 'ig-4x5' }));
@@ -240,14 +243,19 @@ test('recompose: a format switch is a cover crop, not a model call', async () =>
     assert.deepEqual([job1.result.width, job1.result.height], [1080, 1350]);
     const previous = previousFrom(job1.result);
 
-    const r = await postImage(h, jobBody({ format: 'story-9x16', previous }), 'gemini', false);
+    // The picture is drawn again, so the call needs the key (missing_key without it).
+    const nokey = await postImage(h, jobBody({ format: 'story-9x16', previous }), 'gemini', false);
+    assert.equal(nokey.status, 400);
+    assert.equal(nokey.body.error.code, 'missing_key');
+
+    const r = await postImage(h, jobBody({ format: 'story-9x16', previous }));
     assert.equal(r.status, 202);
     const job = await pollImage(h, r.body.job_id);
     assert.equal(job.status, 'done');
     assert.deepEqual([job.result.width, job.result.height], [1080, 1920]);
     assert.equal(job.result.format, 'story-9x16');
-    assert.equal(job.result.picture.data, previous.picture.data);
-    assert.equal(h.calls.length, 1);
+    assert.equal(h.calls.length, 2);
+    assert.ok(JSON.parse(h.calls[1]?.body ?? '{}').response_format.aspect_ratio === '9:16');
   } finally {
     await h.close();
   }
@@ -330,10 +338,10 @@ test('revise boundary: comment without previous, bad previous picture, and a tex
     const modelEdit = await postImage(h, jobBody({ copy: EDITED, approved_hash: approvedCopyHash(EDITED), previous: modelPrevious }));
     assert.equal(modelEdit.status, 400);
 
-    // A model-mode recompose that only changes the format is allowed and
+    // A model-mode version recomposed with nothing changed is allowed and
     // calls no model.
     const before = h.calls.length;
-    const ok = await postImage(h, jobBody({ format: 'story-9x16', previous: modelPrevious }), 'gemini', false);
+    const ok = await postImage(h, jobBody({ previous: modelPrevious }), 'gemini', false);
     assert.equal(ok.status, 202);
     const job = await pollImage(h, ok.body.job_id);
     assert.equal(job.status, 'done');
@@ -381,4 +389,111 @@ test('revise: a picture revision of a model-mode version never sends the logo to
   assert.equal(seen[0].some((r) => r.data.equals(TEST_LOGO)), false, 'the logo reached the model');
   assert.equal(seen[0].length, 1, 'only the previous picture goes to the model');
   assert.ok(seen[0][0].data.equals(TEST_PICTURE));
+});
+
+// --- templates (#136) ---------------------------------------------------
+
+test('template: a job names its template; the result and the version record carry it', async () => {
+  const h = await startImageService();
+  try {
+    const r = await postImage(h, jobBody({ template: 'hero-top-band' }));
+    assert.equal(r.status, 202);
+    const job = await pollImage(h, r.body.job_id);
+    assert.equal(job.status, 'done');
+    assert.equal(job.result.template, 'hero-top-band');
+    assert.equal(job.result.template_version, 1);
+    assert.equal(job.result.layout, 'hero-top-band');
+    const wire = JSON.parse(h.calls[0]?.body ?? '{}');
+    const prompt: string = wire.input.find((i: any) => i.type === 'text').text;
+    assert.ok(prompt.includes(TEMPLATES['hero-top-band']?.picture.subject ?? 'missing'));
+    assert.ok(prompt.includes('The upper 40 percent of the frame is an empty'));
+    // A job with no template uses the legacy full-bleed layout.
+    const d = await pollImage(h, (await postImage(h, jobBody())).body.job_id);
+    assert.equal(d.result.template, 'full-bleed-bottom-band');
+  } finally {
+    await h.close();
+  }
+});
+
+test('template: switching template draws a new picture (key needed); the same template recomposes with no call', async () => {
+  const h = await startImageService();
+  try {
+    const job1 = await pollImage(h, (await postImage(h, jobBody({ template: 'full-bleed-bottom-band' }))).body.job_id);
+    const previous = { ...previousFrom(job1.result), template: job1.result.template };
+    assert.equal(h.calls.length, 1);
+
+    // Same template named again: recompose, no key, no call.
+    const same = await postImage(h, jobBody({ template: 'full-bleed-bottom-band', previous }), 'gemini', false);
+    assert.equal(same.status, 202);
+    assert.equal((await pollImage(h, same.body.job_id)).status, 'done');
+    assert.equal(h.calls.length, 1);
+
+    // Another template: a new picture, so the key is required.
+    const nokey = await postImage(h, jobBody({ template: 'hero-top-band', previous }), 'gemini', false);
+    assert.equal(nokey.status, 400);
+    assert.equal(nokey.body.error.code, 'missing_key');
+
+    const sw = await postImage(h, jobBody({ template: 'hero-top-band', previous }));
+    assert.equal(sw.status, 202);
+    const job = await pollImage(h, sw.body.job_id);
+    assert.equal(job.status, 'done');
+    assert.equal(h.calls.length, 2);
+    assert.equal(job.result.template, 'hero-top-band');
+    // The previous picture is not an input: the new template has new zones.
+    const wire = JSON.parse(h.calls[1]?.body ?? '{}');
+    assert.equal(wire.input.filter((i: any) => i.type === 'image').length, 0);
+    const prompt: string = wire.input.find((i: any) => i.type === 'text').text;
+    assert.ok(!prompt.includes('previous picture') && !prompt.startsWith('Change only'));
+
+    // A revision without a template keeps the previous version's template.
+    const inherit = await postImage(h, jobBody({ previous: { ...previousFrom(job.result), template: job.result.template } }), 'gemini', false);
+    assert.equal((await pollImage(h, inherit.body.job_id)).result.template, 'hero-top-band');
+    assert.equal(h.calls.length, 2);
+  } finally {
+    await h.close();
+  }
+});
+
+test('template: unknown template and a switch combined with a picture comment are invalid_request', async () => {
+  const h = await startImageService();
+  try {
+    assert.equal((await postImage(h, jobBody({ template: 'no-such-template' }))).status, 400);
+    assert.equal((await postImage(h, jobBody({ template: 'Hero_Top' }))).status, 400);
+    const switched = await postImage(h, jobBody({ template: 'hero-top-band', previous: V1, comment: 'warmer' }));
+    assert.equal(switched.status, 400);
+    assert.equal(switched.body.error.code, 'invalid_request');
+    assert.equal(h.calls.length, 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test('template: a missing logo keeps its zone reserved and the job lists the gap', async () => {
+  const h = await startImageService();
+  try {
+    const job = await pollImage(h, (await postImage(h, jobBody({ template: 'hero-top-band' }))).body.job_id);
+    assert.ok(job.result.gaps.includes('logo'));
+    assert.equal(job.result.gaps.filter((g: string) => g === 'logo').length, 1);
+    assert.equal(job.status, 'done');
+  } finally {
+    await h.close();
+  }
+});
+
+test('config: lists the active templates for the picker with purposes and a zone thumbnail', async () => {
+  const h = await startImageService();
+  try {
+    const body: any = await (await fetch(`${h.base}/v1/config`, { headers: { cookie: h.cookie } })).json();
+    assert.deepEqual(body.purposes, ['conversion', 'social', 'brand', 'recruitment', 'notice', 'campaign']);
+    // The picker lists exactly the active catalog, whatever its size.
+    assert.deepEqual(body.templates.map((t: any) => t.id).sort(), activeTemplates().map((t) => t.id).sort());
+    for (const required of ['full-bleed-bottom-band', 'hero-top-band']) assert.ok(body.templates.some((t: any) => t.id === required), required);
+    const t = body.templates.find((x: any) => x.id === 'hero-top-band');
+    assert.equal(t.purpose, 'conversion');
+    assert.deepEqual(t.formats.sort(), ['ig-4x5', 'square-1x1', 'story-9x16']);
+    assert.ok(t.thumb.zones.some((z: any) => z.kind === 'picture'));
+    assert.equal(body.templates.find((x: any) => x.default_for_purpose).id, 'full-bleed-bottom-band');
+  } finally {
+    await h.close();
+  }
 });

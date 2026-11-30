@@ -112,7 +112,7 @@ test('profile contract: picture_prompt_version on a previous version parses; bad
     copy: TEST_DRAFT,
     approved_hash: approvedCopyHash(TEST_DRAFT),
     format: DEFAULT_FORMAT_ID,
-    layout: FORMATS[DEFAULT_FORMAT_ID].layout,
+    layout: 'full-bleed-bottom-band',
     text_mode: 'compose',
     comment: null,
     parent: null,

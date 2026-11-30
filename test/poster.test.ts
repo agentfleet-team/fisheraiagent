@@ -840,8 +840,9 @@ test('config: lists the stages and the three providers with their key headers', 
     assert.deepEqual(
       body.formats.map((f: any) => [f.id, f.layout, f.width, f.height]),
       [
-        ['ig-4x5', 'lower-third', 1080, 1350],
-        ['story-9x16', 'lower-third', 1080, 1920],
+        ['ig-4x5', 'full-bleed-bottom-band', 1080, 1350],
+        ['story-9x16', 'full-bleed-bottom-band', 1080, 1920],
+        ['square-1x1', 'full-bleed-bottom-band', 1080, 1080],
       ],
     );
     assert.deepEqual(

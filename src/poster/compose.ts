@@ -4,15 +4,16 @@ import { Resvg, type ResvgRenderOptions } from '@resvg/resvg-js';
 import type { CopyDraft, ImageMime, TextMode } from './contract.js';
 import { PosterError } from './errors.js';
 import type { PosterFormat } from './formats.js';
+import { backingPaint, type Backing, type TextZone, type Template } from './templates.js';
 
 // The compose node: one SVG layout rendered to PNG by resvg — the renderer
 // runs in the Linux ARM64 container through the @resvg/resvg-js prebuilt
-// binary. The canvas and every layout number come from the format record in
-// formats/poster.json (#131): the picture is cover-cropped to the canvas,
-// the logo is placed by code with its alpha kept and no frame, and the text
-// is drawn from the bundled OFL Noto Sans TC static instances (layout
-// defaults from X1 #128: logo top-left, text over the lower part of the
-// poster). The font files are static instances of the variable font because
+// binary. The canvas comes from the format registry (formats/poster.json) and
+// every layout number from the template record (templates/*.json, #136): the
+// picture is cover-cropped to the canvas, the logo is placed by code with its
+// alpha kept and no frame, each text zone is fitted into its box on its
+// backing, and the text is drawn from the bundled OFL Noto Sans TC static
+// instances. A template is data; nothing here names one. The font files are static instances of the variable font because
 // resvg does not apply a variable font's weight axis.
 
 const FONT_DIR = fileURLToPath(new URL('../../fonts/', import.meta.url));
@@ -89,14 +90,20 @@ export function imageDims(data: Buffer): { width: number; height: number } {
 const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-// Approximate advance width: CJK and fullwidth codepoints take ~1em, a space
-// ~0.3em, other Latin ~0.55em of Noto Sans TC. Overestimates are safe — they
-// wrap earlier, never overflow the box.
+// Conservative advance width in em of Noto Sans TC: CJK and fullwidth
+// codepoints take 1 em, a space 0.32 em; Latin is sized by class so the
+// widest letters (W, M) are never underestimated. Overestimates are safe:
+// they wrap earlier and never paint past the box.
+const WIDE_LATIN = new Set('WMm@');
+const MID_WIDE_LATIN = new Set('wOQGDHNUABCRSVXYZKP&%');
 const charWidth = (ch: string, size: number): number => {
   const cp = ch.codePointAt(0) ?? 0;
   if (cp >= 0x1100) return size;
   if (ch === ' ') return size * 0.32;
-  return size * 0.55;
+  if (ch >= '0' && ch <= '9') return size * 0.55;
+  if (WIDE_LATIN.has(ch)) return size * 1.0;
+  if (MID_WIDE_LATIN.has(ch)) return size * 0.85;
+  return size * 0.62;
 };
 
 const textWidth = (text: string, size: number): number => {
@@ -199,155 +206,215 @@ export function wrapText(text: string, size: number, maxWidth: number): string[]
   return lines;
 }
 
-// Typographic ratios (line heights, the cta chip's padding and radius as
-// fractions of its size) stay in code; the absolute pixel values come from
-// the format record. FIT_MIN bounds the shrink factor when the copy
-// overflows the text zone.
-const FIT_MIN = 0.45;
+// Typographic ratios stay in code; every position, size and limit comes from
+// the template's zones.
+const BACKING = '#0b1d35';
+const TEXT_FILL = '#f5efe3';
+const CTA_FILL = '#ee886f';
 const CTA_PAD_X = 0.75;
 const CTA_PAD_Y = 0.4;
 const CTA_RADIUS = 0.33;
-const BACKING = '#0b1d35';
-// Space kept between the flat backing's top edge and the first text line.
-const TEXT_PAD = 24;
-
-interface Line {
-  text: string;
-  size: number;
-  weight: number;
-  // Vertical advance before this line's baseline: the gap that precedes the
-  // part it opens plus its own line height.
-  advance: number;
-}
-
-interface TextLayout {
-  lines: Line[];
-  blockHeight: number;
-  ctaHeight: number;
-}
-
-// The approved copy as poster lines, bottom-anchored: headline (bold, large),
-// sub, one bullet per selling point, body, then the cta chip. Sizes and gaps
-// are the format's pixels times the fit factor.
-function layoutText(copy: CopyDraft, format: PosterFormat, fit: number, maxWidth: number): TextLayout {
-  const spec = (size: number, weight: number, lh: number) => ({ size: size * fit, weight, lh });
-  const g = format.gaps;
-  const parts = [
-    { text: copy.headline, ...spec(format.sizes.headline, 700, 1.25), gap: 0 },
-    { text: copy.sub, ...spec(format.sizes.sub, 400, 1.4), gap: g.sub * fit },
-    ...copy.selling_points.map((point, i) => ({
-      text: `・${point}`,
-      ...spec(format.sizes.body, 400, 1.5),
-      gap: (i === 0 ? g.points_first : g.points) * fit,
-    })),
-    ...(format.show_body && copy.body.trim() !== ''
-      ? [{ text: copy.body, ...spec(format.sizes.body, 400, 1.5), gap: g.body * fit }]
-      : []),
-  ];
-  const lines: Line[] = [];
-  for (const p of parts) {
-    for (const [i, text] of wrapText(p.text, p.size, maxWidth).entries()) {
-      lines.push({ text, size: p.size, weight: p.weight, advance: (i === 0 ? p.gap : 0) + p.size * p.lh });
-    }
-  }
-  const ctaSize = format.sizes.cta * fit;
-  return { lines, blockHeight: lines.reduce((h, l) => h + l.advance, 0), ctaHeight: ctaSize * 1.4 + 2 * ctaSize * CTA_PAD_Y };
-}
+const ELLIPSIS = '…';
 
 export interface ComposeInput {
   picture: { data: Buffer; mime_type: ImageMime };
   copy: CopyDraft;
   logo?: { data: Buffer; mime_type: ImageMime };
+  // Tenant text values for template variables that are not copy fields
+  // (for example a price). A variable with no value keeps its zone reserved.
+  values?: Readonly<Record<string, string>>;
   text_mode: TextMode;
   format: PosterFormat;
+  template: Template;
 }
 
 export interface ComposedPoster {
   png: Buffer;
   width: number;
   height: number;
+  // Template variables with no data: the zone stays reserved and empty.
+  gaps: string[];
+  // Copy that did not fit its zone as written: `too_long:<zone>` when a row
+  // is over the zone's character limit, `cut:<zone>` when it was cut to fit,
+  // `too_many:<zone>` when rows beyond the zone's repeat limit were dropped.
+  flags: string[];
+}
+
+interface Placed {
+  lines: string[];
+  size: number;
+  cut: boolean;
+}
+
+// Fits rows of text into a pixel box: the largest whole-pixel size between
+// the zone's size and min_pt at which every wrapped line fits. At min_pt a
+// remaining overflow is cut with an ellipsis, never drawn outside the box.
+function fitRows(rows: string[], zone: TextZone, boxW: number, boxH: number): Placed {
+  const chip = zone.style === 'chip';
+  const padX = (size: number): number => (chip ? size * CTA_PAD_X : 0);
+  const lineH = (size: number): number => size * (chip ? 1.4 : zone.line_height);
+  const extra = (size: number): number => (chip ? size * CTA_PAD_Y : 0);
+  const wrap = (size: number): string[] => rows.flatMap((r) => wrapText(r, size, boxW - 2 * padX(size)));
+  const fits = (n: number, size: number): boolean => n * lineH(size) + extra(size) <= boxH + 1e-6;
+  const top = Math.floor(zone.size_pt);
+  const bottom = Math.min(top, Math.ceil(zone.min_pt));
+  for (let size = top; size >= bottom; size -= 1) {
+    const lines = wrap(size);
+    if (fits(lines.length, size)) return { lines, size, cut: false };
+  }
+  const lines = wrap(bottom);
+  let keep = lines.slice(0, Math.max(0, Math.floor((boxH - extra(bottom)) / lineH(bottom))));
+  if (keep.length === 0) return { lines: [], size: bottom, cut: true };
+  const last = keep[keep.length - 1] ?? '';
+  let trimmed = last.trimEnd();
+  while (trimmed !== '' && textWidth(trimmed + ELLIPSIS, bottom) > boxW - 2 * padX(bottom)) trimmed = trimmed.slice(0, -1);
+  keep = [...keep.slice(0, -1), trimmed + ELLIPSIS];
+  return { lines: keep, size: bottom, cut: true };
+}
+
+const num = (n: number): string => String(Math.round(n * 100) / 100);
+
+// One backing as SVG: a flat panel at its opacity and, when it has a
+// feather, a gradient over the strip beyond the edge that is not the canvas
+// edge (lesson 7: the model is not trusted to leave the area empty).
+function backingSvg(name: string, b: Backing, W: number, H: number): string[] {
+  const [x, y, w, h] = b.box;
+  const out: string[] = [];
+  const fade = b.feather * H;
+  const px = x * W;
+  const pw = w * W;
+  if (fade > 0) {
+    const atBottom = Math.abs(y + h - 1) < 1e-6;
+    const stripY = atBottom ? Math.max(0, y * H - fade) : (y + h) * H;
+    const stripH = atBottom ? y * H - stripY : Math.min(H - stripY, fade);
+    const id = `scrim-${name}`;
+    out.push(
+      `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1">` +
+        `<stop offset="0" stop-color="${BACKING}" stop-opacity="${atBottom ? 0 : b.opacity}"/>` +
+        `<stop offset="1" stop-color="${BACKING}" stop-opacity="${atBottom ? b.opacity : 0}"/>` +
+        '</linearGradient></defs>',
+      `<rect x="${num(px)}" y="${num(stripY)}" width="${num(pw)}" height="${num(stripH)}" fill="url(#${id})"/>`,
+    );
+  }
+  out.push(`<rect x="${num(px)}" y="${num(y * H)}" width="${num(pw)}" height="${num(h * H)}" fill="${BACKING}" fill-opacity="${b.opacity}"/>`);
+  return out;
+}
+
+function copyValue(copy: CopyDraft, name: string): string | string[] | undefined {
+  switch (name) {
+    case 'headline':
+      return copy.headline;
+    case 'sub':
+      return copy.sub;
+    case 'body':
+      return copy.body;
+    case 'selling_points':
+      return copy.selling_points;
+    case 'cta':
+      return copy.cta;
+    default:
+      return undefined;
+  }
+}
+
+// The copy values a text zone reads, one row per item (a repeated variable
+// gives several rows), and the limit flags for them.
+function rowsFor(
+  zone: TextZone,
+  input: ComposeInput,
+  repeatMax: number | undefined,
+  flags: string[],
+): string[] {
+  const raw = copyValue(input.copy, zone.var) ?? input.values?.[zone.var];
+  const list = (Array.isArray(raw) ? raw : raw === undefined ? [] : [raw]).map((r) => r.trim()).filter((r) => r !== '');
+  const rows = repeatMax === undefined ? list.slice(0, 1) : list.slice(0, repeatMax);
+  if (repeatMax !== undefined && list.length > repeatMax) flags.push(`too_many:${zone.id}`);
+  if (rows.some((r) => [...r].length > zone.max_chars)) flags.push(`too_long:${zone.id}`);
+  return repeatMax === undefined ? rows : rows.map((r) => `・${r}`);
 }
 
 // The SVG layout. Exported so tests can inspect the structure (no frame on
 // the logo, text layers only in compose mode).
 export function posterSvg(input: ComposeInput): string {
+  return layout(input).svg;
+}
+
+function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: string[] } {
   const dims = imageDims(input.picture.data);
   if (dims.width < 100 || dims.height < 100) throw new PosterError('compose_failed');
-  const f = input.format;
-  const { width: W, height: H } = f.canvas;
+  const { width: W, height: H } = input.format.canvas;
+  const zones = input.template.formats[input.format.id];
+  if (zones === undefined) throw new PosterError('compose_failed');
+  const gaps: string[] = [];
+  const flags: string[] = [];
   const parts: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`,
     `<image href="data:${input.picture.mime_type};base64,${input.picture.data.toString('base64')}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/>`,
   ];
-  if (input.logo !== undefined) {
-    // The logo keeps its pixels and its alpha: contained in the top-left box
-    // and centered there — no frame, border or box around it (X1 finding:
-    // the outline seen in X1 came from the fixture logo, not the compose).
-    const b = f.logo;
-    parts.push(
-      `<image href="data:${input.logo.mime_type};base64,${input.logo.data.toString('base64')}" x="${b.x}" y="${b.y}" width="${b.side}" height="${b.side}" preserveAspectRatio="xMidYMid meet"/>`,
-    );
-  }
-  if (input.text_mode === 'compose') {
-    const m = f.margin;
-    const maxWidth = W - 2 * m;
-    // First pass at the format's sizes, then one global fit factor so an
-    // overlong copy shrinks as a block instead of being cut.
-    let lay = layoutText(input.copy, f, 1, maxWidth);
-    const zone = H * f.text_zone;
-    let fit = 1;
-    if (lay.blockHeight + lay.ctaHeight > zone) {
-      fit = Math.max(FIT_MIN, zone / (lay.blockHeight + lay.ctaHeight));
-      lay = layoutText(input.copy, f, fit, maxWidth);
-    }
-    const ctaSize = f.sizes.cta * fit;
-    const padX = ctaSize * CTA_PAD_X;
-    const ctaLines = wrapText(input.copy.cta, ctaSize, maxWidth - 2 * padX);
-    const chipW = Math.min(maxWidth, Math.max(...ctaLines.map((l) => textWidth(l, ctaSize))) + 2 * padX);
-    const chipH = ctaLines.length * ctaSize * 1.4 + ctaSize * CTA_PAD_Y;
-    const top = Math.max(H * 0.3, H - f.bottom - lay.blockHeight - chipH - f.gaps.cta * fit);
-    // Dark backing under the text, from layout data: a fade over
-    // `feather` of the canvas height above the text block, then a flat
-    // layer at `opacity` through the text down to the lower edge. The flat
-    // part is what keeps the copy readable on any picture.
-    const flatTop = Math.max(0, top - TEXT_PAD);
-    const fadeTop = Math.max(0, flatTop - f.backing.feather * H);
-    parts.push(
-      '<defs><linearGradient id="scrim" x1="0" y1="0" x2="0" y2="1">' +
-        `<stop offset="0" stop-color="${BACKING}" stop-opacity="0"/>` +
-        `<stop offset="1" stop-color="${BACKING}" stop-opacity="${f.backing.opacity}"/>` +
-        '</linearGradient></defs>',
-      `<rect x="0" y="${fadeTop}" width="${W}" height="${flatTop - fadeTop}" fill="url(#scrim)"/>`,
-      `<rect x="0" y="${flatTop}" width="${W}" height="${H - flatTop}" fill="${BACKING}" fill-opacity="${f.backing.opacity}"/>`,
-    );
-    let y = top;
-    for (const line of lay.lines) {
-      y += line.advance;
+  const composing = input.text_mode === 'compose';
+  const missing = (name: string): void => {
+    if (!gaps.includes(name)) gaps.push(name);
+  };
+  if (composing) for (const [name, b] of Object.entries(zones.backings)) parts.push(...backingSvg(name, b, W, H));
+  for (const zone of zones.zones) {
+    if (zone.kind === 'logo') {
+      if (input.logo === undefined) {
+        missing(zone.var);
+        continue;
+      }
+      // The logo keeps its pixels and its alpha: contained in its box and
+      // centred there — no frame, border or box around it.
+      const [x, y, w, h] = zone.box;
       parts.push(
-        `<text x="${m}" y="${y}" font-family="Noto Sans TC" font-weight="${line.weight}" font-size="${line.size}" fill="#f5efe3">${esc(line.text)}</text>`,
+        `<image href="data:${input.logo.mime_type};base64,${input.logo.data.toString('base64')}" x="${Math.round(x * W)}" y="${Math.round(y * H)}" width="${Math.round(w * W)}" height="${Math.round(h * H)}" preserveAspectRatio="xMidYMid meet"/>`,
       );
-    }
-    // CTA chip: coral box, navy text, width fitted to the text.
-    y += f.gaps.cta * fit;
-    parts.push(`<rect x="${m}" y="${y}" width="${chipW}" height="${chipH}" rx="${ctaSize * CTA_RADIUS}" fill="#ee886f"/>`);
-    for (const line of ctaLines) {
-      y += ctaSize * 1.4;
-      parts.push(
-        `<text x="${m + padX}" y="${y}" font-family="Noto Sans TC" font-weight="700" font-size="${ctaSize}" fill="#0b1d35">${esc(line)}</text>`,
-      );
+    } else if (zone.kind === 'image') {
+      // Image zones (a QR code, a menu photo) are reserved; no tenant image
+      // source is wired yet, so the gap is listed.
+      missing(zone.var);
+    } else if (zone.kind === 'text' && composing) {
+      const repeatMax = input.template.variables.find((v) => v.name === zone.var)?.repeat?.max;
+      const rows = rowsFor(zone, input, repeatMax, flags);
+      if (rows.length === 0) {
+        missing(zone.var);
+        continue;
+      }
+      const [x, y, w, h] = zone.box;
+      const boxW = w * W;
+      const boxH = h * H;
+      const placed = fitRows(rows, zone, boxW, boxH);
+      if (placed.cut) flags.push(`cut:${zone.id}`);
+      const chip = zone.style === 'chip';
+      const lineH = placed.size * (chip ? 1.4 : zone.line_height);
+      const padX = chip ? placed.size * CTA_PAD_X : 0;
+      const padY = chip ? placed.size * CTA_PAD_Y : 0;
+      if (chip && placed.lines.length > 0) {
+        const chipW = Math.min(boxW, Math.max(...placed.lines.map((l) => textWidth(l, placed.size))) + 2 * padX);
+        parts.push(
+          `<rect x="${num(x * W)}" y="${num(y * H)}" width="${num(chipW)}" height="${num(placed.lines.length * lineH + padY)}" rx="${num(placed.size * CTA_RADIUS)}" fill="${CTA_FILL}"/>`,
+        );
+      }
+      placed.lines.forEach((line, i) => {
+        // Baseline: the line's box is lineH tall; the glyph body (0.88 em
+        // ascent) is centred in it.
+        const base = y * H + padY / 2 + i * lineH + (lineH - placed.size) / 2 + placed.size * 0.88;
+        parts.push(
+          `<text x="${num(x * W + padX)}" y="${num(base)}" font-family="Noto Sans TC" font-weight="${chip ? 700 : zone.weight}" font-size="${placed.size}" fill="${chip ? BACKING : TEXT_FILL}">${esc(line)}</text>`,
+        );
+      });
     }
   }
   parts.push('</svg>');
-  return parts.join('');
+  return { svg: parts.join(''), gaps, flags };
 }
 
 // Renders the layout to PNG. Any failure is the fixed compose_failed code —
 // no internal or font detail leaves this function.
 export function renderPoster(input: ComposeInput): ComposedPoster {
   try {
-    const svg = posterSvg(input);
+    const { svg, gaps, flags } = layout(input);
     const rendered = new Resvg(svg, { font: RESVG_FONT }).render();
-    return { png: Buffer.from(rendered.asPng()), width: rendered.width, height: rendered.height };
+    return { png: Buffer.from(rendered.asPng()), width: rendered.width, height: rendered.height, gaps, flags };
   } catch (err) {
     if (err instanceof PosterError) throw err;
     throw new PosterError('compose_failed');

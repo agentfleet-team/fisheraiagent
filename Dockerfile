@@ -24,5 +24,6 @@ COPY web-poster ./web-poster
 COPY fonts ./fonts
 # Poster format layout data (canvas, boxes, margins, sizes) for the compose node.
 COPY formats ./formats
+COPY templates ./templates
 ENTRYPOINT ["node"]
 CMD ["dist/server.js"]

@@ -123,3 +123,11 @@ h1 { font-size: clamp(1.8rem, 5vw, 2.6rem); margin: 0 0 8px; }
 .know-photo { display: grid; gap: 4px; width: 120px; margin: 0; font-size: 0.75rem; }
 .know-photo img { width: 120px; height: 90px; }
 .photo-cell input[type="text"] { width: 100%; font-size: 0.8rem; }
+
+.template-picker { margin-top: 16px; }
+.template-picker h3 { margin: 0 0 8px; font-size: 1rem; }
+.template-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 12px; margin-top: 12px; }
+.template-card { display: flex; flex-direction: column; gap: 6px; align-items: stretch; padding: 8px; text-align: left; }
+.template-card[aria-checked="true"] { border-color: var(--coral); box-shadow: 0 0 0 1px var(--coral); }
+.template-card svg { width: 100%; height: auto; display: block; border-radius: 4px; background: var(--navy); }
+.template-card .t-name { font-size: 0.85rem; line-height: 1.3; }

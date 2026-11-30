@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { isFormatId } from './formats.js';
+import { DEFAULT_FORMAT_ID, isFormatId } from './formats.js';
+import { isActiveTemplateId, resolveJobLayout } from './templates.js';
 
 // The copy job contract. Every input is explicit: a later stage can keep the
 // brief and the brand text on the server without changing this shape.
@@ -150,6 +151,22 @@ export const draftSchema = z
   })
   .strict();
 
+// The copy an image job carries (#136). The four fields a template may
+// declare optional can be absent or blank here; the job's template decides
+// which of them it needs (see `checkCopyAgainstTemplate`). Present values
+// keep the draft's limits.
+export const COPY_OPTIONAL_CAPABLE: readonly ['sub', 'body', 'selling_points', 'cta'] = ['sub', 'body', 'selling_points', 'cta'];
+const jobCopySchema = z
+  .object({
+    headline: draftSchema.shape.headline,
+    sub: z.string().trim().max(240).default(''),
+    body: z.string().trim().max(2000).default(''),
+    selling_points: z.array(z.string().trim().min(1).max(200)).max(6).default([]),
+    cta: z.string().trim().max(80).default(''),
+  })
+  .strict()
+  .refine((c) => c.selling_points.length === 0 || c.selling_points.length >= 3, { message: 'selling points: 3 to 6' });
+
 // A version the member sees (#155): the five copy fields plus `angle`, a
 // plain-language label for the approach ("store visit with friends"), and
 // `feeling`, one plain phrase for the human want it leans on. Framework names,
@@ -226,13 +243,26 @@ export interface CopyResult {
 // approval hash is the sha256 of those bytes. The image job refuses a copy
 // whose bytes do not hash to the approved value — the only thing the service
 // can check while approval stays browser-side.
-export function draftToMarkdown(d: CopyDraft): string {
-  return [`# ${d.headline}`, '', d.sub, '', d.body, '', ...d.selling_points.map((p) => `- ${p}`), '', d.cta, ''].join(
-    '\n',
-  );
+// A copy field the selected template declares optional may be absent (#136);
+// it renders as empty, so an absent field and a blank one hash alike.
+export type CopyInput = Pick<CopyDraft, 'headline'> & Partial<CopyDraft>;
+
+export function draftToMarkdown(d: CopyInput): string {
+  return [
+    `# ${d.headline}`,
+    '',
+    d.sub ?? '',
+    '',
+    d.body ?? '',
+    '',
+    ...(d.selling_points ?? []).map((p) => `- ${p}`),
+    '',
+    d.cta ?? '',
+    '',
+  ].join('\n');
 }
 
-export function approvedCopyHash(d: CopyDraft): string {
+export function approvedCopyHash(d: CopyInput): string {
   return createHash('sha256').update(draftToMarkdown(d), 'utf8').digest('hex');
 }
 
@@ -285,10 +315,14 @@ export type PictureVersionRecord = z.infer<typeof pictureVersionSchema>;
 export const imageVersionSchema = z
   .object({
     picture: assetSchema,
-    copy: draftSchema,
+    copy: jobCopySchema,
     approved_hash: hashSchema,
     format: z.string().min(1).max(40),
     layout: z.string().min(1).max(40),
+    // The template that laid this version out (#136). Absent on versions
+    // made before templates; they count as the legacy full-bleed layout.
+    template: z.string().min(1).max(60).optional(),
+    template_version: z.number().int().min(1).optional(),
     text_mode: z.enum(['compose', 'model']),
     // The picture comment that produced this version, and the 1-based
     // index of the version it was based on; null on the first version.
@@ -306,7 +340,7 @@ export type ImageVersion = z.infer<typeof imageVersionSchema>;
 
 export const imageJobRequestSchema = z
   .object({
-    copy: draftSchema,
+    copy: jobCopySchema,
     approved_hash: hashSchema,
     brief: z.string().trim().max(MAX_BRIEF_CHARS).optional(),
     brand_text: z.string().max(MAX_BRAND_TEXT_CHARS),
@@ -319,6 +353,15 @@ export const imageJobRequestSchema = z
       .min(1)
       .max(40)
       .refine(isFormatId, { message: 'unknown format' })
+      .optional(),
+    // A template id from templates/ (active only); a revision inherits the
+    // previous version's template when absent. A different template or
+    // format than the previous version's draws the picture again.
+    template: z
+      .string()
+      .min(1)
+      .max(60)
+      .refine(isActiveTemplateId, { message: 'unknown template' })
       .optional(),
     logo: assetSchema.optional(),
     photos: z.array(assetSchema).max(MAX_PHOTOS).optional(),
@@ -336,6 +379,22 @@ export const imageJobRequestSchema = z
   .strict()
   .refine((r) => r.comment === undefined || r.previous !== undefined, {
     message: 'a picture revision needs the previous version',
+  })
+  .superRefine((r, ctx) => {
+    // The selected template's field declarations decide which copy fields
+    // may stay empty; every other field is still required.
+    const { template } = resolveJobLayout(r, DEFAULT_FORMAT_ID);
+    const optional = new Set(template.optional_fields);
+    const check = (copy: z.infer<typeof jobCopySchema>, path: (string | number)[]): void => {
+      for (const f of COPY_OPTIONAL_CAPABLE) {
+        const v = copy[f];
+        if ((typeof v === 'string' ? v === '' : v.length === 0) && !optional.has(f)) {
+          ctx.addIssue({ code: 'custom', path: [...path, f], message: `${f} is required by the template` });
+        }
+      }
+    };
+    check(r.copy, ['copy']);
+    if (r.previous !== undefined) check(r.previous.copy, ['previous', 'copy']);
   });
 
 export type ImageJobRequest = z.infer<typeof imageJobRequestSchema>;

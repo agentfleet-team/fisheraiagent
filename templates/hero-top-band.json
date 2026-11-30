@@ -1,0 +1,246 @@
+{
+  "id": "hero-top-band",
+  "name": {
+    "zh-TW": "主角特寫，上方標題帶",
+    "en": "Hero close-up, title band on top"
+  },
+  "category": "food-beverage",
+  "purpose": "conversion",
+  "version": 1,
+  "status": "active",
+  "default_for_purpose": false,
+  "formats": {
+    "ig-4x5": {
+      "zones": [
+        {
+          "id": "picture",
+          "kind": "picture",
+          "box": [0.06, 0.44, 0.88, 0.52]
+        },
+        {
+          "id": "logo",
+          "kind": "logo",
+          "box": [0.05, 0.025, 0.12, 0.096],
+          "var": "logo"
+        },
+        {
+          "id": "headline",
+          "kind": "text",
+          "box": [0.063, 0.135, 0.874, 0.125],
+          "var": "headline",
+          "max_chars": 24,
+          "size_pt": 64,
+          "min_pt": 40,
+          "weight": 700,
+          "line_height": 1.25,
+          "style": "plain",
+          "backing": "band"
+        },
+        {
+          "id": "sub",
+          "kind": "text",
+          "box": [0.063, 0.265, 0.874, 0.06],
+          "var": "sub",
+          "max_chars": 40,
+          "size_pt": 32,
+          "min_pt": 24,
+          "weight": 400,
+          "line_height": 1.4,
+          "style": "plain",
+          "backing": "band"
+        },
+        {
+          "id": "cta",
+          "kind": "text",
+          "box": [0.063, 0.335, 0.874, 0.05],
+          "var": "cta",
+          "max_chars": 16,
+          "size_pt": 30,
+          "min_pt": 22,
+          "weight": 700,
+          "line_height": 1.4,
+          "style": "chip",
+          "backing": "band"
+        }
+      ],
+      "backings": {
+        "band": {
+          "box": [0, 0, 1, 0.4],
+          "opacity": 0.92,
+          "feather": 0.03
+        }
+      }
+    },
+    "story-9x16": {
+      "zones": [
+        {
+          "id": "picture",
+          "kind": "picture",
+          "box": [0.06, 0.44, 0.88, 0.52]
+        },
+        {
+          "id": "logo",
+          "kind": "logo",
+          "box": [0.05, 0.03, 0.13, 0.0731],
+          "var": "logo"
+        },
+        {
+          "id": "headline",
+          "kind": "text",
+          "box": [0.063, 0.125, 0.874, 0.12],
+          "var": "headline",
+          "max_chars": 24,
+          "size_pt": 80,
+          "min_pt": 48,
+          "weight": 700,
+          "line_height": 1.25,
+          "style": "plain",
+          "backing": "band"
+        },
+        {
+          "id": "sub",
+          "kind": "text",
+          "box": [0.063, 0.255, 0.874, 0.07],
+          "var": "sub",
+          "max_chars": 40,
+          "size_pt": 40,
+          "min_pt": 28,
+          "weight": 400,
+          "line_height": 1.4,
+          "style": "plain",
+          "backing": "band"
+        },
+        {
+          "id": "cta",
+          "kind": "text",
+          "box": [0.063, 0.34, 0.874, 0.04],
+          "var": "cta",
+          "max_chars": 16,
+          "size_pt": 36,
+          "min_pt": 26,
+          "weight": 700,
+          "line_height": 1.4,
+          "style": "chip",
+          "backing": "band"
+        }
+      ],
+      "backings": {
+        "band": {
+          "box": [0, 0, 1, 0.4],
+          "opacity": 0.92,
+          "feather": 0.03
+        }
+      }
+    },
+    "square-1x1": {
+      "zones": [
+        {
+          "id": "picture",
+          "kind": "picture",
+          "box": [0.06, 0.44, 0.88, 0.52]
+        },
+        {
+          "id": "logo",
+          "kind": "logo",
+          "box": [0.05, 0.04, 0.12, 0.12],
+          "var": "logo"
+        },
+        {
+          "id": "headline",
+          "kind": "text",
+          "box": [0.063, 0.17, 0.874, 0.12],
+          "var": "headline",
+          "max_chars": 24,
+          "size_pt": 48,
+          "min_pt": 34,
+          "weight": 700,
+          "line_height": 1.25,
+          "style": "plain",
+          "backing": "band"
+        },
+        {
+          "id": "sub",
+          "kind": "text",
+          "box": [0.063, 0.295, 0.874, 0.055],
+          "var": "sub",
+          "max_chars": 40,
+          "size_pt": 28,
+          "min_pt": 22,
+          "weight": 400,
+          "line_height": 1.4,
+          "style": "plain",
+          "backing": "band"
+        },
+        {
+          "id": "cta",
+          "kind": "text",
+          "box": [0.063, 0.345, 0.874, 0.045],
+          "var": "cta",
+          "max_chars": 16,
+          "size_pt": 26,
+          "min_pt": 20,
+          "weight": 700,
+          "line_height": 1.4,
+          "style": "chip",
+          "backing": "band"
+        }
+      ],
+      "backings": {
+        "band": {
+          "box": [0, 0, 1, 0.4],
+          "opacity": 0.92,
+          "feather": 0.03
+        }
+      }
+    }
+  },
+  "variables": [
+    {
+      "name": "headline",
+      "source": "copy"
+    },
+    {
+      "name": "sub",
+      "source": "copy"
+    },
+    {
+      "name": "cta",
+      "source": "copy"
+    },
+    {
+      "name": "logo",
+      "source": "tenant"
+    }
+  ],
+  "picture": {
+    "subject": "the hero product the brief and the brand profile describe, as a large close-up on a plain surface, with at most one supporting prop that the sources name",
+    "frame_share": 0.5,
+    "position": "lower",
+    "empty_area": {
+      "position": "upper",
+      "share": 0.4
+    },
+    "light": "soft window light from the upper left, diffused, with a gentle highlight on the product surface and a soft shadow falling to the lower right.",
+    "text_in_picture": false
+  },
+  "required_fields": [
+    "headline",
+    "sub",
+    "cta"
+  ],
+  "optional_fields": [
+    "logo"
+  ],
+  "copy_shape": {
+    "include": [
+      "headline",
+      "sub",
+      "cta"
+    ],
+    "omit": [
+      "body",
+      "selling_points"
+    ],
+    "note": "A short title, one supporting line and one action. The picture carries the rest."
+  }
+}

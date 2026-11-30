@@ -13,6 +13,7 @@ import {
   type Provider,
 } from '../src/poster/contract.js';
 import { DEFAULT_FORMAT_ID, FORMATS } from '../src/poster/formats.js';
+import { activeTemplates, LEGACY_TEMPLATE_ID, TEMPLATES } from '../src/poster/templates.js';
 import { buildImagePrompt, PICTURE_PROMPT_VERSION } from '../src/poster/imageprompt.js';
 import { createImageModel } from '../src/poster/imagemodels.js';
 import { createPosterService } from '../src/poster/service.js';
@@ -47,6 +48,13 @@ test('leak check negative control: assertNoLeak fails on a seeded key', () => {
 });
 
 const FMT = FORMATS[DEFAULT_FORMAT_ID];
+const TPL = TEMPLATES[LEGACY_TEMPLATE_ID];
+const LOGO_ZONE = TPL.formats[FMT.id].zones.find((z) => z.kind === 'logo');
+const LOGO_BOX = {
+  x: Math.round(LOGO_ZONE.box[0] * FMT.canvas.width),
+  y: Math.round(LOGO_ZONE.box[1] * FMT.canvas.height),
+  side: Math.round(LOGO_ZONE.box[2] * FMT.canvas.width),
+};
 
 // A picture the cover crop can fill the canvas from, and a logo exactly the
 // format's logo box side: at s = 1 the logo lands unscaled — pixel equality
@@ -60,9 +68,9 @@ const BIG_PICTURE = Buffer.from(
 );
 const BIG_LOGO = Buffer.from(
   new Resvg(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${FMT.logo.side}" height="${FMT.logo.side}">` +
-      `<rect x="${FMT.logo.side * 0.1}" y="${FMT.logo.side * 0.1}" width="${FMT.logo.side * 0.8}" height="${FMT.logo.side * 0.8}" fill="#ee886f"/>` +
-      `<rect x="${FMT.logo.side * 0.4}" y="${FMT.logo.side * 0.4}" width="${FMT.logo.side * 0.2}" height="${FMT.logo.side * 0.2}" fill="#0b1d35"/></svg>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${LOGO_BOX.side}" height="${LOGO_BOX.side}">` +
+      `<rect x="${LOGO_BOX.side * 0.1}" y="${LOGO_BOX.side * 0.1}" width="${LOGO_BOX.side * 0.8}" height="${LOGO_BOX.side * 0.8}" fill="#ee886f"/>` +
+      `<rect x="${LOGO_BOX.side * 0.4}" y="${LOGO_BOX.side * 0.4}" width="${LOGO_BOX.side * 0.2}" height="${LOGO_BOX.side * 0.2}" fill="#0b1d35"/></svg>`,
   )
     .render()
     .asPng(),
@@ -117,10 +125,11 @@ test('compose: the placed logo is pixel-identical to the upload (s = 1)', () => 
     logo: { data: BIG_LOGO, mime_type: 'image/png' },
     text_mode: 'compose',
     format: FMT,
+    template: TPL,
   });
   const out = decodeRaster(poster.png, 'image/png');
   const want = decodeRaster(BIG_LOGO, 'image/png');
-  const box = FMT.logo;
+  const box = LOGO_BOX;
   for (let y = 0; y < box.side; y++) {
     for (let x = 0; x < box.side; x++) {
       const li = (y * box.side + x) * 4;
@@ -147,6 +156,7 @@ test('compose: no frame, border or box around the logo', () => {
     logo: { data: TEST_LOGO, mime_type: 'image/png' },
     text_mode: 'compose',
     format: FMT,
+    template: TPL,
   });
   assert.ok(!svg.includes('stroke'), svg);
   assert.ok(svg.includes('preserveAspectRatio="xMidYMid meet"'));
@@ -159,6 +169,7 @@ test('compose: the bundled fonts draw real CJK glyphs', () => {
     logo: undefined,
     text_mode: 'compose',
     format: FMT,
+    template: TPL,
   });
   const out = decodeRaster(poster.png, 'image/png');
   // Text is drawn near-white (#f5efe3) on the navy picture: count light
@@ -182,6 +193,7 @@ test('compose: text_mode model draws no text layer; a missing logo is just absen
     logo: { data: TEST_LOGO, mime_type: 'image/png' },
     text_mode: 'model',
     format: FMT,
+    template: TPL,
   });
   assert.ok(!modelSvg.includes('<text'));
   // Compose mode without a logo still renders.
@@ -190,6 +202,7 @@ test('compose: text_mode model draws no text layer; a missing logo is just absen
     copy: TEST_DRAFT,
     text_mode: 'compose',
     format: FMT,
+    template: TPL,
   });
   assert.ok(poster.png.length > 0);
   assert.deepEqual(imageDims(poster.png), FMT.canvas);
@@ -506,8 +519,8 @@ test('image job: text_mode model sends no logo to the model; code still places i
     assert.ok(!/logo (top|placed|in the)/i.test(wire.prompt), 'prompt has a logo instruction');
     const png = Buffer.from(job.result.png, 'base64');
     const picture = { data: TEST_PICTURE, mime_type: 'image/png' as const };
-    const withLogo = renderPoster({ picture, copy: TEST_DRAFT, logo: { data: TEST_LOGO, mime_type: 'image/png' }, text_mode: 'model', format: FMT });
-    const without = renderPoster({ picture, copy: TEST_DRAFT, text_mode: 'model', format: FMT });
+    const withLogo = renderPoster({ picture, copy: TEST_DRAFT, logo: { data: TEST_LOGO, mime_type: 'image/png' }, text_mode: 'model', format: FMT, template: TPL });
+    const without = renderPoster({ picture, copy: TEST_DRAFT, text_mode: 'model', format: FMT, template: TPL });
     assert.ok(withLogo.png.equals(png), 'composed PNG lacks the placed logo');
     assert.ok(!without.png.equals(png));
   } finally {
@@ -606,13 +619,14 @@ const BANNED = /\b(flat|minimal|vector|illustration|cartoon)/i;
 test('picture prompts: no style word asks for an illustration, over every mode, kind and format', () => {
   const request = parseImageJobRequest(jobBody({ provider: 'openai' }));
   assert.ok(request);
-  for (const format of Object.values(FORMATS)) {
+  for (const format of Object.values(FORMATS)) for (const template of activeTemplates()) {
     for (const textMode of ['compose', 'model'] as const) {
       for (const comment of [undefined, 'make the light warmer']) {
         for (const photoCount of [0, 1, 3]) {
           const prompt = buildImagePrompt({
             request,
             format,
+            template,
             textMode,
             hasPrevious: comment !== undefined,
             photoCount,
@@ -631,19 +645,22 @@ test('picture prompts: no style word asks for an illustration, over every mode, 
   assert.ok(!BANNED.test('Photographic, editorial product photography'));
 });
 
-test('picture prompts: the text area comes from the format data', () => {
+test('picture prompts: subject, frame share, position and empty area come from the template data', () => {
   const request = parseImageJobRequest(jobBody());
   assert.ok(request);
-  for (const format of Object.values(FORMATS)) {
-    const prompt = buildImagePrompt({ request, format, textMode: 'compose', hasPrevious: false, photoCount: 0 });
-    assert.ok(prompt.includes(`${format.picture.text_area} ${Math.round(format.text_zone * 100)} percent of the frame`), prompt);
+  for (const template of activeTemplates()) {
+    const prompt = buildImagePrompt({ request, format: FMT, template, textMode: 'compose', hasPrevious: false, photoCount: 0 });
+    const pic = template.picture;
+    assert.ok(prompt.includes(pic.subject), template.id);
+    assert.ok(prompt.includes(`fills about ${Math.round(pic.frame_share * 100)} percent of the frame height, placed in the ${pic.position} part`), prompt);
+    assert.ok(prompt.includes(`The ${pic.empty_area.position} ${Math.round(pic.empty_area.share * 100)} percent of the frame is an empty`), prompt);
   }
 });
 
 test('picture prompts: a revision names one change and keeps the rest', () => {
   const request = parseImageJobRequest(jobBody());
   assert.ok(request);
-  const prompt = buildImagePrompt({ request, format: FMT, textMode: 'compose', hasPrevious: true, photoCount: 1, comment: 'make the light warmer' });
+  const prompt = buildImagePrompt({ request, format: FMT, template: TPL, textMode: 'compose', hasPrevious: true, photoCount: 1, comment: 'make the light warmer' });
   assert.ok(prompt.startsWith('Change only this: make the light warmer'));
   assert.ok(prompt.includes('Keep the subject, product, framing and empty text area.'));
   assert.ok(prompt.includes('Input image 1 is the previous picture.'));
@@ -725,9 +742,9 @@ for (const provider of PROVIDERS) {
 // What each provider's request must carry for each format. OpenAI takes a
 // pixel size; xAI has no 4:5, so it gets 3:4; the prompt states the ratio.
 const EXPECTED_ASPECT: Record<Provider, Record<string, string>> = {
-  gemini: { '4:5': '4:5', '9:16': '9:16' },
-  openai: { '4:5': '1024x1280', '9:16': '1152x2048' },
-  xai: { '4:5': '3:4', '9:16': '9:16' },
+  gemini: { '4:5': '4:5', '9:16': '9:16', '1:1': '1:1' },
+  openai: { '4:5': '1024x1280', '9:16': '1152x2048', '1:1': '1024x1024' },
+  xai: { '4:5': '3:4', '9:16': '9:16', '1:1': '1:1' },
 };
 
 function requestedAspect(provider: Provider, call: FakeImageCall): string {

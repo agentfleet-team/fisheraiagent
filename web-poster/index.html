@@ -130,6 +130,16 @@
           <button id="final-copy" type="button" data-i18n="copy">Copy</button>
           <button id="final-download" type="button" data-i18n="downloadMd">Download .md</button>
         </div>
+        <div id="template-picker" class="template-picker" hidden>
+          <h3 data-i18n="templateTitle">Template</h3>
+          <div class="form-row">
+            <label for="purpose-select" data-i18n="purposeLabel">Purpose</label>
+            <select id="purpose-select"></select>
+            <label for="category-select" data-i18n="categoryLabel">Category</label>
+            <select id="category-select"></select>
+          </div>
+          <div id="template-grid" class="template-grid" role="radiogroup" aria-label="Template"></div>
+        </div>
         <div class="form-row image-controls">
           <label for="text-mode-select" data-i18n="textModeLabel">Text</label>
           <select id="text-mode-select">
@@ -152,7 +162,7 @@
         </div>
         <div class="poster-revise">
           <h3 data-i18n="reviseTextTitle">Text and layout</h3>
-          <p class="hint" data-i18n="reviseTextHint">Edit the copy or pick a format — the poster is recomposed with no model call.</p>
+          <p class="hint" data-i18n="reviseTextHint">Edit the copy to recompose with no model call. A new template or format draws a new picture.</p>
           <div class="edit-grid">
             <label for="e-headline" data-i18n="eHeadline">Headline</label>
             <input id="e-headline" type="text" maxlength="120">
@@ -164,6 +174,8 @@
             <textarea id="e-body" rows="3" maxlength="2000"></textarea>
             <label for="e-cta" data-i18n="eCta">Call to action</label>
             <input id="e-cta" type="text" maxlength="80">
+            <label for="e-template" data-i18n="templateLabel">Template</label>
+            <select id="e-template"></select>
             <label for="e-format" data-i18n="formatLabel">Format</label>
             <select id="e-format"></select>
           </div>
