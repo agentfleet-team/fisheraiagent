@@ -31,6 +31,8 @@ export interface PosterLogFields {
   picture_prompt_version?: string;
   // The count of listed mismatches a check node found (a number only).
   mismatches?: number;
+  // How many failed-row reasons the scorer wrote (a number only); the text is never logged.
+  score_reasons?: number;
   // Whole milliseconds a node took (a number only).
   ms?: number;
   // The per-attempt limit that ended a call, in whole milliseconds (a number only).
@@ -62,6 +64,7 @@ export function logLine(sink: PosterLogSink, event: PosterLogEvent, fields: Post
   if (fields.purpose !== undefined && /^(conversion|social|brand)$/.test(fields.purpose)) safe.purpose = fields.purpose;
   if (fields.frames !== undefined && /^[a-z0-9_|,.:-]{1,160}$/.test(fields.frames)) safe.frames = fields.frames;
   if (fields.mismatches !== undefined && Number.isInteger(fields.mismatches) && fields.mismatches >= 0) safe.mismatches = fields.mismatches;
+  if (fields.score_reasons !== undefined && Number.isInteger(fields.score_reasons) && fields.score_reasons >= 0) safe.score_reasons = fields.score_reasons;
   if (fields.ms !== undefined && Number.isInteger(fields.ms) && fields.ms >= 0) safe.ms = fields.ms;
   if (fields.limit_ms !== undefined && Number.isInteger(fields.limit_ms) && fields.limit_ms >= 0) safe.limit_ms = fields.limit_ms;
   const wholeNumber = (n: number | undefined): n is number => n !== undefined && Number.isInteger(n) && n >= 0;

@@ -21,6 +21,7 @@ import { MENU_FIELDS, type MemberLanguage } from './guide/menulabels.js';
 import { AUDIENCE_OPTIONS, MAX_QUESTIONS, claimHits, normalizeQuestions, withMenuOptions, type ClaimHit, type Pack } from './guide/checks.js';
 import { activeChecks, checklistFor, type CodeCheck } from './guide/copychecks.js';
 import type { VersionScore } from './score.js';
+import { memberHint } from './guide/memberhints.js';
 import { internalTermPattern, optionLabelProblem } from './vocabulary.js';
 
 // The check node: parse the model output into the agreed JSON object, then
@@ -517,13 +518,16 @@ function dedupeHints(lines: readonly string[]): string[] {
   return kept;
 }
 
-// The hints of one version: the failed rows of the scorer in plain words (a
-// reason that holds internal vocabulary is dropped), the quality checks, then
-// the code hints. Each hint reaches the member once.
-function versionHints(score: VersionScore | undefined, quality: readonly string[], code: readonly string[]): string[] {
-  const rows = [...(score?.failed ?? []), ...quality.map(capital)].filter((r) => memberTextProblem(r) === undefined);
-  return dedupeHints([...rows, ...code]).slice(0, 12);
+// The hints of one version: one fixed member hint for each failed scorer row
+// (the scorer's own reason text never reaches the member), the quality checks,
+// then the code hints. Each hint reaches the member once.
+function versionHints(score: VersionScore | undefined, quality: readonly string[], code: readonly string[], language: MemberLanguage): string[] {
+  const rows = (score?.failedRows ?? []).flatMap((key) => memberHint(key, language) ?? []);
+  const own = quality.map(capital).filter((r) => memberTextProblem(r) === undefined);
+  return dedupeHints([...rows, ...own, ...code]).slice(0, 12);
 }
+
+const languageOf = (brief: string): MemberLanguage => (isCjkBrief(brief) ? 'zh' : 'en');
 
 export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   const parsed = parseDraft(raw);
@@ -599,7 +603,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
   const versions: CopyVersion[] = drafts.map(
     ({ life_forces: _life, considered: _considered, headline_leads: _leads, hook: _hook, formula: _formula, ...v }, i) => {
-      const hints = versionHints(sources.scores?.[i], quality[i] ?? [], [...(codeHints[i] ?? []), ...(propositionAdvice.length > 0 ? [PROPOSITION_HINT] : [])]);
+      const hints = versionHints(sources.scores?.[i], quality[i] ?? [], [...(codeHints[i] ?? []), ...(propositionAdvice.length > 0 ? [PROPOSITION_HINT] : [])], languageOf(sources.brief));
       return hints.length === 0 ? v : { ...v, hints };
     },
   );
@@ -773,7 +777,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
   const lead = patch.life_forces?.[0];
-  const hints = versionHints(sources.score, quality, claimed.hints);
+  const hints = versionHints(sources.score, quality, claimed.hints, languageOf(sources.brief));
   const unsupported = sources.score?.unsupported === true ? [0] : [];
   const named = sources.score?.unsupported === true ? namedClaims(sources.score.claimsReason, memberText) : [];
   const pass: CheckPass = {

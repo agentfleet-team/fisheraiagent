@@ -305,13 +305,17 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     const checkStart = ctx.now();
     const judge: Judge = (headlines) => timed(ctx, { node: 'judge', job_id: ctx.job_id, provider: ctx.provider, attempt }, model, (m) => judgeHeadlines(m, headlines));
     let unchecked = false;
+    let scoreReasons = 0;
     // An unreadable scorer reply is retried once with the same input; a second
     // unreadable reply leaves the facts unchecked instead of failing the job.
     // Any other failure (timeout, key, quota) still ends the job.
     const score: Scorer = async (input) => {
       for (let tries = 0; ; tries += 1) {
         try {
-          return await timed(ctx, { node: 'score', job_id: ctx.job_id, provider: ctx.provider, attempt }, model, (m) => scoreVersions(m, input));
+          const scored = await timed(ctx, { node: 'score', job_id: ctx.job_id, provider: ctx.provider, attempt }, model, (m) => scoreVersions(m, input));
+          // The reasons are for the log as a count; the member reads fixed hints.
+          scoreReasons += scored.reduce((n, v) => n + v.reasonCount, 0);
+          return scored;
         } catch (err) {
           if (faultOf(err) === undefined) throw err;
           if (tries >= 1) {
@@ -338,7 +342,7 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
         logLine(ctx.sink, 'node_fail', { ...fields, code: 'invented_fact', ms: ctx.now() - checkStart });
         throw new PosterError('invented_fact');
       }
-      logLine(ctx.sink, 'node_end', { ...fields, mismatches: problems.length, ms: ctx.now() - checkStart });
+      logLine(ctx.sink, 'node_end', { ...fields, mismatches: problems.length, score_reasons: scoreReasons, ms: ctx.now() - checkStart });
       return { ...(wasUnchecked ? { unchecked: true } : {}), versions: kept.map(({ v }) => v), assumptions: c.assumptions, questions: c.questions, strategies: kept.flatMap(({ i }) => c.strategies[i] ?? []), brief: c.brief };
     };
     // A readable unsupported verdict sticks to the claim, not the wording. When
@@ -372,7 +376,7 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
       standing = { candidate: checked.candidate, problems: checked.problems, unchecked };
     }
     if (checked.ok) {
-      logLine(ctx.sink, 'node_end', { ...fields, ms: ctx.now() - checkStart });
+      logLine(ctx.sink, 'node_end', { ...fields, score_reasons: scoreReasons, ms: ctx.now() - checkStart });
       return { ...(unchecked ? { unchecked: true } : {}), versions: checked.versions, assumptions: checked.assumptions, questions: checked.questions, strategies: checked.strategies, brief: checked.brief };
     }
     if (attempt >= MAX_REPAIR_CALLS) {
