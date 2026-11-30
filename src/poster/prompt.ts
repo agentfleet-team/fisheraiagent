@@ -109,7 +109,14 @@ function sources(request: Pick<CopyRequest, 'brief' | 'brand_text' | 'brand_prof
   ];
 }
 
-export function buildRevisePrompt(request: ReviseRequest, assumptions: Assumptions): string {
+// A member's choice for a pending open question, resolved in code from the
+// comment (for example "1: 2" picks the second option of question 1).
+export interface Selection {
+  question: string;
+  answer: string;
+}
+
+export function buildRevisePrompt(request: ReviseRequest, assumptions: Assumptions, selections: readonly Selection[] = []): string {
   return [
     ...sources(request),
     '<previous_draft>',
@@ -118,6 +125,7 @@ export function buildRevisePrompt(request: ReviseRequest, assumptions: Assumptio
     '<assumptions>',
     JSON.stringify(assumptions),
     '</assumptions>',
+    ...(selections.length === 0 ? [] : ['<member_choices>', ...selections.map((c) => `${c.question} -> ${c.answer}`), '</member_choices>']),
     '<comment>',
     request.comment,
     '</comment>',
@@ -130,9 +138,10 @@ export function buildReviseRepairPrompt(
   assumptions: Assumptions,
   previous: string,
   problems: string[],
+  selections: readonly Selection[] = [],
 ): string {
   return [
-    buildRevisePrompt(request, assumptions),
+    buildRevisePrompt(request, assumptions, selections),
     '<previous_output>',
     previous,
     '</previous_output>',

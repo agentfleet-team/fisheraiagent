@@ -324,10 +324,9 @@ function fabProblems(points: readonly Fab[], requestText: string, brandText: str
   return out;
 }
 
-// The frozen brief: the proposition is one offer, the proof items and the
-// offer and period facts are copied from the sources, never improved.
+// The frozen brief: the proof items and the offer and period facts are copied from the sources, never improved.
 function briefProblems(brief: FrozenBrief, sourceText: string): string[] {
-  const out = propositionProblems(brief.proposition).map((p) => `brief: ${p}`);
+  const out: string[] = [];
   for (const item of brief.proof.items) {
     if (!isFragmentOf(item, sourceText)) out.push(`brief: the proof "${item}" is not a verbatim fragment of the sources`);
   }
@@ -463,6 +462,8 @@ function ctaVerbProblems(d: FieldLike, purpose: Purpose, brief: string): string[
   return NINE.ctaVerbs[purpose].some((v) => cta.startsWith(v) || whole.startsWith(v)) ? [] : [`the call to action does not start with an action that fits a ${purpose} post`];
 };
 
+const PROPOSITION_HINT = 'The main promise reads as more than one offer. You may want to keep it to one.';
+
 const capital = (s: string): string => `${s.charAt(0).toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? '' : '.'}`;
 
 // The hints of one version: the failed rows of the scorer in plain words (a
@@ -502,7 +503,9 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   const own = `${sources.brief}\n${sources.brandText}`;
   if (on('vocabulary')) problems.push(...labelVocabulary(parsed.versions), ...questionProblems(questions));
   if (on('brief')) problems.push(...briefProblems(parsed.brief, own));
-  if (on('proposition')) advice.push(...propositionProblems(parsed.brief.proposition).map((p) => `brief: ${p}`));
+  // S5 is one advisory path: the repair names it, and a draft that keeps it ships with a plain hint.
+  const propositionAdvice = on('proposition') ? propositionProblems(parsed.brief.proposition).map((p) => `brief: ${p}`) : [];
+  advice.push(...propositionAdvice);
   if (on('labels')) advice.push(...labelAdvice(parsed.versions));
   const shown: [string, string][] = [
     ['audience', assumptions.audience.value],
@@ -545,7 +548,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
   const versions: CopyVersion[] = drafts.map(
     ({ life_forces: _life, considered: _considered, headline_leads: _leads, hook: _hook, formula: _formula, ...v }, i) => {
-      const hints = versionHints(sources.scores?.[i], quality[i] ?? [], codeHints[i] ?? []);
+      const hints = versionHints(sources.scores?.[i], quality[i] ?? [], [...(codeHints[i] ?? []), ...(propositionAdvice.length > 0 ? [PROPOSITION_HINT] : [])]);
       return hints.length === 0 ? v : { ...v, hints };
     },
   );

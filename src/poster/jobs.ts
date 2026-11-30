@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { checkDraft, checkRevision, parseDraft, parseRevision, sellingPointText, type CheckResult, type FrozenBrief, type InternalStrategy } from './check.js';
+import { checkDraft, checkRevision, parseDraft, parseRevision, sellingPointText, type CheckPass, type CheckResult, type FrozenBrief, type InternalStrategy } from './check.js';
 import { judgeHeadlines } from './judge.js';
 import { scoreVersions, type ScoreInput, type VersionScore } from './score.js';
 import { BLOCK_ORDER, FIELD_ORDER, NOTES_TITLE, SUGGESTIONS_TITLE, assumptionsLine, noteBlocks, normalizeQuestions, packFor, scopeLine } from './guide/checks.js';
@@ -182,6 +182,8 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     }
   };
   let output = await call(0, pipeline.firstPrompt);
+  // The first candidate that passed every shape and fact check and carries only hints.
+  let standing: { candidate: CheckPass; problems: readonly string[] } | undefined;
   for (let attempt = 0; ; attempt += 1) {
     const fields: PosterLogFields = { node: 'check', job_id: ctx.job_id, provider: ctx.provider, attempt };
     logLine(ctx.sink, 'node_start', fields);
@@ -220,28 +222,38 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     // candidate stands with its hints, and the log counts the problems left. An unsupported claim is the one
     // failure that withholds: the candidate stands without those versions, and
     // a draft with none left fails as an invented fact.
-    if (!checked.ok && (checked.kind === 'advisory' || checked.kind === 'unsupported') && attempt >= MAX_REPAIR_CALLS) {
-      const c = checked.candidate;
+    const stand = (c: CheckPass, problems: readonly string[]): Made => {
       const kept = c.versions.map((v, i) => ({ v, i })).filter(({ i }) => !c.unsupported.includes(i));
       if (kept.length === 0) {
         logLine(ctx.sink, 'node_fail', { ...fields, code: 'invented_fact' });
         throw new PosterError('invented_fact');
       }
-      logLine(ctx.sink, 'node_end', { ...fields, mismatches: checked.problems.length });
+      logLine(ctx.sink, 'node_end', { ...fields, mismatches: problems.length });
       return { versions: kept.map(({ v }) => v), assumptions: c.assumptions, questions: c.questions, strategies: kept.flatMap(({ i }) => c.strategies[i] ?? []), brief: c.brief };
+    };
+    if (!checked.ok && (checked.kind === 'advisory' || checked.kind === 'unsupported')) {
+      if (attempt >= MAX_REPAIR_CALLS) return stand(checked.candidate, checked.problems);
+      standing = { candidate: checked.candidate, problems: checked.problems };
     }
     if (checked.ok) {
       logLine(ctx.sink, 'node_end', fields);
       return { versions: checked.versions, assumptions: checked.assumptions, questions: checked.questions, strategies: checked.strategies, brief: checked.brief };
     }
     if (attempt >= MAX_REPAIR_CALLS) {
+      // The repair is optional: a grounded, shape-valid first candidate stands with its hints.
+      if (standing !== undefined) return stand(standing.candidate, standing.problems);
       const code: PosterErrorCode = checked.kind === 'invented' ? 'invented_fact' : 'bad_model_output';
       logLine(ctx.sink, 'node_fail', { ...fields, code });
       throw new PosterError(code);
     }
     // The check ran and named problems; the repair call is the next attempt.
     logLine(ctx.sink, 'node_end', fields);
-    output = await call(attempt + 1, pipeline.repairPrompt(output, checked.problems));
+    try {
+      output = await call(attempt + 1, pipeline.repairPrompt(output, checked.problems));
+    } catch (err) {
+      if (standing === undefined) throw err;
+      return stand(standing.candidate, standing.problems);
+    }
   }
 }
 
@@ -299,6 +311,8 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
   // A numbered answer marks its field given before the model sees the job.
   let assumptions = applyAnswers(prior, parsed.answers);
   if (request.purpose !== undefined) assumptions = { ...assumptions, purpose: { value: request.purpose, given: true } };
+  // The member's resolved choices travel with the request so the writer acts on the chosen option.
+  const selections = pending.flatMap((q) => (isOpenField(q.field) && parsed.openAnswers.has(q.field) ? [{ question: q.text, answer: parsed.openAnswers.get(q.field) ?? '' }] : []));
   const questions = normalizeQuestions(
     pending.filter((q) => !isOpenField(q.field) || !parsed.openAnswers.has(q.field)),
     assumptions,
@@ -328,8 +342,8 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
     {
       node: 'revise',
       system: SYSTEM_PROMPT_REVISE,
-      firstPrompt: buildRevisePrompt(request, assumptions),
-      repairPrompt: (output, problems) => buildReviseRepairPrompt(request, assumptions, output, problems),
+      firstPrompt: buildRevisePrompt(request, assumptions, selections),
+      repairPrompt: (output, problems) => buildReviseRepairPrompt(request, assumptions, output, problems, selections),
       check: async (output, judge, score) => {
         // A revision that declares new drivers has its new headline judged,
         // unless the member's own literal headline replaced it.
@@ -388,6 +402,28 @@ interface GuideLines {
   suggestions: string[];
 }
 
+function changedFields(made: Made, request: CopyJobRequest): (keyof CopyDraft)[] {
+  const version = made.versions[0];
+  if (!isReviseRequest(request) || version === undefined) return [];
+  return COPY_FIELDS.filter((f) => JSON.stringify(version[f]) !== JSON.stringify(request.previous[f]));
+}
+
+// A literal revision makes no model call, so the reply lines of a non-CJK
+// brief are built in code from fixed English words: the assumed values and
+// the fields the member's own text changed.
+const ENGLISH_FIELD: Readonly<Record<keyof CopyDraft, string>> = { headline: 'headline', sub: 'sub headline', body: 'body', selling_points: 'selling points', cta: 'call to action' };
+
+function englishLiteralLines(assumptions: Assumptions, changed: readonly (keyof CopyDraft)[]): GuideLines {
+  const part = (label: string, v: { value: string; given: boolean }): string => `${label} = ${v.value}${v.given ? ' (you set this)' : ''}`;
+  const out: GuideLines = {
+    assumptions: `I assumed: ${[part('goal', assumptions.purpose), part('audience', assumptions.audience), part('platform', assumptions.platform)].join('; ')}`,
+    notes: [],
+    suggestions: [],
+  };
+  if (changed.length > 0) out.scope = `Changed only: ${changed.map((f) => ENGLISH_FIELD[f]).join(', ')}. Everything else stays the same.`;
+  return out;
+}
+
 const flatten = (g: GuideLines): string[] => [g.assumptions, ...(g.scope === undefined ? [] : [g.scope]), ...(g.notesTitle === undefined ? [] : [g.notesTitle]), ...g.notes, ...(g.adjustTitle === undefined ? [] : [g.adjustTitle]), ...g.suggestions];
 
 function rebuild(g: GuideLines, lines: readonly string[]): GuideLines {
@@ -422,8 +458,7 @@ async function resultOf(made: Made, request: CopyJobRequest, model: CopyModel, c
   };
   const guide: GuideLines = { assumptions: assumptionsLine(made.assumptions), notes: [], suggestions: [] };
   if (revising) {
-    const version = made.versions[0];
-    const changed = COPY_FIELDS.filter((f) => version !== undefined && JSON.stringify(version[f]) !== JSON.stringify(request.previous[f]));
+    const changed = changedFields(made, request);
     const line = scopeLine(changed);
     if (line !== undefined) guide.scope = line;
   } else if (made.brief !== undefined) {
@@ -447,7 +482,7 @@ async function resultOf(made: Made, request: CopyJobRequest, model: CopyModel, c
     if (guide.suggestions.length > 0) guide.adjustTitle = SUGGESTIONS_TITLE;
   }
   let lines: GuideLines | undefined = guide;
-  if (!cjk && made.literal === true) lines = undefined;
+  if (!cjk && made.literal === true) lines = englishLiteralLines(made.assumptions, changedFields(made, request));
   else if (!cjk) {
     const logged: PosterLogFields = { node: 'localize', job_id: ctx.job_id, provider: ctx.provider };
     logLine(ctx.sink, 'node_start', logged);
