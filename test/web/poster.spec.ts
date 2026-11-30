@@ -1,12 +1,14 @@
-// Browser test for the poster page (agentfleet-team/fisheraiagent#141, #142):
-// a real Chromium against the poster service with a fake OIDC provider and
-// fake provider APIs. No network, no real key.
+// Browser test for the poster page (agentfleet-team/fisheraiagent#141, #142,
+// #151): a real Chromium against the poster service with a fake OIDC provider
+// and fake provider APIs. No network, no real key.
 // Run: npm run test:web (requires `npx playwright-core install chromium` once).
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import type { Server } from 'node:http';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
-import { chromium, type Browser } from 'playwright-core';
+import { chromium, type Browser, type Page } from 'playwright-core';
 import { createAuth, createOidcClient } from '../../src/auth.js';
 import { createImageModel } from '../../src/poster/imagemodels.js';
 import { createCopyModel } from '../../src/poster/models.js';
@@ -19,6 +21,8 @@ const GOOD = readFileSync(new URL('../fixtures/poster/draft-good.json', import.m
 const BRAND = readFileSync(new URL('../fixtures/poster/brand.txt', import.meta.url), 'utf8');
 const KEY = 'WEB-POSTER-KEY-OPENAI-q1w2';
 const MODELS = { gemini: 'gem-model', openai: 'oai-model', xai: 'xai-model' } as const;
+const SHOTS = fileURLToPath(new URL('./screenshots/', import.meta.url));
+const READY = '#job-form[data-ready]';
 
 let server: Server;
 let oidc: FakeOidcProvider;
@@ -66,6 +70,7 @@ before(async () => {
     logSink: () => undefined,
   });
   await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
+  mkdirSync(SHOTS, { recursive: true });
   browser = await chromium.launch();
 });
 
@@ -86,7 +91,7 @@ test('an invited member signs in, stores brand text and a key, and gets a draft'
   });
   await page.goto(base);
   await page.click('#signin-link');
-  await page.waitForSelector('#job-form:not([hidden])');
+  await page.waitForSelector(READY);
   assert.equal(await page.getAttribute('#stage', 'data-stage'), 'empty');
   assert.deepEqual(await page.locator('#provider-select option').allTextContents(), ['Gemini', 'OpenAI', 'xAI (Grok)']);
 
@@ -116,7 +121,7 @@ test('a job without the chosen provider key opens Settings and sends nothing', a
   const page = await context.newPage();
   await page.goto(base);
   await page.click('#signin-link');
-  await page.waitForSelector('#job-form:not([hidden])');
+  await page.waitForSelector(READY);
   const before = calls.length;
   await page.fill('#brief-input', 'A poster');
   await page.click('#submit-btn');
@@ -153,7 +158,7 @@ test('revisions: brief -> 2 revisions -> approve v2 byte for byte; refresh keeps
   const page = await context.newPage();
   await page.goto(base);
   await page.click('#signin-link');
-  await page.waitForSelector('#job-form:not([hidden])');
+  await page.waitForSelector(READY);
 
   await page.click('#settings-btn');
   await page.fill('#brand-input', BRAND);
@@ -204,7 +209,7 @@ test('revisions: brief -> 2 revisions -> approve v2 byte for byte; refresh keeps
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
 
   await page.reload();
-  await page.waitForSelector('#job-form:not([hidden])');
+  await page.waitForSelector(READY);
   assert.equal(await tabCount(page), 3);
   assert.equal(await page.textContent('#final-text'), expected);
   // The stored versions hold each draft as returned, byte for byte.
@@ -220,7 +225,7 @@ test('an approved copy becomes a poster the member can download', async () => {
   const page = await context.newPage();
   await page.goto(base);
   await page.click('#signin-link');
-  await page.waitForSelector('#job-form:not([hidden])');
+  await page.waitForSelector(READY);
 
   await page.click('#settings-btn');
   await page.fill('#brand-input', BRAND);
@@ -268,7 +273,7 @@ test('a poster version can be recomposed, picture-revised and adopted', async ()
   const page = await context.newPage();
   await page.goto(base);
   await page.click('#signin-link');
-  await page.waitForSelector('#job-form:not([hidden])');
+  await page.waitForSelector(READY);
 
   await page.click('#settings-btn');
   await page.fill('#brand-input', BRAND);
@@ -325,7 +330,7 @@ test('a poster version can be recomposed, picture-revised and adopted', async ()
 
   // The chain persists: a reload restores the versions and the adopted tag.
   await page.reload();
-  await page.waitForSelector('#job-form:not([hidden])');
+  await page.waitForSelector(READY);
   assert.equal(await page.locator('#iversions .version-tab').count(), 4);
   assert.equal(await page.isVisible('#final'), true);
   assert.match((await page.locator('#iversions .version-tab').nth(0).textContent()) ?? '', /adopted/);
@@ -339,7 +344,7 @@ test('a cleared browser starts empty with no error', async () => {
   const page = await context.newPage();
   await page.goto(base);
   await page.click('#signin-link');
-  await page.waitForSelector('#job-form:not([hidden])');
+  await page.waitForSelector(READY);
   assert.equal(await tabCount(page), 0);
   assert.ok(await page.isHidden('#result'));
   assert.ok(await page.isHidden('#final'));
@@ -347,4 +352,185 @@ test('a cleared browser starts empty with no error', async () => {
   assert.equal(await page.getAttribute('#stage', 'data-stage'), 'empty');
   assert.equal(await page.inputValue('#brief-input'), '');
   await context.close();
+});
+
+// The visible children of #workspace, top to bottom — the order the stage
+// layout produces, independent of the DOM order.
+const visualOrder = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('#workspace > *')]
+      .filter((el) => !el.hasAttribute('hidden'))
+      .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+      .map((el) => el.id || el.tagName.toLowerCase()),
+  );
+
+const noHorizScroll = async (page: Page, stage: string) => {
+  const [scrollWidth, innerWidth] = await page.evaluate(() => [
+    document.documentElement.scrollWidth,
+    window.innerWidth,
+  ]);
+  assert.ok(scrollWidth <= innerWidth, `${stage}: horizontal scroll ${scrollWidth} > ${innerWidth}`);
+};
+
+// First meaningful paint (issue #149, #151): the shell renders from the
+// HTML — the input box is up before the config call resolves.
+test('first paint shows the brief input before /v1/config resolves', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+
+  // Hold the config response; the painted shell must not wait on it.
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/v1/config', async (route) => {
+    await hold;
+    await route.continue();
+  });
+  await page.reload();
+  // The config request is in flight and held — the input is already up.
+  await page.waitForRequest('**/v1/config');
+  assert.ok(await page.isVisible('#brief-input'), 'brief input hidden while /v1/config is pending');
+  release();
+  await page.waitForSelector(READY);
+  await context.close();
+});
+
+// One control style (issue #149, #151): every input, textarea, select and
+// password field carries the same border, ground, ink and radius.
+test('every input shares the one control style', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  const styleOf = (id: string) =>
+    page.evaluate((elId) => {
+      const cs = getComputedStyle(document.getElementById(elId)!);
+      return [
+        cs.backgroundColor,
+        cs.borderTopWidth,
+        cs.borderTopStyle,
+        cs.borderTopColor,
+        cs.borderTopLeftRadius,
+        cs.color,
+      ];
+    }, id);
+  const expected = await styleOf('brief-input');
+  for (const id of [
+    'comment-input',
+    'pic-comment',
+    'e-headline',
+    'e-sub',
+    'e-points',
+    'e-body',
+    'e-cta',
+    'provider-select',
+    'format-select',
+    'e-format',
+    'key-gemini',
+    'key-openai',
+    'key-xai',
+    'brand-input',
+  ]) {
+    assert.deepEqual(await styleOf(id), expected, `#${id} does not share the control style`);
+  }
+  await context.close();
+});
+
+// Stage-driven layout (intent rule 5, #151): walk every stage and assert
+// the element order, the centred empty input and no horizontal scroll.
+// Leaves one screenshot per stage and width in test/web/screenshots/.
+async function checkStages(page: Page, tag: string) {
+  oidc.email = 'alice@example.com';
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  const shot = async (stage: string) => {
+    // Stage changes animate; a screenshot waits for the motion to finish.
+    await page
+      .waitForFunction(() => document.getAnimations().length === 0, null, { timeout: 3000 })
+      .catch(() => {});
+    await page.screenshot({ path: join(SHOTS, `poster-${stage}-${tag}.png`), fullPage: true });
+  };
+
+  // empty: the input box is centred, Google-home style.
+  assert.equal(await page.getAttribute('#stage', 'data-stage'), 'empty');
+  assert.deepEqual(await visualOrder(page), ['h1', 'p', 'job-form']);
+  const form = (await page.locator('#job-form').boundingBox())!;
+  const vh = page.viewportSize()!.height;
+  const centre = form.y + form.height / 2;
+  assert.ok(centre > vh * 0.25 && centre < vh * 0.75, `input not centred: ${centre} of ${vh}`);
+  await noHorizScroll(page, 'empty');
+  await shot('empty');
+
+  await page.click('#settings-btn');
+  await page.fill('#brand-input', BRAND);
+  await page.fill('#key-openai', KEY);
+  await page.click('#save-settings');
+  await page.click('#close-drawer');
+  await page.selectOption('#provider-select', 'openai');
+  setTexts(GOOD);
+  await page.fill('#brief-input', 'Poster for the autumn mug launch.');
+  await page.click('#submit-btn');
+  await page.waitForSelector('#result:not([hidden])');
+
+  // copy: the input is on top; the versions and the draft fill below.
+  assert.equal(await page.getAttribute('#stage', 'data-stage'), 'copy');
+  assert.deepEqual(await visualOrder(page), ['h1', 'p', 'job-form', 'result']);
+  await noHorizScroll(page, 'copy');
+  await shot('copy');
+
+  await page.click('#approve-btn');
+  await page.waitForSelector('#final:not([hidden])');
+  assert.equal(await page.getAttribute('#stage', 'data-stage'), 'approved');
+  assert.deepEqual(await visualOrder(page), ['h1', 'p', 'job-form', 'result', 'final']);
+  await noHorizScroll(page, 'approved');
+  await shot('approved');
+
+  await page.click('#image-btn');
+  await page.waitForSelector('#poster:not([hidden])', { timeout: 20_000 });
+
+  // image: the poster under review is on top; the input sits below it.
+  assert.equal(await page.getAttribute('#stage', 'data-stage'), 'image');
+  assert.deepEqual(await visualOrder(page), ['h1', 'p', 'poster', 'job-form', 'result', 'final']);
+  await noHorizScroll(page, 'image');
+  await shot('image');
+
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#adopt-btn')]);
+  assert.match(download.suggestedFilename(), /^poster-v1-/);
+
+  // adopted: the same order, and the adopted poster carries the final edge.
+  assert.equal(await page.getAttribute('#stage', 'data-stage'), 'adopted');
+  assert.deepEqual(await visualOrder(page), ['h1', 'p', 'poster', 'job-form', 'result', 'final']);
+  assert.equal(
+    await page.evaluate(() => getComputedStyle(document.getElementById('poster')!).borderColor),
+    'rgb(238, 136, 111)',
+  );
+  await noHorizScroll(page, 'adopted');
+  await shot('adopted');
+}
+
+test('the layout follows the stage; no horizontal scroll at phone or desktop width', async () => {
+  for (const [width, height] of [
+    [390, 844],
+    [1280, 900],
+  ]) {
+    const context = await browser.newContext({
+      locale: 'en-US',
+      acceptDownloads: true,
+      viewport: { width, height },
+    });
+    const page = await context.newPage();
+    try {
+      await checkStages(page, String(width));
+    } finally {
+      await context.close();
+    }
+  }
 });

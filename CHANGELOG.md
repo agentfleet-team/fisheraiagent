@@ -39,6 +39,19 @@ git tags on `main`.
   to the copy the member approved; anything else is `unapproved_copy`. No
   new server storage: assets and the PNG live only in the job.
 
+### Changed
+
+- Poster page UI zone T1 (agentfleet-team/fisheraiagent#151): the page
+  layout follows the workflow stage (`data-stage` on `<main>`). Empty
+  centres the input box, Google-home style; copy lifts the input and fills
+  the versions and the selected draft below; image and adopted move the
+  input below the poster under review, and adopted gives that poster the
+  final coral edge. Stage changes glide the surviving sections (FLIP) and
+  new sections rise once; `prefers-reduced-motion` skips all motion. The
+  shell now paints with the HTML — the brief input is visible before
+  `/v1/config` resolves — and every input (text, password, textarea,
+  select, file) shares one control style.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added
