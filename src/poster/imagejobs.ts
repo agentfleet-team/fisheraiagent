@@ -168,9 +168,9 @@ export class ImageJobStore {
 }
 
 // Assets are validated at the validate node (base64 already checked); decode
-// once here for the provider reference list. The logo rides as a reference
-// image too — it lets the model draw the product in brand context; the
-// composed logo always comes from the uploaded file.
+// once here for the provider reference list. In compose mode the logo rides as
+// a reference image (brand context); in model mode it never goes to the model.
+// The placed logo always comes from the uploaded file, by code.
 function decodeAsset(asset: ImageAsset): { data: Buffer; mime_type: ImageMime } {
   const data = Buffer.from(asset.data, 'base64');
   return { data, mime_type: asset.mime_type };
@@ -178,7 +178,7 @@ function decodeAsset(asset: ImageAsset): { data: Buffer; mime_type: ImageMime } 
 
 function decodeRefs(request: ImageJobRequest): { data: Buffer; mime_type: ImageMime }[] {
   const refs: { data: Buffer; mime_type: ImageMime }[] = [];
-  if (request.logo !== undefined) refs.push(decodeAsset(request.logo));
+  if (request.logo !== undefined && request.text_mode !== 'model') refs.push(decodeAsset(request.logo));
   for (const photo of request.photos ?? []) refs.push(decodeAsset(photo));
   return refs;
 }

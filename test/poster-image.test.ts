@@ -36,6 +36,14 @@ function assertNoLeak(haystack: string, needles: string[], where: string): void 
   }
 }
 
+test('leak check negative control: assertNoLeak fails on a seeded key', () => {
+  assert.throws(
+    () => assertNoLeak(`{"header":"${KEYS.openai}"}`, [KEYS.openai], 'seeded'),
+    /seeded holds SEED-OPENAI/,
+  );
+  assertNoLeak('clean haystack', [KEYS.openai], 'clean');
+});
+
 // A picture tall enough that the layout scale is exactly 1: the logo box is
 // then (36,36,120) and a 120px logo lands unscaled — pixel equality is real.
 const BIG_PICTURE = Buffer.from(
@@ -465,6 +473,31 @@ test('image job: a full request returns a PNG, stage image, and picture+compose 
       assert.ok(nodes.includes(want), `missing ${want} in ${nodes.join(',')}`);
     }
     assertNoLeak(h.logs.join('\n'), [KEYS.openai, KEYS.gemini, KEYS.xai], 'logs');
+  } finally {
+    await h.close();
+  }
+});
+
+test('image job: text_mode model sends no logo to the model; code still places it', async () => {
+  const h = await startImageService();
+  try {
+    const logo = { mime_type: 'image/png', data: TEST_LOGO.toString('base64') };
+    const photo = { mime_type: 'image/png', data: TEST_PICTURE_B64 };
+    const submitted = await postImage(h, jobBody({ provider: 'openai', text_mode: 'model', logo, photos: [photo] }), 'openai');
+    assert.equal(submitted.status, 202);
+    const job = await pollImage(h, submitted.body.job_id);
+    assert.equal(job.status, 'done');
+    const wire = JSON.parse(h.calls[0]?.body ?? '{}');
+    assert.equal(wire.images.length, 1, 'only the photo is a reference');
+    assert.ok(wire.images[0].image_url.includes(TEST_PICTURE_B64));
+    assert.ok(!JSON.stringify(wire).includes(TEST_LOGO.toString('base64')), 'logo bytes reached the model');
+    assert.ok(!/logo/i.test(wire.prompt), 'prompt has a logo instruction');
+    const png = Buffer.from(job.result.png, 'base64');
+    const picture = { data: TEST_PICTURE, mime_type: 'image/png' as const };
+    const withLogo = renderPoster({ picture, copy: TEST_DRAFT, logo: { data: TEST_LOGO, mime_type: 'image/png' }, text_mode: 'model' });
+    const without = renderPoster({ picture, copy: TEST_DRAFT, text_mode: 'model' });
+    assert.ok(withLogo.png.equals(png), 'composed PNG lacks the placed logo');
+    assert.ok(!without.png.equals(png));
   } finally {
     await h.close();
   }

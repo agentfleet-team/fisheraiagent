@@ -87,7 +87,7 @@ export function buildReviseRepairPrompt(request: ReviseRequest, previous: string
 // --- picture prompts (stage 2a) ----------------------------------------------
 // Compose mode asks for a text-free picture; the logo, the photos and the
 // approved copy are context. Model mode asks the model to render the copy
-// itself. Both keep the picture facts inside the member's own sources.
+// itself, never the logo (code places it). Both keep the picture facts inside the member's own sources.
 
 const copyBlock = (copy: CopyDraft): string[] => [
   '<approved_copy>',
@@ -120,7 +120,7 @@ export function buildModelTextPrompt(request: ImageJobRequest): string {
   return [
     'Design a 2:3 marketing poster for this brand. Render EXACTLY this text, glyph-correct and legible:',
     ...copyBlock(request.copy),
-    'The attached logo must appear near the top corner, reproduced faithfully; attached photos are the product to feature.',
+    'Draw only the text and the picture. Keep the top-left corner clean; attached photos are the product to feature.',
     '<brief>',
     (request.brief ?? '') === '' ? '(none given)' : (request.brief ?? ''),
     '</brief>',
