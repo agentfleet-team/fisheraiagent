@@ -194,8 +194,8 @@ test('check: full-width digits in the source match the same number in the draft'
 
 // --- revision check: scoped patch merged onto the previous version -----------
 
-const PREVIOUS = JSON.parse(GOOD);
-const REV_SOURCES = { brief: BRIEF, brandText: BRAND, comment: 'a comment', previous: PREVIOUS };
+const { strategy: PREV_STRATEGY, ...PREVIOUS } = JSON.parse(GOOD);
+const REV_SOURCES = { brief: BRIEF, brandText: BRAND, comment: 'a comment', previous: PREVIOUS, previousStrategy: PREV_STRATEGY };
 const patch = (changes: unknown) => JSON.stringify({ changes });
 
 test('revision check: a headline-only patch keeps every other field byte-identical (golden)', () => {
@@ -465,7 +465,7 @@ test('copy job: 202 then poll; each provider gets only its own key; stage is cop
       assert.equal(job.status, 'done');
       assert.equal(job.stage, 'copy');
       assert.equal(job.provider, provider);
-      assert.deepEqual(Object.keys(job.result).sort(), ['body', 'cta', 'headline', 'selling_points', 'sub']);
+      assert.deepEqual(Object.keys(job.result).sort(), ['body', 'cta', 'headline', 'prompt_version', 'selling_points', 'strategy', 'sub']);
       const seen = h.calls.slice(before);
       assert.ok(seen.length >= 1);
       for (const call of seen) {
@@ -555,12 +555,13 @@ test('copy job: bad bodies are invalid_request', async () => {
 
 // --- revisions through the job API -------------------------------------------
 
-const PREV_DRAFT = JSON.parse(GOOD);
+const { strategy: PREV_STRATEGY_JOB, ...PREV_DRAFT } = JSON.parse(GOOD);
 const reviseBody = (over: Record<string, unknown> = {}) => ({
   brief: BRIEF,
   brand_text: BRAND,
   provider: 'gemini',
   previous: PREV_DRAFT,
+  strategy: PREV_STRATEGY_JOB,
   comment: 'Punch up only the headline.',
   ...over,
 });
@@ -599,7 +600,11 @@ test('revise job: a comment-given fact is allowed and survives the next revision
     assert.equal(v2.result.cta, 'Order now for 25% off');
 
     h.texts.gemini = [JSON.stringify({ changes: { sub: 'Stoneware in moss green' } })];
-    const r2 = await post(h, cookie, { body: reviseBody({ previous: v2.result, comment: 'Shorten the sub.' }) });
+    // The page keeps the five copy fields as `previous` and the strategy beside them.
+    const { strategy: v2strategy, prompt_version: _pv, ...v2draft } = v2.result;
+    const r2 = await post(h, cookie, {
+      body: reviseBody({ previous: v2draft, strategy: v2strategy, comment: 'Shorten the sub.' }),
+    });
     const v3 = await poll(h, cookie, r2.body.job_id);
     assert.equal(v3.status, 'done');
     // The 25% from the earlier comment stays legal through the previous draft.

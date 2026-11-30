@@ -167,12 +167,19 @@ test('revisions: brief -> 2 revisions -> approve v2 byte for byte; refresh keeps
   await page.click('#submit-btn');
   await page.waitForSelector('#result:not([hidden])');
   assert.equal(await tabCount(page), 1);
+  // The strategy shows in one muted line under the version tabs.
+  const strategyLine = (await page.textContent('#r-strategy')) ?? '';
+  assert.ok(await page.isVisible('#r-strategy'));
+  assert.match(strategyLine, /AIDA/);
+  assert.match(strategyLine, /comfortable living, social approval/);
 
   setTexts(JSON.stringify({ changes: { headline: 'Autumn mugs, thrown slowly' } }));
   await page.fill('#comment-input', 'Punch up only the headline.');
   await page.click('#revise-btn');
   await page.waitForFunction(() => document.querySelectorAll('#versions .version-tab').length === 2);
   assert.equal((await page.textContent('#revise-target'))?.includes('v2'), true);
+  // A revision keeps the strategy unless the comment asks to change it.
+  assert.equal(await page.textContent('#r-strategy'), strategyLine);
 
   setTexts(JSON.stringify({ changes: { cta: 'Reserve your autumn mug' } }));
   await page.fill('#comment-input', 'Change the call to action.');
@@ -180,7 +187,8 @@ test('revisions: brief -> 2 revisions -> approve v2 byte for byte; refresh keeps
   await page.waitForFunction(() => document.querySelectorAll('#versions .version-tab').length === 3);
 
   // v2 = the first draft with only the headline changed; byte-identical elsewhere.
-  const v2: Draft = { ...JSON.parse(GOOD), headline: 'Autumn mugs, thrown slowly' };
+  const { strategy: goodStrategy, ...goodDraft } = JSON.parse(GOOD);
+  const v2: Draft = { ...goodDraft, headline: 'Autumn mugs, thrown slowly' };
   const expected = md(v2);
 
   // Pick v2, not the latest, and approve it. Approval makes no provider call.
@@ -211,6 +219,7 @@ test('revisions: brief -> 2 revisions -> approve v2 byte for byte; refresh keeps
   const stored = JSON.parse((await page.evaluate(() => localStorage.getItem('poster.versions'))) ?? '[]');
   assert.equal(stored.length, 3);
   assert.deepEqual(stored[1].draft, v2);
+  assert.deepEqual(stored[1].strategy, goodStrategy);
   await context.close();
 });
 

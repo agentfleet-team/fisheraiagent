@@ -1,0 +1,22 @@
+{
+  "brief": "Poster for Northgate Bike Repair. Same-day repairs for commuters. Tone: confident and friendly.",
+  "brand_text": "Northgate Bike Repair fixes commuter bikes the same day when they arrive before noon. The shop checks brakes, chain and tires on every bike. Riders can wait in the shop or leave the bike and collect it later.",
+  "model_output": {
+    "headline": "Back on the road today",
+    "sub": "Same-day repairs for commuter bikes",
+    "body": "Bring your bike to Northgate Bike Repair before noon and ride home the same day. We check the brakes, the chain and the tires on every bike.",
+    "selling_points": [
+      "Same-day repair when you arrive before noon",
+      "Brakes, chain and tires checked on every bike",
+      "Wait in the shop or collect it later"
+    ],
+    "cta": "Bring your bike in today",
+    "strategy": {
+      "framework": "AIDA",
+      "life_forces": [
+        5
+      ],
+      "rationale": "A commuter wants an easy day, so a fast repair with no fuss fits comfortable living."
+    }
+  }
+}

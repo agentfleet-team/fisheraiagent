@@ -253,6 +253,8 @@ components:
           required: [previous, comment]
           properties:
             previous: { $ref: '#/components/schemas/CopyDraft' }
+            # The strategy of `previous`, kept unless the comment asks to change it; absent for a version made before the strategy field.
+            strategy: { $ref: '#/components/schemas/CopyStrategy' }
             comment: { type: string, minLength: 1, maxLength: 1000 }
     CopyDraft:
       type: object
@@ -264,6 +266,31 @@ components:
         body: { type: string, maxLength: 2000 }
         selling_points: { type: array, minItems: 3, maxItems: 6, items: { type: string, maxLength: 200 } }
         cta: { type: string, maxLength: 80 }
+    CopyStrategy:
+      type: object
+      description: |
+        The copy is built on AIDA (Attention is the headline, Interest the sub,
+        Desire the body and selling points, Action the CTA) and one or two
+        Life Force 8 drivers (Drew Eric Whitman, Cashvertising): 1 survival and
+        enjoyment of life, 2 food and drink, 3 freedom from fear and pain,
+        4 romance, 5 comfortable living, 6 being superior or winning,
+        7 care for loved ones, 8 social approval. A driver sets the angle; it
+        never adds a fact.
+      additionalProperties: false
+      required: [framework, life_forces, rationale]
+      properties:
+        framework: { type: string, enum: [AIDA] }
+        life_forces: { type: array, minItems: 1, maxItems: 2, uniqueItems: true, items: { type: integer, minimum: 1, maximum: 8 } }
+        rationale: { type: string, maxLength: 300 }
+    CopyResult:
+      description: The copy fields, the strategy and the id of the shared prompt version that wrote them. Send only the five copy fields on to an image job.
+      allOf:
+        - $ref: '#/components/schemas/CopyDraft'
+        - type: object
+          required: [strategy, prompt_version]
+          properties:
+            strategy: { $ref: '#/components/schemas/CopyStrategy' }
+            prompt_version: { type: string }
     CopyJobView:
       type: object
       required: [job_id, status, stage, provider]
@@ -272,7 +299,7 @@ components:
         status: { type: string, enum: [queued, running, done, failed] }
         stage: { $ref: '#/components/schemas/Stage' }
         provider: { $ref: '#/components/schemas/Provider' }
-        result: { $ref: '#/components/schemas/CopyDraft' }
+        result: { $ref: '#/components/schemas/CopyResult' }
         error: { $ref: '#/components/schemas/Error' }
     Config:
       type: object
