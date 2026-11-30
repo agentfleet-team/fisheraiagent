@@ -77,16 +77,15 @@ export function buildScorePrompt(input: ScoreInput): string {
   ].join('\n');
 }
 
-const rowSchema = z.object({ pass: z.boolean(), reason: z.string().trim().min(1).max(400) }).strict();
+const rowSchema = z.strictObject({ pass: z.boolean(), reason: z.string().trim().min(1).max(400) });
 const scoreSchema = (purpose: Purpose) =>
   z
-  .object({
-    rows: z.object(Object.fromEntries(RUBRIC_ROW_IDS.map((id) => [id, rowSchema]))).strict(),
-    checks: z.object(Object.fromEntries(scorerRowsFor(purpose).map((r) => [r.id, rowSchema]))).strict(),
-    pack: z.object(Object.fromEntries(PACK_FIELDS.map((f) => [f, rowSchema.optional()]))).strict(),
-    claims: z.object({ unsupported: z.boolean(), reason: z.string().trim().min(1).max(400) }).strict(),
-  })
-  .strict();
+  .strictObject({
+    rows: z.strictObject(Object.fromEntries(RUBRIC_ROW_IDS.map((id) => [id, rowSchema]))),
+    checks: z.strictObject(Object.fromEntries(scorerRowsFor(purpose).map((r) => [r.id, rowSchema]))),
+    pack: z.strictObject(Object.fromEntries(PACK_FIELDS.map((f) => [f, rowSchema.optional()]))),
+    claims: z.strictObject({ unsupported: z.boolean(), reason: z.string().trim().min(1).max(400) }),
+  });
 
 export interface VersionScore {
   // The reasons of the rows that did not pass, in plain words.
@@ -107,7 +106,7 @@ export function parseScores(raw: string, count: number, purpose: Purpose): Versi
   } catch {
     return undefined;
   }
-  const parsed = z.object({ scores: z.array(scoreSchema(purpose)).length(count) }).strict().safeParse(json);
+  const parsed = z.strictObject({ scores: z.array(scoreSchema(purpose)).length(count) }).safeParse(json);
   if (!parsed.success) return undefined;
   return parsed.data.scores.map((s) => ({
     failed: [...Object.values(s.rows), ...Object.values(s.checks), ...Object.values(s.pack)].filter((r): r is z.infer<typeof rowSchema> => r !== undefined && !r.pass).map((r) => r.reason),

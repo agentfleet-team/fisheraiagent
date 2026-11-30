@@ -87,7 +87,7 @@ const lifeForcesSchema = z
   .array(z.number().int().min(1).max(8))
   .min(1)
   .max(2)
-  .refine((ids) => new Set(ids).size === ids.length, { message: 'life forces must be distinct' });
+  .refine((ids) => new Set(ids).size === ids.length, { error: 'life forces must be distinct' });
 
 // The model's draft answer: the assumptions block, the numbered questions
 // and exactly three strategy-differentiated versions. `life_forces` is the
@@ -95,7 +95,7 @@ const lifeForcesSchema = z
 const consideredSchema = z
   .array(z.number().int().min(1).max(8))
   .length(3)
-  .refine((ids) => new Set(ids).size === ids.length, { message: 'considered drivers must be distinct' });
+  .refine((ids) => new Set(ids).size === ids.length, { error: 'considered drivers must be distinct' });
 const driverSchema = z.number().int().min(1).max(8);
 
 // S20 (internal), the claims half: the drivers named in "life_forces" come
@@ -119,28 +119,26 @@ export function driverProblems(v: {
 // A selling point (guide: FAB object): a feature quoted from the brief or the
 // brand text, the benefit it gives, and where the quote came from.
 const fabSchema = z
-  .object({
+  .strictObject({
     feature: z.string().trim().min(1).max(120),
     benefit: z.string().trim().min(1).max(160),
     source: z.enum(FAB_SOURCES),
     quote: z.string().trim().min(1).max(200),
-  })
-  .strict();
+  });
 export type Fab = z.infer<typeof fabSchema>;
 const fabListSchema = z.array(fabSchema).max(MAX_FAB);
 
-const hookSchema = z.string().refine((h) => HOOKS.includes(h), { message: 'hook is not on the menu' });
-const formulaSchema = z.string().refine((f) => VARIANT_FORMULAS.includes(f), { message: 'formula is not on the menu' });
+const hookSchema = z.string().refine((h) => HOOKS.includes(h), { error: 'hook is not on the menu' });
+const formulaSchema = z.string().refine((f) => VARIANT_FORMULAS.includes(f), { error: 'formula is not on the menu' });
 
-const briefFieldSchema = z.object({ value: z.string().trim().max(240), given: z.boolean() }).strict();
+const briefFieldSchema = z.strictObject({ value: z.string().trim().max(240), given: z.boolean() });
 const frozenBriefSchema = z
-  .object({
-    proposition: z.object({ value: z.string().trim().min(1).max(240), given: z.boolean() }).strict(),
+  .strictObject({
+    proposition: z.strictObject({ value: z.string().trim().min(1).max(240), given: z.boolean() }),
     offer: briefFieldSchema,
     period: briefFieldSchema,
-    proof: z.object({ items: z.array(z.string().trim().min(1).max(200)).max(6), given: z.boolean() }).strict(),
-  })
-  .strict();
+    proof: z.strictObject({ items: z.array(z.string().trim().min(1).max(200)).max(6), given: z.boolean() }),
+  });
 
 const versionInputSchema = draftSchema
   .omit({ selling_points: true })
@@ -156,21 +154,17 @@ const versionInputSchema = draftSchema
     // The optional note of the output template (guide: template field order).
     note: z.string().trim().min(1).max(MAX_NOTE_CHARS).optional(),
   })
-  .strict();
 
 const stringAssumptionSchema = z
-  .object({ value: z.string().trim().min(1).max(160), given: z.boolean() })
-  .strict();
+  .strictObject({ value: z.string().trim().min(1).max(160), given: z.boolean() });
 const purposeInputSchema = z
-  .object({ value: purposeSchema, given: z.boolean() })
-  .strict();
+  .strictObject({ value: purposeSchema, given: z.boolean() });
 
 const openQuestionSchema = z
-  .object({ field: z.enum(OPEN_FIELDS), text: z.string().trim().min(1).max(240) })
-  .strict();
+  .strictObject({ field: z.enum(OPEN_FIELDS), text: z.string().trim().min(1).max(240) });
 
 const modelDraftSchema = z
-  .object({
+  .strictObject({
     purpose: purposeInputSchema,
     audience: stringAssumptionSchema,
     platform: stringAssumptionSchema,
@@ -180,20 +174,19 @@ const modelDraftSchema = z
     // asked, never invented. They reach the member as plain questions.
     open_questions: z.array(openQuestionSchema).max(MAX_QUESTIONS).optional(),
     versions: z.array(versionInputSchema).length(3),
-  })
-  .strict();
+  });
 
 // The revision patch: a {"changes": {...}} object. Fields it does not name
 // are not the model's to touch — the merge takes them from the previous
 // version, so they stay byte-identical.
 const modelReviseSchema = z
-  .object({
+  .strictObject({
     changes: draftSchema
       .omit({ selling_points: true })
       .extend({ selling_points: fabListSchema })
       .partial()
       .refine((c) => Object.keys(c).length > 0, {
-      message: 'changes must name at least one field',
+      error: 'changes must name at least one field',
     }),
     angle: z.string().trim().min(1).max(MAX_ANGLE_CHARS).optional(),
     feeling: z.string().trim().min(1).max(MAX_FEELING_CHARS).optional(),
@@ -201,16 +194,14 @@ const modelReviseSchema = z
     considered: consideredSchema.optional(),
     headline_leads: driverSchema.optional(),
     assumptions: z
-      .object({
+      .strictObject({
         purpose: purposeInputSchema.optional(),
         audience: stringAssumptionSchema.optional(),
         platform: stringAssumptionSchema.optional(),
       })
-      .strict()
       .optional(),
     questions: z.array(questionSchema).max(MAX_QUESTIONS).optional(),
-  })
-  .strict();
+  });
 
 export type ModelDraft = z.infer<typeof modelDraftSchema>;
 export type ModelRevision = z.infer<typeof modelReviseSchema>;
