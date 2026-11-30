@@ -5,10 +5,12 @@
       "label": "Instagram post (4:5)",
       "layout": "lower-third",
       "canvas": { "width": 1080, "height": 1350 },
-      "logo": { "x": 38, "y": 38, "side": 128 },
+      "logo": { "x": 38, "y": 38, "side": 140 },
       "margin": 68,
       "bottom": 60,
       "text_zone": 0.46,
+      "backing": { "opacity": 0.8, "feather": 0.06 },
+      "show_body": true,
       "picture": { "aspect": "4:5", "text_area": "lower" },
       "sizes": { "headline": 68, "sub": 34, "body": 28, "cta": 32 },
       "gaps": { "sub": 21, "points_first": 19, "points": 6, "body": 19, "cta": 23 }
@@ -21,6 +23,8 @@
       "margin": 80,
       "bottom": 90,
       "text_zone": 0.42,
+      "backing": { "opacity": 0.8, "feather": 0.05 },
+      "show_body": true,
       "picture": { "aspect": "9:16", "text_area": "lower" },
       "sizes": { "headline": 88, "sub": 44, "body": 36, "cta": 40 },
       "gaps": { "sub": 28, "points_first": 26, "points": 9, "body": 26, "cta": 32 }

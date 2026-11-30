@@ -9,6 +9,13 @@ git tags on `main`.
 
 ### Added
 
+- Poster compose readability (agentfleet-team/fisheraiagent#153): the text
+  sits on a dark backing drawn from the format's `backing` data, so copy
+  reads on any picture (WCAG AA large-text contrast, checked on a bright
+  busy picture). A number or Latin word no longer ends a CJK line early,
+  closing punctuation stays off the line start, and the format data sets
+  the logo box and whether the body paragraph shows (`show_body`).
+
 - Poster copy strategy (agentfleet-team/fisheraiagent#150): each draft and
   revision is written on AIDA and one or two Life Force 8 drivers, and the
   job result gains `strategy` (`framework`, `life_forces`, `rationale`) and
