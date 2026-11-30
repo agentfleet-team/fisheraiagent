@@ -203,6 +203,7 @@ export class ImageJobStore {
         const references = request.previous === undefined || !sourcePrevious ? refs : [decodeAsset(request.previous.picture), ...refs];
         const prompt = buildImagePrompt({
           request,
+          provider: request.provider,
           format,
           template,
           textMode,
@@ -329,6 +330,7 @@ export class ImageJobStore {
     // (first image input), the photos follow, and the comment names the fix.
     const prompt = buildImagePrompt({
       request: input.request,
+      provider: input.request.provider,
       format: input.format,
       template: input.template,
       textMode: input.textMode,

@@ -2,6 +2,7 @@ import { sniffMime, type ImageMime, type Provider } from './contract.js';
 import { PosterError } from './errors.js';
 import type { PosterAspect } from './formats.js';
 import { errorCodeForStatus } from './models.js';
+import { PICTURE_GUIDE } from './pictureguide.js';
 
 // The image port: one picture call per provider, used by the picture node of
 // an image job. A failure throws PosterError with a fixed code; upstream text
@@ -31,14 +32,13 @@ export interface PictureRequest {
 
 export type { PosterAspect };
 
-// Provider parameters per ratio. Gemini takes both ratios by name. OpenAI
-// takes only a pixel size (custom WIDTHxHEIGHT: multiples of 16, ratio
-// within 1:3..3:1). xAI has no 4:5, so it gets its nearest portrait, 3:4;
-// the prompt still states 4:5 and the compose crop fits the canvas.
+// Provider parameters per ratio, quality and resolution come from the picture
+// guide (guides/picture-guide.json), validated at load: OpenAI takes only a
+// legal pixel size, Gemini names the ratio and an uppercase image size, xAI
+// has no 4:5 so it gets 3:4 and the compose crop fits the canvas.
 //   https://developers.openai.com/api/docs/guides/image-generation
 //   https://docs.x.ai/developers/model-capabilities/images/generation
-export const OPENAI_SIZE: Record<PosterAspect, string> = { '4:5': '1024x1280', '9:16': '1152x2048', '1:1': '1024x1024' };
-export const XAI_ASPECT: Record<PosterAspect, string> = { '4:5': '3:4', '9:16': '9:16', '1:1': '1:1' };
+const { openai: OPENAI, gemini: GEMINI, xai: XAI } = PICTURE_GUIDE.providers;
 
 export interface Picture {
   data: Buffer;
@@ -82,7 +82,7 @@ function geminiCall(options: ImageModelOptions, request: PictureRequest): Call {
     body: {
       model: options.model,
       input,
-      response_format: { type: 'image', mime_type: 'image/jpeg', aspect_ratio: request.aspect, image_size: '1K' },
+      response_format: { type: 'image', mime_type: 'image/jpeg', aspect_ratio: GEMINI.aspect_ratio[request.aspect], image_size: GEMINI.image_size },
     },
     read: (body) => {
       const steps = field(body, 'steps');
@@ -105,8 +105,8 @@ function openaiCall(options: ImageModelOptions, request: PictureRequest): Call {
   const body: Record<string, unknown> = {
     model: options.model,
     prompt: request.prompt,
-    size: OPENAI_SIZE[request.aspect],
-    quality: 'medium',
+    size: OPENAI.sizes[request.aspect],
+    quality: OPENAI.quality,
     output_format: 'png',
     n: 1,
   };
@@ -126,9 +126,9 @@ function xaiCall(options: ImageModelOptions, request: PictureRequest): Call {
     model: options.model,
     prompt: request.prompt,
     n: 1,
-    aspect_ratio: XAI_ASPECT[request.aspect],
-    resolution: '1k',
-    quality: 'medium',
+    aspect_ratio: XAI.aspect_ratio[request.aspect],
+    resolution: XAI.resolution,
+    quality: XAI.quality,
     response_format: 'b64_json',
   };
   if (request.references.length > 0) {

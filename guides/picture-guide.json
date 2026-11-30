@@ -1,0 +1,94 @@
+{
+  "id": "picture-guide",
+  "version": 1,
+  "date": "2026-11-30",
+  "result_first": "Say the result first: subject, use, composition, aspect, placement. Then scene, subject, details and constraints.",
+  "realism": {
+    "target": "a real product photograph",
+    "register": "Photorealistic, a real photograph: editorial product photography, natural texture, no over-retouched stock-photo look.",
+    "register_positive": "Photorealistic, a real photograph: editorial product photography with natural texture, a true-to-life finish, soft realistic highlights and fine grain, unretouched and stated once on each surface.",
+    "authentic": "Not stock photography: the picture must feel authentic.",
+    "avoid": [
+      "a plastic look",
+      "a glass or crystal look",
+      "over-bright highlights",
+      "over-smooth, artificial AI-plastic surfaces",
+      "a generic stock-photo feel",
+      "an over-retouched artificial look",
+      "a plain white background without context"
+    ],
+    "camera_cue": "Camera and lens words only cue an appearance; they guarantee nothing, so the prompt names none.",
+    "depth": "Shallow depth of field, the background softly out of focus.",
+    "mood": "Mood: calm, warm, true to life.",
+    "light_fallback": "soft window light from the upper left, diffused, with a gentle highlight on the product surface and a soft shadow falling to the lower right."
+  },
+  "marks": {
+    "no_object_marks": "No letters, numbers, stamps, embossing, engraving, labels or brand marks on any object, including food and packaging; every surface stays plain.",
+    "positive_surfaces": "Every object has plain, unmarked surfaces, with no lettering, stamp or engraving anywhere.",
+    "negative_wording": "no extra text, no watermark, no logo, no QR code, no English unless the approved copy has English",
+    "qr": "A QR code is never drawn by the model, because a redrawn code does not scan. Leave blank space for a person to place the original file.",
+    "product_label": "The only lettering allowed is what is already printed on the product in the reference photo; add no other text, signage or marks."
+  },
+  "text": {
+    "model_mode": "Put the exact words in quotes, say where they sit, spell an unusual word letter by letter, ask for no extra text, then check the spelling.",
+    "offer_hierarchy": "Give an offer or number a clear hierarchy: the main number large and bold as the visual lead, the explanation smaller; do not set everything as one uniform block of text."
+  },
+  "references": {
+    "numbering": "Number each input image and give it one role (subject, style, clothing, background).",
+    "placeholders": "A placeholder left in a prompt (a word in braces or square brackets) gets drawn: replace every placeholder before the call.",
+    "photo": "It is the only source of the product's shape, colour, portion and arrangement. Draw the product exactly as this photo shows it. Add no object the photo, the brief or the brand text does not show.",
+    "previous": "the previous picture",
+    "paired_tail": "Show only these items, in these proportions; add nothing else."
+  },
+  "edit": {
+    "one_change": "Change only the one thing named, list what stays, and make one change at a time; restate the constraints each round.",
+    "keep": [
+      "subject",
+      "product",
+      "framing",
+      "empty text area",
+      "lighting",
+      "camera angle",
+      "labels",
+      "surrounding objects"
+    ],
+    "pixel_exact": "A region that must stay pixel-identical is composited by code, never trusted to the model.",
+    "clean_source": "Repeated regeneration on an already generated picture stacks AI texture, and each round looks more fake. When many changes are needed, return to the cleanest source and make all changes in one generation."
+  },
+  "providers": {
+    "openai": {
+      "endpoint_with_photos": "edits",
+      "quality": "medium",
+      "sizes": {
+        "4:5": "1024x1280",
+        "9:16": "1152x2048",
+        "1:1": "1024x1024"
+      },
+      "legal": {
+        "max_edge": 3840,
+        "multiple": 16,
+        "max_ratio": 3,
+        "min_pixels": 655360,
+        "max_pixels": 8294400
+      }
+    },
+    "gemini": {
+      "image_size": "1K",
+      "aspect_ratio": {
+        "4:5": "4:5",
+        "9:16": "9:16",
+        "1:1": "1:1"
+      }
+    },
+    "xai": {
+      "quality": "medium",
+      "resolution": "2k",
+      "aspect_ratio": {
+        "4:5": "3:4",
+        "9:16": "9:16",
+        "1:1": "1:1"
+      },
+      "crop_to_requested": true
+    }
+  }
+}

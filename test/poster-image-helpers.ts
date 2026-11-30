@@ -1,4 +1,5 @@
 import { Resvg } from '@resvg/resvg-js';
+import type { Provider } from '../src/poster/contract.js';
 
 // Test rasters rendered through resvg itself: the bytes are real PNGs, so
 // the compose node, the mime sniff and the pixel checks all run against
@@ -27,3 +28,7 @@ export const TEST_DRAFT = {
   selling_points: ['手工拉坯', '霧綠釉色', '可微波', '附亞麻杯袋'],
   cta: '現在訂購',
 };
+
+// How each provider's prompt names the n-th input image (1-based).
+export const refLabel = (provider: Provider, n: number): string =>
+  provider === 'openai' ? `Image ${n}` : provider === 'gemini' ? `Attached image ${n}` : `<IMAGE_${n - 1}>`;

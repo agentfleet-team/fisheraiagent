@@ -197,7 +197,7 @@ function openaiSizeOk(size: string): boolean {
 }
 const OPENAI_IMAGE_QUALITIES = ['low', 'medium', 'high', 'auto'];
 const XAI_RESOLUTIONS = ['1k', '2k'];
-const XAI_QUALITIES = ['low', 'medium', 'high'];
+const XAI_QUALITIES = ['low', 'medium', 'auto'];
 const IMAGE_DATA_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 
 function geminiImageProblem(url: URL, body: unknown, model: string): string | undefined {
