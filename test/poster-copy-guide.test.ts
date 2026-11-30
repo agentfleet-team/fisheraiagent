@@ -7,8 +7,9 @@ import { checkDraft, checkRevision, driverProblems, memberTextProblem } from '..
 import { createCopyModel } from '../src/poster/models.js';
 import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
 import { parseJudgment, JUDGE_SYSTEM_PROMPT } from '../src/poster/judge.js';
+import { SCORE_SYSTEM_PROMPT } from '../src/poster/score.js';
 import { INTERNAL_TERMS, frameNames } from '../src/poster/vocabulary.js';
-import { fakeProviderFetch, pointsOf, type FakeCall } from './fakes-poster.js';
+import { fakeProviderFetch, passingScore, pointsOf, type FakeCall } from './fakes-poster.js';
 import { COPY_GUIDE_BLOCK, COPY_PROMPT_VERSION, GUIDE_DATA_VERSIONS } from '../src/poster/copyprompt.js';
 import { BLIND_SPOTS } from '../src/poster/guide/blindspots.js';
 import { FRAME_LIBRARY } from '../src/poster/guide/frames.js';
@@ -170,8 +171,8 @@ test('guide: the draft and revise prompts carry the ported content, and the vers
   for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) {
     assert.ok(system.includes(COPY_GUIDE_BLOCK));
   }
-  assert.equal(COPY_PROMPT_VERSION, 'copy-guide-v1b');
-  assert.deepEqual(Object.keys(GUIDE_DATA_VERSIONS).sort(), ['blindspots', 'expert', 'frames', 'latin', 'lf8']);
+  assert.equal(COPY_PROMPT_VERSION, 'copy-guide-v1c');
+  assert.deepEqual(Object.keys(GUIDE_DATA_VERSIONS).sort(), ['blindspots', 'checklist', 'checks', 'expert', 'frames', 'latin', 'lf8']);
   for (const v of Object.values(GUIDE_DATA_VERSIONS)) assert.match(v, /-v\d/);
 });
 
@@ -331,7 +332,7 @@ test('S20 judged: self-consistent romance tags on the comfort headline fail; ali
   const lie = run(COMFORT_ROMANCE, HONEST);
   assert.equal(lie.ok, false, 'the tags agree with each other; the judge reads comfort');
   if (!lie.ok) {
-    assert.equal(lie.kind, 'misaligned');
+    assert.equal(lie.kind, 'advisory');
     assert.equal(lie.candidate.ok, true, 'S20 is a hint: the candidate rides along');
   }
   assert.equal(run({}, [0, 7, 1]).ok, false, 'a headline that fits none of the eight is not the chosen lead');
@@ -364,7 +365,7 @@ test('S20 judged: a revision that declares drivers supplies both claims and pass
   assert.equal(revise({ changes, life_forces: [5], considered: [5, 2, 7], headline_leads: 5 }, 5).ok, true);
   const lie = revise({ changes, life_forces: [4], considered: [4, 5, 7], headline_leads: 4 }, 5);
   assert.equal(lie.ok, false);
-  if (!lie.ok) assert.equal(lie.kind, 'misaligned');
+  if (!lie.ok) assert.equal(lie.kind, 'advisory');
 });
 
 test('judge reply: only the typed object for exactly these headlines parses', () => {
@@ -434,7 +435,7 @@ test('S20 job: a hint, not a gate: a repair that still misreads ships the candid
 test('S20 job: an unreadable judge reply fails the job closed, it never falls back to the writer claim', async () => {
   const store = new CopyJobStore({
     logSink: () => undefined,
-    modelFactory: () => async (req) => (req.system === JUDGE_SYSTEM_PROMPT ? 'not json' : draftWith({})),
+    modelFactory: () => async (req) => (req.system === JUDGE_SYSTEM_PROMPT ? 'not json' : req.system === SCORE_SYSTEM_PROMPT ? JSON.stringify({ scores: [0, 1, 2].map(() => passingScore()) }) : draftWith({})),
   });
   const out = store.submit('m', { brief: GOLDEN.brief, brand_text: GOLDEN.brand_text, provider: 'gemini', purpose: GOLDEN.purpose }, KEY);
   assert.equal(out.kind, 'accepted');

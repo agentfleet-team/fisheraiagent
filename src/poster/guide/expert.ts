@@ -169,6 +169,8 @@ need(/\{feature, benefit, source: REQUEST\|BRAND, quote\}/.exec(S215), 'the FAB 
 const rule = (key: string): string => need(NINE.fieldRules[key], `field rule ${key}`);
 export const FIELD_RULES = {
   propositionPattern: new RegExp(rule('proposition_pattern'), 'u'),
+  // What a note may hold: a supplied booking path, map, URL or phone.
+  notePattern: new RegExp(rule('note_source_pattern').replace(/^\(\?i\)/, ''), 'iu'),
   bodySentencesMax: Number(rule('body_sentences_max')),
   propositionSentencesMax: Number(rule('proposition_sentences_max')),
   sellingPointsMax: Number(rule('selling_points_max')),

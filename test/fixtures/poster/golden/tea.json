@@ -36,7 +36,8 @@
     "questions": [
       {
         "field": "audience",
-        "text": "Who is this poster for?"
+        "text": "Who is this poster for?",
+        "options": ["Regular customers", "Gift buyers", "New customers"]
       },
       {
         "field": "platform",

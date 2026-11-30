@@ -102,6 +102,11 @@ export type BrandPhoto = z.infer<typeof brandPhotoSchema>;
 export const brandProfileSchema = z
   .object({
     story: z.string().max(MAX_BRAND_TEXT_CHARS).optional(),
+    // The two words that select a prohibited-claim pack (guide: jurisdiction
+    // pack): where the brand advertises and what it sells. No pack applies
+    // unless both match a pack the guide carries.
+    jurisdiction: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
+    industry: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
     products: z.array(brandProductSchema).max(MAX_PRODUCTS).optional(),
     audience: z.array(audienceSegmentSchema).max(MAX_AUDIENCE_SEGMENTS).optional(),
     colours: z.array(colourSchema).max(MAX_COLOURS).optional(),
@@ -173,10 +178,18 @@ const jobCopySchema = z
 // label that holds one; the internal tags go to the record and the logs only.
 export const MAX_ANGLE_CHARS = 80;
 export const MAX_FEELING_CHARS = 160;
+export const MAX_NOTE_CHARS = 200;
 export const versionSchema = draftSchema
   .extend({
     angle: z.string().trim().min(1).max(MAX_ANGLE_CHARS),
     feeling: z.string().trim().min(1).max(MAX_FEELING_CHARS).optional(),
+    // The optional note of the output template: only a booking path, map link,
+    // URL or phone number the member's own text holds.
+    note: z.string().trim().min(1).max(MAX_NOTE_CHARS).optional(),
+    // Plain hints the member may use (failed checks that withhold nothing) and
+    // the "you can adjust" lines of the draft (guide: notes and suggestions).
+    hints: z.array(z.string().trim().min(1).max(400)).max(12).optional(),
+    adjust: z.array(z.string().trim().min(1).max(400)).max(12).optional(),
   })
   .strict();
 export type CopyVersion = z.infer<typeof versionSchema>;
@@ -202,9 +215,10 @@ export const assumptionsSchema = z
   .strict();
 export type Assumptions = z.infer<typeof assumptionsSchema>;
 
-// Open details the sources lack (guide: consultant duty 2): the offer, the
-// price and the period are asked, never invented.
-export const OPEN_FIELDS: readonly ['offer', 'price', 'period'] = ['offer', 'price', 'period'];
+// Open details the sources lack (guide: consultant duty 2): the action, the
+// offer, the price, the period and the proof are asked, never invented. The
+// order and the cap of the questions are the reply rules' (guide/checks.ts).
+export const OPEN_FIELDS: readonly ['action', 'offer', 'price', 'period', 'proof'] = ['action', 'offer', 'price', 'period', 'proof'];
 export type OpenField = (typeof OPEN_FIELDS)[number];
 
 // One numbered question for a field still assumed, or for an open detail. The
@@ -213,27 +227,13 @@ export const questionSchema = z
   .object({
     field: z.enum([...ASSUMPTION_FIELDS, ...OPEN_FIELDS]),
     text: z.string().trim().min(1).max(240),
+    // The choices of a decision menu, as plain options the member can pick.
+    options: z.array(z.string().trim().min(1).max(80)).max(8).optional(),
   })
   .strict();
 export type Question = z.infer<typeof questionSchema>;
 
 export const isOpenField = (f: Question['field']): f is OpenField => OPEN_FIELDS.some((o) => o === f);
-
-// Questions in canonical field order, only for fields still assumed, then the
-// open details, at most three together (lesson: questions only after the
-// draft, at most three).
-export function normalizeQuestions(questions: readonly Question[], assumptions: Assumptions): Question[] {
-  const seen = new Set<Question['field']>();
-  const kept = questions.filter((q) => {
-    if (seen.has(q.field) || (!isOpenField(q.field) && assumptions[q.field].given)) return false;
-    seen.add(q.field);
-    return true;
-  });
-  return [...ASSUMPTION_FIELDS, ...OPEN_FIELDS]
-    .map((f) => kept.find((q) => q.field === f))
-    .filter((q): q is Question => q !== undefined)
-    .slice(0, 3);
-}
 
 // What a copy job returns: the versions (three for a fresh draft, one for a
 // revision), the assumptions line, the pending questions and the id of the
@@ -242,7 +242,18 @@ export function normalizeQuestions(questions: readonly Question[], assumptions: 
 export interface CopyResult {
   versions: CopyVersion[];
   assumptions: Assumptions;
+  // The assumptions line and, after a revision, the scope line, as the reply
+  // rules write them (zh-TW briefs only; the data rows are zh-TW text).
+  assumptions_line?: string;
+  scope_line?: string;
   questions: Question[];
+  // The copy fields of a version in the order the output template shows them
+  // (guide: template field order), limited to the fields this API carries.
+  field_order?: string[];
+  // Situational notes of the draft with their title (guide: output template).
+  reminders?: { title: string; items: string[] };
+  // The title of each version's "you can adjust" block.
+  adjust_title?: string;
   prompt_version: string;
 }
 

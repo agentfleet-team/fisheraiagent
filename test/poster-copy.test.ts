@@ -11,7 +11,6 @@ import {
   assumptionsSchema,
   copyRequestSchema,
   draftSchema,
-  normalizeQuestions,
   questionSchema,
   versionSchema,
   type CopyResult,
@@ -19,6 +18,7 @@ import {
 } from '../src/poster/contract.js';
 import { parseComment } from '../src/poster/comment.js';
 import { COPY_GUIDE_BLOCK, COPY_PROMPT_VERSION } from '../src/poster/copyprompt.js';
+import { normalizeQuestions } from '../src/poster/guide/checks.js';
 import { FRAME_OF, NINE } from '../src/poster/guide/expert.js';
 import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
@@ -105,7 +105,7 @@ async function reviseJob(request: Omit<ReviseRequest, 'brand_text' | 'provider'>
 // block without a new id (and a new pin) fails here, so a version id always
 // names one text.
 const PINNED: Record<string, string> = {
-  'copy-guide-v1b': 'd237a0f45d9fe970f5111feb2ebcbe02ef4d7a77c56a316601d9d9b3d2bc2599',
+  'copy-guide-v1c': '798845ff5af5eb69f70c128a3dbcfe8458ed595fe334699609024037f31872d3',
 };
 
 test('prompt version: one id names one block text', () => {
@@ -212,7 +212,8 @@ test('versions: duplicate angle labels are refused', () => {
     goldenOutput({ versions: JSON.parse(FIRST.output).versions.map((v: Record<string, unknown>) => ({ ...v, angle: same })) }),
     sources,
   );
-  assert.equal(r.ok === false && r.kind, 'unreadable');
+  assert.equal(r.ok === false && r.kind, 'advisory', 'two versions that share a label is a quality hint, not a gate');
+  assert.ok(r.ok === false && r.problems.some((p) => p.includes('angle labels must differ')));
 });
 
 test('versions: fewer or more than three is unreadable', () => {
@@ -519,7 +520,7 @@ for (const g of GOLDEN) {
     const angles = result.versions.map((v) => v.angle);
     assert.equal(new Set(angles.map((a) => a.toLowerCase())).size, 3, 'the versions differ by strategy');
     for (const v of result.versions) {
-      const { angle, feeling, ...draft } = v;
+      const { angle, feeling, adjust, hints, note, ...draft } = v;
       assert.equal(draftSchema.safeParse(draft).success, true);
       assert.ok(isAction(v.cta), v.cta);
     }

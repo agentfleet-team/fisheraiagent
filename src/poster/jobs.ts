@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { checkDraft, checkRevision, parseDraft, parseRevision, type CheckResult, type InternalStrategy } from './check.js';
+import { checkDraft, checkRevision, parseDraft, parseRevision, sellingPointText, type CheckPass, type CheckResult, type FrozenBrief, type InternalStrategy } from './check.js';
 import { judgeHeadlines } from './judge.js';
+import { scoreVersions, type ScoreInput, type VersionScore } from './score.js';
+import { BLOCK_ORDER, FIELD_ORDER, NOTES_TITLE, SUGGESTIONS_TITLE, assumptionsLine, noteBlocks, normalizeQuestions, packFor, scopeLine } from './guide/checks.js';
+import { localizeLines } from './localize.js';
+import { isCjkBrief } from './guide/expert.js';
 import { applyAnswers, applyReplacements, parseComment } from './comment.js';
 import { COPY_PROMPT_VERSION, FRAME_OF } from './copyprompt.js';
-import { isOpenField, isReviseRequest, normalizeQuestions, type Assumptions, type CopyResult, type CopyVersion, type CopyJobRequest, type CopyRequest, type Provider, type Purpose, type Question, type ReviseRequest, type Stage } from './contract.js';
+import { isOpenField, isReviseRequest, type Assumptions, type CopyDraft, type CopyResult, type CopyVersion, type CopyJobRequest, type CopyRequest, type Provider, type Purpose, type Question, type ReviseRequest, type Stage } from './contract.js';
 import { errorView, PosterError, posterCodeOf, type PosterErrorCode, type PosterErrorView } from './errors.js';
 import { logLine, type PosterLogFields, type PosterLogSink, type PosterNode } from './log.js';
 import type { CopyModel } from './models.js';
@@ -104,12 +108,7 @@ export class CopyJobStore {
       const made = isReviseRequest(request)
         ? await reviseAndCheck(model, request, ctx)
         : await draftAndCheck(model, request, ctx);
-      record.result = {
-        versions: made.versions,
-        assumptions: made.assumptions,
-        questions: made.questions,
-        prompt_version: COPY_PROMPT_VERSION,
-      };
+      record.result = await resultOf(made, request, model, ctx);
       record.status = 'done';
       // The frame and the drivers stay in the record and the logs; the
       // member-facing result above holds none of them.
@@ -155,17 +154,19 @@ interface Pipeline {
   repairPrompt: (output: string, problems: string[]) => string;
   // The check node. It may make the independent S20 judge call; `judge` logs
   // and runs that call as an attempt of the judge node.
-  check: (output: string, judge: Judge) => Promise<CheckResult>;
+  check: (output: string, judge: Judge, score: Scorer) => Promise<CheckResult>;
 }
 
 type Judge = (headlines: readonly string[]) => Promise<number[]>;
+type Scorer = (input: ScoreInput) => Promise<VersionScore[]>;
 
 // The model node and the check node: one model call, then up to
 // MAX_REPAIR_CALLS repair calls that name the failed checks. Every model
 // call is an attempt of its node and every check run a check attempt; each
 // logs node_start then node_end, or node_fail with the fixed code that
 // ends the job.
-type Made = { versions: CopyVersion[]; assumptions: Assumptions; questions: Question[]; strategies: InternalStrategy[] };
+// `literal` marks a revision made of the member's own text only: the job makes no model call at all, so its reply lines stay in the guide's language.
+type Made = { versions: CopyVersion[]; assumptions: Assumptions; questions: Question[]; strategies: InternalStrategy[]; brief?: FrozenBrief | undefined; literal?: true };
 
 async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogContext): Promise<Made> {
   const call = async (attempt: number, prompt: string): Promise<string> => {
@@ -181,6 +182,8 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     }
   };
   let output = await call(0, pipeline.firstPrompt);
+  // The first candidate that passed every shape and fact check and carries only hints.
+  let standing: { candidate: CheckPass; problems: readonly string[] } | undefined;
   for (let attempt = 0; ; attempt += 1) {
     const fields: PosterLogFields = { node: 'check', job_id: ctx.job_id, provider: ctx.provider, attempt };
     logLine(ctx.sink, 'node_start', fields);
@@ -196,32 +199,61 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
         throw err;
       }
     };
+    const score: Scorer = async (input) => {
+      const sf: PosterLogFields = { node: 'score', job_id: ctx.job_id, provider: ctx.provider, attempt };
+      logLine(ctx.sink, 'node_start', sf);
+      try {
+        const scored = await scoreVersions(model, input);
+        logLine(ctx.sink, 'node_end', sf);
+        return scored;
+      } catch (err) {
+        logLine(ctx.sink, 'node_fail', { ...sf, code: posterCodeOf(err) });
+        throw err;
+      }
+    };
     let checked: CheckResult;
     try {
-      checked = await pipeline.check(output, judge);
+      checked = await pipeline.check(output, judge, score);
     } catch (err) {
       logLine(ctx.sink, 'node_fail', { ...fields, code: posterCodeOf(err) });
       throw err;
     }
-    // S20 is a hint: after the repair call the candidate stands, and the
-    // log counts the headlines still misread.
-    if (!checked.ok && checked.kind === 'misaligned' && attempt >= MAX_REPAIR_CALLS) {
-      logLine(ctx.sink, 'node_end', { ...fields, mismatches: checked.problems.length });
-      const c = checked.candidate;
-      return { versions: c.versions, assumptions: c.assumptions, questions: c.questions, strategies: c.strategies };
+    // S20 and the quality checks are hints: after the repair call the
+    // candidate stands with its hints, and the log counts the problems left. An unsupported claim is the one
+    // failure that withholds: the candidate stands without those versions, and
+    // a draft with none left fails as an invented fact.
+    const stand = (c: CheckPass, problems: readonly string[]): Made => {
+      const kept = c.versions.map((v, i) => ({ v, i })).filter(({ i }) => !c.unsupported.includes(i));
+      if (kept.length === 0) {
+        logLine(ctx.sink, 'node_fail', { ...fields, code: 'invented_fact' });
+        throw new PosterError('invented_fact');
+      }
+      logLine(ctx.sink, 'node_end', { ...fields, mismatches: problems.length });
+      return { versions: kept.map(({ v }) => v), assumptions: c.assumptions, questions: c.questions, strategies: kept.flatMap(({ i }) => c.strategies[i] ?? []), brief: c.brief };
+    };
+    if (!checked.ok && (checked.kind === 'advisory' || checked.kind === 'unsupported')) {
+      if (attempt >= MAX_REPAIR_CALLS) return stand(checked.candidate, checked.problems);
+      standing = { candidate: checked.candidate, problems: checked.problems };
     }
     if (checked.ok) {
       logLine(ctx.sink, 'node_end', fields);
-      return { versions: checked.versions, assumptions: checked.assumptions, questions: checked.questions, strategies: checked.strategies };
+      return { versions: checked.versions, assumptions: checked.assumptions, questions: checked.questions, strategies: checked.strategies, brief: checked.brief };
     }
     if (attempt >= MAX_REPAIR_CALLS) {
+      // The repair is optional: a grounded, shape-valid first candidate stands with its hints.
+      if (standing !== undefined) return stand(standing.candidate, standing.problems);
       const code: PosterErrorCode = checked.kind === 'invented' ? 'invented_fact' : 'bad_model_output';
       logLine(ctx.sink, 'node_fail', { ...fields, code });
       throw new PosterError(code);
     }
     // The check ran and named problems; the repair call is the next attempt.
     logLine(ctx.sink, 'node_end', fields);
-    output = await call(attempt + 1, pipeline.repairPrompt(output, checked.problems));
+    try {
+      output = await call(attempt + 1, pipeline.repairPrompt(output, checked.problems));
+    } catch (err) {
+      if (standing === undefined) throw err;
+      return stand(standing.candidate, standing.problems);
+    }
   }
 }
 
@@ -233,14 +265,26 @@ function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogConte
       system: SYSTEM_PROMPT,
       firstPrompt: buildDraftPrompt(request),
       repairPrompt: (output, problems) => buildRepairPrompt(request, output, problems),
-      check: async (output, judge) => {
+      check: async (output, judge, score) => {
         const parsed = parseDraft(output);
         const headlineDesires = parsed === undefined ? undefined : await judge(parsed.versions.map((v) => v.headline));
+        const scores =
+          parsed === undefined
+            ? undefined
+            : await score({
+                brief: request.brief,
+                brandText: brandSourceText(request),
+                purpose: request.purpose ?? parsed.purpose.value,
+                proposition: parsed.brief.proposition.value,
+                versions: parsed.versions.map((v) => ({ ...v, selling_points: v.selling_points.map(sellingPointText) })),
+              });
         return checkDraft(output, {
           brief: request.brief,
           brandText: brandSourceText(request),
           givenPurpose: request.purpose,
           headlineDesires,
+          scores,
+          pack: packFor(request.brand_profile),
         });
       },
     },
@@ -267,6 +311,8 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
   // A numbered answer marks its field given before the model sees the job.
   let assumptions = applyAnswers(prior, parsed.answers);
   if (request.purpose !== undefined) assumptions = { ...assumptions, purpose: { value: request.purpose, given: true } };
+  // The member's resolved choices travel with the request so the writer acts on the chosen option.
+  const selections = pending.flatMap((q) => (isOpenField(q.field) && parsed.openAnswers.has(q.field) ? [{ question: q.text, answer: parsed.openAnswers.get(q.field) ?? '' }] : []));
   const questions = normalizeQuestions(
     pending.filter((q) => !isOpenField(q.field) || !parsed.openAnswers.has(q.field)),
     assumptions,
@@ -287,6 +333,7 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
       assumptions,
       questions,
       strategies: [{ frame: FRAME_OF[assumptions.purpose.value], life_forces: [] }],
+      literal: true,
     };
   }
 
@@ -295,9 +342,9 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
     {
       node: 'revise',
       system: SYSTEM_PROMPT_REVISE,
-      firstPrompt: buildRevisePrompt(request, assumptions),
-      repairPrompt: (output, problems) => buildReviseRepairPrompt(request, assumptions, output, problems),
-      check: async (output, judge) => {
+      firstPrompt: buildRevisePrompt(request, assumptions, selections),
+      repairPrompt: (output, problems) => buildReviseRepairPrompt(request, assumptions, output, problems, selections),
+      check: async (output, judge, score) => {
         // A revision that declares new drivers has its new headline judged,
         // unless the member's own literal headline replaced it.
         const patch = parseRevision(output);
@@ -306,8 +353,22 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
           patch?.life_forces !== undefined && parsed.replacements.headline === undefined
             ? (await judge([headline]))[0]
             : undefined;
+        let scored: VersionScore | undefined;
+        if (patch !== undefined) {
+          const { selling_points: points, ...text } = patch.changes;
+          const revised: CopyDraft = { ...request.previous, ...text, ...(points === undefined ? {} : { selling_points: points.map(sellingPointText) }), ...parsed.replacements };
+          scored = (
+            await score({
+              brief: request.brief,
+              brandText: brandSourceText(request),
+              purpose: assumptions.purpose.value,
+              versions: [{ ...revised, feeling: patch.feeling ?? request.feeling, angle: patch.angle ?? request.angle }],
+            })
+          )[0];
+        }
         return checkRevision(output, {
           headlineDesire: judged,
+          score: scored,
           brief: request.brief,
           brandText: brandSourceText(request),
           comment: request.comment,
@@ -319,9 +380,129 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
           lockedFields: new Set(parsed.answers.keys()),
           replacements: parsed.replacements,
           givenPurpose: request.purpose,
+          pack: packFor(request.brand_profile),
         });
       },
     },
     ctx,
   );
+}
+
+const COPY_FIELDS: readonly (keyof CopyDraft)[] = ['headline', 'sub', 'body', 'selling_points', 'cta'];
+
+// The guide's lines of one result, in the guide's language: the reply lines,
+// the situational notes and the "you can adjust" lines with their titles.
+interface GuideLines {
+  assumptions: string;
+  scope?: string;
+  notesTitle?: string;
+  notes: string[];
+  adjustTitle?: string;
+  // The suggestion rows; {{cta}} stands for each version's call to action.
+  suggestions: string[];
+}
+
+function changedFields(made: Made, request: CopyJobRequest): (keyof CopyDraft)[] {
+  const version = made.versions[0];
+  if (!isReviseRequest(request) || version === undefined) return [];
+  return COPY_FIELDS.filter((f) => JSON.stringify(version[f]) !== JSON.stringify(request.previous[f]));
+}
+
+// A literal revision makes no model call, so the reply lines of a non-CJK
+// brief are built in code from fixed English words: the assumed values and
+// the fields the member's own text changed.
+const ENGLISH_FIELD: Readonly<Record<keyof CopyDraft, string>> = { headline: 'headline', sub: 'sub headline', body: 'body', selling_points: 'selling points', cta: 'call to action' };
+
+function englishLiteralLines(assumptions: Assumptions, changed: readonly (keyof CopyDraft)[]): GuideLines {
+  const part = (label: string, v: { value: string; given: boolean }): string => `${label} = ${v.value}${v.given ? ' (you set this)' : ''}`;
+  const out: GuideLines = {
+    assumptions: `I assumed: ${[part('goal', assumptions.purpose), part('audience', assumptions.audience), part('platform', assumptions.platform)].join('; ')}`,
+    notes: [],
+    suggestions: [],
+  };
+  if (changed.length > 0) out.scope = `Changed only: ${changed.map((f) => ENGLISH_FIELD[f]).join(', ')}. Everything else stays the same.`;
+  return out;
+}
+
+const flatten = (g: GuideLines): string[] => [g.assumptions, ...(g.scope === undefined ? [] : [g.scope]), ...(g.notesTitle === undefined ? [] : [g.notesTitle]), ...g.notes, ...(g.adjustTitle === undefined ? [] : [g.adjustTitle]), ...g.suggestions];
+
+function rebuild(g: GuideLines, lines: readonly string[]): GuideLines {
+  let i = 0;
+  const next = (): string => lines[i++] ?? '';
+  const out: GuideLines = { assumptions: next(), notes: [], suggestions: [] };
+  if (g.scope !== undefined) out.scope = next();
+  if (g.notesTitle !== undefined) out.notesTitle = next();
+  out.notes = g.notes.map(next);
+  if (g.adjustTitle !== undefined) out.adjustTitle = next();
+  out.suggestions = g.suggestions.map(next);
+  return out;
+}
+
+// The member-facing result: the versions with their hints, the field order of
+// the output template, the reply-rule lines, the situational notes and each
+// draft version's "you can adjust" block. The notes and the lines are rows of
+// the guide (sections 2.12 and 2.16), selected by their conditions for every
+// brief; a brief in a language other than the rows' own gets the same selected
+// lines translated by one call, and none of them when the call fails. Keys
+// follow the output template: the versions, then the notes block, then the
+// adjust title.
+async function resultOf(made: Made, request: CopyJobRequest, model: CopyModel, ctx: NodeLogContext): Promise<CopyResult> {
+  const cjk = isCjkBrief(request.brief);
+  const revising = isReviseRequest(request);
+  const base: CopyResult = {
+    versions: made.versions,
+    assumptions: made.assumptions,
+    questions: made.questions,
+    field_order: [...FIELD_ORDER],
+    prompt_version: COPY_PROMPT_VERSION,
+  };
+  const guide: GuideLines = { assumptions: assumptionsLine(made.assumptions), notes: [], suggestions: [] };
+  if (revising) {
+    const changed = changedFields(made, request);
+    const line = scopeLine(changed);
+    if (line !== undefined) guide.scope = line;
+  } else if (made.brief !== undefined) {
+    const brief = made.brief;
+    const pack = packFor(request.brand_profile);
+    const blocks = noteBlocks(
+      {
+        purpose: made.assumptions.purpose.value,
+        proof_supplied: brief.proof.items.length > 0,
+        channel_named: made.assumptions.platform.given,
+        date_named: brief.period.given,
+        audience_named: made.assumptions.audience.given,
+        laws: pack?.laws ?? [],
+        industry: request.brand_profile?.industry,
+      },
+      pack !== undefined,
+    );
+    guide.notes = blocks.notes;
+    if (blocks.notes.length > 0) guide.notesTitle = NOTES_TITLE;
+    guide.suggestions = blocks.suggestions('{{cta}}');
+    if (guide.suggestions.length > 0) guide.adjustTitle = SUGGESTIONS_TITLE;
+  }
+  let lines: GuideLines | undefined = guide;
+  if (!cjk && made.literal === true) lines = englishLiteralLines(made.assumptions, changedFields(made, request));
+  else if (!cjk) {
+    const logged: PosterLogFields = { node: 'localize', job_id: ctx.job_id, provider: ctx.provider };
+    logLine(ctx.sink, 'node_start', logged);
+    const translated = await localizeLines(model, request.brief, flatten(guide));
+    logLine(ctx.sink, translated === undefined ? 'node_fail' : 'node_end', translated === undefined ? { ...logged, code: 'bad_model_output' } : logged);
+    lines = translated === undefined ? undefined : rebuild(guide, translated);
+  }
+  if (lines === undefined) return base;
+  base.assumptions_line = lines.assumptions;
+  if (lines.scope !== undefined) base.scope_line = lines.scope;
+  if (revising) return base;
+  const adjusts = lines;
+  base.versions = made.versions.map((v) => {
+    const adjust = adjusts.suggestions.map((t) => t.replaceAll('{{cta}}', v.cta));
+    return adjust.length === 0 ? v : { ...v, adjust };
+  });
+  const parts: [number, () => void][] = [
+    [BLOCK_ORDER.notes, () => { if (lines.notesTitle !== undefined && lines.notes.length > 0) base.reminders = { title: lines.notesTitle, items: lines.notes }; }],
+    [BLOCK_ORDER.adjust, () => { if (lines.adjustTitle !== undefined) base.adjust_title = lines.adjustTitle; }],
+  ];
+  for (const [, put] of [...parts].sort((a, b) => a[0] - b[0])) put();
+  return base;
 }

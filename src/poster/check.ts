@@ -1,9 +1,9 @@
 import {
   MAX_ANGLE_CHARS,
   MAX_FEELING_CHARS,
+  MAX_NOTE_CHARS,
   draftSchema,
   OPEN_FIELDS,
-  normalizeQuestions,
   purposeSchema,
   questionSchema,
   type AssumptionField,
@@ -15,8 +15,11 @@ import {
 } from './contract.js';
 import { z } from 'zod';
 import { FRAME_OF, type FrameId } from './copyprompt.js';
-import { FAB_SOURCES, HOOKS, MAX_FAB, VARIANT_FORMULAS, fieldRuleProblems, isFragmentOf, propositionProblems } from './guide/expert.js';
+import { FAB_SOURCES, FIELD_RULES, HOOKS, MAX_FAB, NINE, VARIANT_FORMULAS, fieldRuleProblems, isCjkBrief, isFragmentOf, propositionProblems, type FieldLike } from './guide/expert.js';
 import { desireProblems } from './judge.js';
+import { AUDIENCE_OPTIONS, MAX_QUESTIONS, claimHits, normalizeQuestions, withMenuOptions, type ClaimHit, type Pack } from './guide/checks.js';
+import { activeChecks, checklistFor, type CodeCheck } from './guide/copychecks.js';
+import type { VersionScore } from './score.js';
 import { internalTermPattern } from './vocabulary.js';
 
 // The check node: parse the model output into the agreed JSON object, then
@@ -57,16 +60,26 @@ export interface CheckPass {
   questions: Question[];
   strategies: InternalStrategy[];
   brief?: FrozenBrief;
+  // Versions the claims judge found unsupported, by index. They are withheld
+  // when the repair call does not fix them (guide: delivery rule).
+  unsupported: number[];
+  // The ids of the copy-checklist rows (section 3.1) that applied to this
+  // draft's purpose and ran in code or were answered by a judge.
+  rows: string[];
 }
 
-// `misaligned` is the S20 hint: the independent judge read a headline as a
-// different desire than the chosen lead. It is a hint, not a gate (port map
-// CP-08: a failed judge row withholds nothing but an unsupported claim), so it
-// carries the candidate that stands when the repair call does not fix it.
+// `advisory` is the S20 hint and every quality check: the independent judge read a headline as a
+// different desire than the chosen lead; a quality check (length bands, body
+// sentences, CTA verb, price talk, distinct approaches) lands here too. Both are
+// hints, not gates (port map CP-08: only an unsupported claim withholds), so
+// the result carries the candidate that stands when the repair call does not
+// fix it, with the plain hints already on its versions.
+// `unsupported` is the claims judge's verdict (CP-14): the repair call gets
+// one try, then the candidate stands without the withheld versions.
 export type CheckResult =
   | CheckPass
   | { ok: false; kind: 'unreadable' | 'invented'; problems: string[] }
-  | { ok: false; kind: 'misaligned'; problems: string[]; candidate: CheckPass };
+  | { ok: false; kind: 'advisory' | 'unsupported'; problems: string[]; candidate: CheckPass };
 
 const FENCE = /^```(?:json)?\s*([\s\S]*?)\s*```$/;
 
@@ -140,6 +153,8 @@ const versionInputSchema = draftSchema
     life_forces: lifeForcesSchema,
     considered: consideredSchema,
     headline_leads: driverSchema,
+    // The optional note of the output template (guide: template field order).
+    note: z.string().trim().min(1).max(MAX_NOTE_CHARS).optional(),
   })
   .strict();
 
@@ -160,10 +175,10 @@ const modelDraftSchema = z
     audience: stringAssumptionSchema,
     platform: stringAssumptionSchema,
     brief: frozenBriefSchema,
-    questions: z.array(questionSchema).max(3),
+    questions: z.array(questionSchema).max(MAX_QUESTIONS),
     // Consultant duty 2: offer details, price and period the sources lack are
     // asked, never invented. They reach the member as plain questions.
-    open_questions: z.array(openQuestionSchema).max(3).optional(),
+    open_questions: z.array(openQuestionSchema).max(MAX_QUESTIONS).optional(),
     versions: z.array(versionInputSchema).length(3),
   })
   .strict();
@@ -193,7 +208,7 @@ const modelReviseSchema = z
       })
       .strict()
       .optional(),
-    questions: z.array(questionSchema).max(3).optional(),
+    questions: z.array(questionSchema).max(MAX_QUESTIONS).optional(),
   })
   .strict();
 
@@ -309,10 +324,9 @@ function fabProblems(points: readonly Fab[], requestText: string, brandText: str
   return out;
 }
 
-// The frozen brief: the proposition is one offer, the proof items and the
-// offer and period facts are copied from the sources, never improved.
+// The frozen brief: the proof items and the offer and period facts are copied from the sources, never improved.
 function briefProblems(brief: FrozenBrief, sourceText: string): string[] {
-  const out = propositionProblems(brief.proposition).map((p) => `brief: ${p}`);
+  const out: string[] = [];
   for (const item of brief.proof.items) {
     if (!isFragmentOf(item, sourceText)) out.push(`brief: the proof "${item}" is not a verbatim fragment of the sources`);
   }
@@ -342,14 +356,18 @@ export interface DraftSources {
   // The desire the independent judge read in each version's headline (0 =
   // none), in version order. Absent, S20's judged half has not run.
   headlineDesires?: readonly number[] | undefined;
+  // The scorer's verdict per version, in version order. Absent, the rubric and
+  // the claims judge have not run.
+  scores?: readonly VersionScore[] | undefined;
+  // The prohibited-claim pack the tenant's brand profile selects. Absent, the
+  // job has no pack and no pack check runs.
+  pack?: Pack | undefined;
 }
 
-// The angle labels and feeling phrases are member-visible: refuse a label
-// that holds internal vocabulary, and require the three labels to differ —
-// the versions differ in approach, not in wording.
-function labelProblems(versions: readonly { angle: string; feeling?: string | undefined }[]): string[] {
+// The vocabulary half of the label check: a label that holds internal
+// vocabulary is refused. (The labels differ in approach: see labelAdvice.)
+function labelVocabulary(versions: readonly { angle: string; feeling?: string | undefined }[]): string[] {
   const problems: string[] = [];
-  const seen = new Set<string>();
   versions.forEach((v, i) => {
     const labelled: [string, string | undefined][] = [
       ['angle', v.angle],
@@ -360,20 +378,100 @@ function labelProblems(versions: readonly { angle: string; feeling?: string | un
       const bad = memberTextProblem(text);
       if (bad) problems.push(`version ${i + 1}: the ${name} ${bad}`);
     }
-    const key = v.angle.trim().toLowerCase();
-    if (seen.has(key)) problems.push('the angle labels must differ — each version is a different approach');
-    seen.add(key);
   });
   return problems;
 }
 
-function questionProblems(questions: readonly Question[]): string[] {
+// The quality half of the label check (rows G2): the three labels differ and
+// the three versions take three different formulas and hooks.
+function labelAdvice(versions: readonly { angle: string; formula?: string; hook?: string }[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const v of versions) {
+    const key = v.angle.trim().toLowerCase();
+    if (seen.has(key)) out.push('the angle labels must differ — each version is a different approach');
+    seen.add(key);
+  }
+  const slots = versions.flatMap((v) => (v.formula === undefined || v.hook === undefined ? [] : [{ formula: v.formula, hook: v.hook }]));
+  if (slots.length === versions.length) out.push(...slotProblems(slots));
+  return [...new Set(out)];
+}
+
+function questionProblems(questions: readonly Question[], requireAudienceOptions = true): string[] {
   const out: string[] = [];
   for (const q of questions) {
     const bad = memberTextProblem(q.text);
     if (bad) out.push(`a question ${bad}`);
+    for (const o of q.options ?? []) {
+      const badOption = memberTextProblem(o);
+      if (badOption) out.push(`a question option ${badOption}`);
+    }
+    // Reply rule: audience options are proposed for this product, 3 to 4. The
+    // question carries them: a missing list is a shape fault (a revision that
+    // keeps the pending questions has them already).
+    if (q.field === 'audience') {
+      const n = q.options?.length;
+      if (n === undefined ? requireAudienceOptions : n < AUDIENCE_OPTIONS.min || n > AUDIENCE_OPTIONS.max) {
+        out.push(`the audience question needs ${AUDIENCE_OPTIONS.min} to ${AUDIENCE_OPTIONS.max} options, not ${n ?? 0}`);
+      }
+    }
   }
   return out;
+}
+
+// The prohibited-claim rows of the tenant's pack against the member-visible
+// copy of one version. A term the member did not write is an unsupported
+// claim; a term the member wrote that the law still refuses is a plain hint.
+function claimProblems(pack: Pack | undefined, text: string, memberText: string): { unsupported: string[]; hints: string[] } {
+  const seen = new Set<string>();
+  const unsupported: string[] = [];
+  const hints: string[] = [];
+  if (pack === undefined) return { unsupported, hints };
+  for (const h of claimHits(pack, text, memberText)) {
+    if (seen.has(h.term)) continue;
+    seen.add(h.term);
+    if (!h.memberWrote) unsupported.push(`"${h.term}" is a claim the sources do not hold (${h.law})`);
+    else if (!h.sourceAllowed) hints.push(claimHint(h));
+  }
+  return { unsupported, hints };
+}
+
+const claimHint = (h: ClaimHit): string => `"${h.term}" can break advertising rules (${h.law}). You may want to reword it.`;
+
+// Rows C1 and B1: a social or a brand post carries no price, discount or coupon.
+const PRICE_TALK = /\d\s*(?:%|％|元|塊|折)|折扣|優惠券|[$＄]\s*\d|\b(?:discount|coupon|sale|off)\b/iu;
+function priceTalkProblems(d: FieldLike, purpose: Purpose): string[] {
+  if (purpose === 'conversion') return [];
+  const fields: readonly (keyof FieldLike)[] = ['headline', 'sub', 'body', 'cta'];
+  const hit = fields.find((f) => PRICE_TALK.test(norm(d[f])));
+  return hit === undefined ? [] : [`the ${hit} mentions a price or a discount, which a ${purpose} post leaves out`];
+}
+
+// Rows S15, C2 and B3: the CTA starts with a verb of the purpose's CTA menu
+// (the CJK verbs of the guide rows; a Latin brief has none to compare).
+function ctaVerbProblems(d: FieldLike, purpose: Purpose, brief: string): string[] {
+  if (!isCjkBrief(brief)) return [];
+  const whole = norm(d.cta).trim();
+  let cta = whole;
+  for (const prefix of [...NINE.ctaPrefixes].sort((a, b) => b.length - a.length)) {
+    if (prefix !== '' && cta.startsWith(prefix)) {
+      cta = cta.slice(prefix.length);
+      break;
+    }
+  }
+  return NINE.ctaVerbs[purpose].some((v) => cta.startsWith(v) || whole.startsWith(v)) ? [] : [`the call to action does not start with an action that fits a ${purpose} post`];
+};
+
+const PROPOSITION_HINT = 'The main promise reads as more than one offer. You may want to keep it to one.';
+
+const capital = (s: string): string => `${s.charAt(0).toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? '' : '.'}`;
+
+// The hints of one version: the failed rows of the scorer in plain words (a
+// reason that holds internal vocabulary is dropped), the quality checks, then
+// the code hints.
+function versionHints(score: VersionScore | undefined, quality: readonly string[], code: readonly string[]): string[] {
+  const rows = [...(score?.failed ?? []), ...quality.map(capital)].filter((r) => memberTextProblem(r) === undefined);
+  return [...new Set([...rows, ...code])].slice(0, 12);
 }
 
 export function checkDraft(raw: string, sources: DraftSources): CheckResult {
@@ -391,12 +489,24 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     audience: parsed.audience,
     platform: parsed.platform,
   };
-  // An offer or period the member gave needs no question.
-  const open = (parsed.open_questions ?? []).filter((q) => !(q.field === 'offer' && parsed.brief.offer.given) && !(q.field === 'period' && parsed.brief.period.given));
+  const purpose = assumptions.purpose.value;
+  // The copy-checklist rows of this purpose own the code checks that run.
+  const active = activeChecks(purpose);
+  const on = (c: CodeCheck): boolean => active.has(c);
+  // An offer, a period or a proof the member gave needs no question.
+  const open = (parsed.open_questions ?? []).filter(
+    (q) => !(q.field === 'offer' && parsed.brief.offer.given) && !(q.field === 'period' && parsed.brief.period.given) && !(q.field === 'proof' && parsed.brief.proof.given),
+  );
   const questions = normalizeQuestions([...parsed.questions, ...open], assumptions);
-  const problems = [...labelProblems(parsed.versions), ...questionProblems(questions)];
+  const problems: string[] = [];
+  const advice: string[] = [];
   const own = `${sources.brief}\n${sources.brandText}`;
-  problems.push(...briefProblems(parsed.brief, own), ...slotProblems(parsed.versions));
+  if (on('vocabulary')) problems.push(...labelVocabulary(parsed.versions), ...questionProblems(questions));
+  if (on('brief')) problems.push(...briefProblems(parsed.brief, own));
+  // S5 is one advisory path: the repair names it, and a draft that keeps it ships with a plain hint.
+  const propositionAdvice = on('proposition') ? propositionProblems(parsed.brief.proposition).map((p) => `brief: ${p}`) : [];
+  advice.push(...propositionAdvice);
+  if (on('labels')) advice.push(...labelAdvice(parsed.versions));
   const shown: [string, string][] = [
     ['audience', assumptions.audience.value],
     ['platform', assumptions.platform.value],
@@ -406,36 +516,74 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     if (bad) problems.push(`the ${name} assumption ${bad}`);
   }
   const drafts = parsed.versions.map((v) => ({ ...v, selling_points: v.selling_points.map(sellingPointText) }));
+  const quality: string[][] = drafts.map(() => []);
+  const facts: string[] = [];
   parsed.versions.forEach((v, i) => {
     const d = drafts[i];
     if (d === undefined) return;
-    const bad = copyTextProblem(draftText(d), own);
+    const bad = copyTextProblem([draftText(d), d.note ?? ''].join('\n'), own);
     if (bad) problems.push(`version ${i + 1}: the copy ${bad}`);
-    for (const x of driverProblems(v)) problems.push(`version ${i + 1}: ${x}`);
-    for (const x of fabProblems(v.selling_points, sources.brief, sources.brandText)) problems.push(`version ${i + 1}: ${x}`);
-    for (const x of fieldRuleProblems(d, assumptions.purpose.value, sources.brief)) problems.push(`version ${i + 1}: ${x}`);
+    if (on('shape')) for (const x of driverProblems(v)) problems.push(`version ${i + 1}: ${x}`);
+    if (on('quote')) for (const x of fabProblems(v.selling_points, sources.brief, sources.brandText)) problems.push(`version ${i + 1}: ${x}`);
+    if (on('note') && d.note !== undefined && !(FIELD_RULES.notePattern.test(norm(d.note)) && isFragmentOf(d.note, own))) {
+      facts.push(`version ${i + 1}: the note is not a booking path, map link, URL or phone number the sources hold`);
+    }
+    const q = quality[i];
+    if (on('fields')) q?.push(...fieldRuleProblems(d, purpose, sources.brief));
+    if (on('ctaVerb')) q?.push(...ctaVerbProblems(d, purpose, sources.brief));
+    if (on('priceTalk')) q?.push(...priceTalkProblems(d, purpose));
   });
   const briefText = [parsed.brief.proposition.value, parsed.brief.offer.value, parsed.brief.period.value].join('\n');
-  const memberText = [briefText, ...drafts.map((d) => `${draftText(d)}\n${d.angle}\n${d.feeling ?? ''}`)].join('\n');
-  const facts = factProblems(memberText, `${sources.brief}\n${sources.brandText}`, 'neither the brief nor the brand text');
+  const memberText = [briefText, ...drafts.map((d) => `${draftText(d)}\n${d.note ?? ''}\n${d.angle}\n${d.feeling ?? ''}`)].join('\n');
+  if (on('facts')) facts.push(...factProblems(memberText, own, 'neither the brief nor the brand text'));
+  const pack = on('pack') ? sources.pack : undefined;
+  const codeHints: string[][] = drafts.map((d, i) => {
+    const c = claimProblems(pack, `${draftText(d)}\n${d.note ?? ''}\n${d.angle}\n${d.feeling ?? ''}`, own);
+    facts.push(...c.unsupported.map((u) => `version ${i + 1}: ${u}`));
+    return c.hints;
+  });
   // A vocabulary or shape problem is a bad output, not a dishonest draft —
   // 'unreadable' names it; the problems still list any fact issue beside it.
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
   const versions: CopyVersion[] = drafts.map(
-    ({ life_forces: _life, considered: _considered, headline_leads: _leads, hook: _hook, formula: _formula, ...v }) => v,
+    ({ life_forces: _life, considered: _considered, headline_leads: _leads, hook: _hook, formula: _formula, ...v }, i) => {
+      const hints = versionHints(sources.scores?.[i], quality[i] ?? [], [...(codeHints[i] ?? []), ...(propositionAdvice.length > 0 ? [PROPOSITION_HINT] : [])]);
+      return hints.length === 0 ? v : { ...v, hints };
+    },
   );
   const strategies: InternalStrategy[] = parsed.versions.map((v) => ({
-    frame: FRAME_OF[assumptions.purpose.value],
+    frame: FRAME_OF[purpose],
     life_forces: v.life_forces,
     hook: v.hook,
     formula: v.formula,
   }));
-  const pass: CheckPass = { ok: true, versions, assumptions, questions, strategies, brief: parsed.brief };
+  const unsupported = (sources.scores ?? []).flatMap((s, i) => (s.unsupported ? [i] : []));
+  const pass: CheckPass = {
+    ok: true,
+    versions,
+    assumptions,
+    questions: withMenuOptions(questions, purpose),
+    strategies,
+    brief: parsed.brief,
+    unsupported,
+    rows: ranRows(purpose, sources.scores !== undefined),
+  };
   const judged = sources.headlineDesires;
   const s20 = judged === undefined ? [] : desireProblems(parsed.versions.map((v) => v.life_forces[0] ?? 0), judged);
-  if (s20.length > 0) return { ok: false, kind: 'misaligned', problems: s20, candidate: pass };
+  const claims = unsupported.map((i) => `version ${i + 1}: ${sources.scores?.[i]?.claimsReason ?? 'a claim the sources do not hold'}`);
+  const advisory = [...advice, ...quality.flatMap((q, i) => q.map((p) => `version ${i + 1}: ${p}`)), ...s20];
+  if (claims.length > 0) return { ok: false, kind: 'unsupported', problems: [...claims, ...advisory], candidate: pass };
+  if (advisory.length > 0) return { ok: false, kind: 'advisory', problems: advisory, candidate: pass };
   return pass;
+}
+
+// The checklist rows of a purpose that ran: every row with a code check, and
+// every judge row when the scorer ran.
+function ranRows(purpose: Purpose, judged: boolean): string[] {
+  return checklistFor(purpose)
+    .filter((r) => r.code.length > 0 || (judged && r.judge !== undefined))
+    .map((r) => r.id);
 }
 
 // A rule problem names its field first ("the headline ..."). A revision is
@@ -444,6 +592,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
 function changedFieldProblems(problems: string[], written: ReadonlySet<string>): string[] {
   return problems.filter((p) => {
     if (p.startsWith('the body holds')) return written.has('body') || written.has('cta');
+    if (p.startsWith('the call to action')) return written.has('cta');
     return [...written].some((f) => p.startsWith(`the ${f} `));
   });
 }
@@ -469,6 +618,10 @@ export interface ReviseSources {
   givenPurpose?: Purpose | undefined;
   // The desire the independent judge read in the revised headline (0 = none).
   headlineDesire?: number | undefined;
+  // The scorer's verdict on the revised version.
+  score?: VersionScore | undefined;
+  // The prohibited-claim pack the tenant's brand profile selects, if any.
+  pack?: Pack | undefined;
 }
 
 export function checkRevision(raw: string, sources: ReviseSources): CheckResult {
@@ -506,8 +659,11 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
     audience: sources.lockedFields.has('audience') ? base.audience : (patched.audience ?? base.audience),
     platform: sources.lockedFields.has('platform') ? base.platform : (patched.platform ?? base.platform),
   };
+  const purpose = assumptions.purpose.value;
+  const active = activeChecks(purpose);
+  const on = (c: CodeCheck): boolean => active.has(c);
   const questions = normalizeQuestions(patch.questions ?? sources.questions, assumptions);
-  const problems = [...labelProblems([version]), ...questionProblems(questions)];
+  const problems = [...labelVocabulary([version]), ...questionProblems(questions, patch.questions !== undefined)];
   const own = [sources.brief, sources.brandText, sources.comment, draftText(sources.previous), ...Object.values(sources.replacements)]
     .flat()
     .join('\n');
@@ -526,7 +682,14 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   if (patchedPoints !== undefined) problems.push(...fabProblems(patchedPoints, `${sources.brief}\n${sources.comment}`, sources.brandText));
   const replaced = new Set(Object.keys(sources.replacements));
   const written = new Set(Object.keys(patchedText).filter((f) => !replaced.has(f)));
-  problems.push(...changedFieldProblems(fieldRuleProblems(draft, assumptions.purpose.value, sources.brief), written));
+  const quality = changedFieldProblems(
+    [
+      ...(on('fields') ? fieldRuleProblems(draft, purpose, sources.brief) : []),
+      ...(on('ctaVerb') ? ctaVerbProblems(draft, purpose, sources.brief) : []),
+      ...(on('priceTalk') ? priceTalkProblems(draft, purpose) : []),
+    ],
+    written,
+  );
   if (patch.life_forces !== undefined) {
     for (const d of driverProblems({
       life_forces: patch.life_forces,
@@ -545,19 +708,25 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   const memberText = [draftText(draft), version.angle, version.feeling].filter((s): s is string => s !== undefined).join('\n');
   const source = `${sources.brief}\n${sources.brandText}\n${sources.comment}\n${previousText}`;
   const facts = factProblems(memberText, source, 'none of the brief, the brand text, the comment or the previous draft');
+  const claimed = claimProblems(on('pack') ? sources.pack : undefined, `${memberText}`, source);
+  facts.push(...claimed.unsupported);
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
+  const lead = patch.life_forces?.[0];
+  const hints = versionHints(sources.score, quality, claimed.hints);
+  const unsupported = sources.score?.unsupported === true ? [0] : [];
   const pass: CheckPass = {
     ok: true,
-    versions: [version],
+    versions: [hints.length === 0 ? version : { ...version, hints }],
     assumptions,
-    questions,
-    strategies: [{ frame: FRAME_OF[assumptions.purpose.value], life_forces: patch.life_forces ?? [] }],
+    questions: withMenuOptions(questions, purpose),
+    strategies: [{ frame: FRAME_OF[purpose], life_forces: patch.life_forces ?? [] }],
+    unsupported,
+    rows: ranRows(purpose, sources.score !== undefined),
   };
-  const lead = patch.life_forces?.[0];
-  if (lead !== undefined && sources.headlineDesire !== undefined) {
-    const s20 = desireProblems([lead], [sources.headlineDesire]);
-    if (s20.length > 0) return { ok: false, kind: 'misaligned', problems: s20, candidate: pass };
-  }
+  const s20 = lead === undefined || sources.headlineDesire === undefined ? [] : desireProblems([lead], [sources.headlineDesire]);
+  const advisory = [...quality, ...s20];
+  if (sources.score?.unsupported === true) return { ok: false, kind: 'unsupported', problems: [sources.score.claimsReason, ...advisory], candidate: pass };
+  if (advisory.length > 0) return { ok: false, kind: 'advisory', problems: advisory, candidate: pass };
   return pass;
 }

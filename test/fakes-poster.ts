@@ -3,8 +3,12 @@
 // route, method, auth header, and a closed set of body fields with their
 // types. A request the real API would answer with 400 gets a 400 here, so a
 // wrong shape in the adapter fails a test instead of passing through.
-import type { Provider } from '../src/poster/contract.js';
+import type { Provider, Purpose } from '../src/poster/contract.js';
 import { JUDGE_SYSTEM_PROMPT } from '../src/poster/judge.js';
+import { PACK_FIELDS, RUBRIC_ROW_IDS } from '../src/poster/guide/checks.js';
+import { SCORE_SYSTEM_PROMPT } from '../src/poster/score.js';
+import { LOCALIZE_SYSTEM_PROMPT } from '../src/poster/localize.js';
+import { scorerRowsFor } from '../src/poster/guide/copychecks.js';
 
 export interface FakeCall {
   provider: Provider;
@@ -29,6 +33,28 @@ export interface FakeProviderOptions {
   // Judge calls are recorded here, not in `calls`, so a test counts the
   // writer's calls and the judge's calls apart.
   judgeCalls?: FakeCall[];
+  // The rubric scorer and claims judge call (its own system prompt) is
+  // answered here and recorded in `scoreCalls`, never in `calls`. It gets the
+  // version count and the prompt and returns one score object per version. The
+  // default is a scorer that passes every row and finds every claim supported.
+  score?: (count: number, prompt: string) => unknown[];
+  scoreCalls?: FakeCall[];
+  // The translation call for the guide lines of a brief in another language
+  // (its own system prompt) gets the numbered lines and returns one string per
+  // line. The default echoes them. Calls are recorded in `localizeCalls`.
+  localize?: (lines: string[], prompt: string) => string[];
+  localizeCalls?: FakeCall[];
+}
+
+// A score object in the shape the scorer prompt asks for.
+export function passingScore(overrides: { failRows?: string[]; unsupported?: boolean; purpose?: Purpose } = {}): unknown {
+  const row = (id: string): unknown => ({ pass: !(overrides.failRows ?? []).includes(id), reason: (overrides.failRows ?? []).includes(id) ? 'this part can be stronger' : 'fine' });
+  return {
+    rows: Object.fromEntries(RUBRIC_ROW_IDS.map((id) => [id, row(id)])),
+    pack: Object.fromEntries(PACK_FIELDS.map((f) => [f, row(f)])),
+    checks: Object.fromEntries(scorerRowsFor(overrides.purpose ?? 'conversion').map((r) => [r.id, row(r.id)])),
+    claims: { unsupported: overrides.unsupported ?? false, reason: overrides.unsupported === true ? 'a deadline the sources do not hold' : 'every claim is in the sources' },
+  };
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -161,7 +187,9 @@ export function fakeProviderFetch(options: FakeProviderOptions, model: string): 
       early = undefined;
     }
     const judging = systemOf(options.provider, early) === JUDGE_SYSTEM_PROMPT;
-    (judging ? (options.judgeCalls ?? []) : options.calls).push({ provider: options.provider, url: url.href, headers, body: bodyText });
+    const scoring = systemOf(options.provider, early) === SCORE_SYSTEM_PROMPT;
+    const localizing = systemOf(options.provider, early) === LOCALIZE_SYSTEM_PROMPT;
+    (localizing ? (options.localizeCalls ?? []) : scoring ? (options.scoreCalls ?? []) : judging ? (options.judgeCalls ?? []) : options.calls).push({ provider: options.provider, url: url.href, headers, body: bodyText });
     const reply = (status: number, payload: unknown): Response =>
       new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } });
     if (init?.method !== 'POST') return reply(405, { error: 'method' });
@@ -195,7 +223,15 @@ export function fakeProviderFetch(options: FakeProviderOptions, model: string): 
           );
     if (problem) return reply(400, { error: { message: problem } });
     let text: string;
-    if (judging) {
+    if (scoring) {
+      const prompt = userOf(options.provider, body);
+      const count = [...prompt.matchAll(/^<version index="\d+">$/gm)].length;
+      const purpose = (/^purpose: (\w+)$/m.exec(prompt)?.[1] ?? 'conversion') as Purpose;
+      text = JSON.stringify({ scores: options.score?.(count, prompt) ?? Array.from({ length: count }, () => passingScore({ purpose })) });
+    } else if (localizing) {
+      const lines = [...userOf(options.provider, body).matchAll(/^\d+\. (.*)$/gm)].map((m) => m[1] ?? '');
+      text = JSON.stringify({ lines: options.localize?.(lines, userOf(options.provider, body)) ?? lines });
+    } else if (judging) {
       const headlines = [...userOf(options.provider, body).matchAll(/^\d+\. (.*)$/gm)].map((m) => m[1] ?? '');
       const desires = options.judge?.(headlines) ?? leadsOf(lastWriter);
       text = JSON.stringify({ judgments: headlines.map((_, i) => ({ index: i + 1, desire: desires[i] ?? 0 })) });

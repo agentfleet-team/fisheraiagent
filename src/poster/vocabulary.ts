@@ -1,5 +1,7 @@
 import { FRAME_IDS } from './copyprompt.js';
 import { BLIND_SPOTS } from './guide/blindspots.js';
+import { RUBRIC_ROW_IDS } from './guide/checks.js';
+import { COPY_CHECKLIST } from './guide/copychecks.js';
 import { HOOKS, VARIANT_FORMULAS } from './guide/expert.js';
 import { FRAME_LIBRARY } from './guide/frames.js';
 import { LIFE_FORCE_8 } from './guide/lf8.js';
@@ -46,6 +48,10 @@ export const INTERNAL_TERMS: readonly string[] = [
       ...HOOKS.flatMap((h) => hookTerms(h.toLowerCase())),
       ...VARIANT_FORMULAS.map((f) => f.toLowerCase()),
       ...RUBRIC_TERMS,
+      // The rubric row ids of the guide (2.11) and the scorer's rows are internal.
+      ...RUBRIC_ROW_IDS,
+      // The checklist row ids (S5, K1, B1 ...) of the loaded copy checklist are internal too.
+      ...COPY_CHECKLIST.map((r) => r.id),
     ].map((t) => t.trim()),
   ),
 ].sort((a, b) => b.length - a.length);
@@ -57,6 +63,13 @@ const escape = (t: string): string =>
 // not rows: the numbers are an internal record.
 const CODE_PATTERNS = ['lf\\s*-?\\s*\\d', 'life\\s*force\\s*-?\\s*(?:\\d|eight)'];
 
+// A term is a whole word at its edges. A Latin or digit edge is bounded by
+// Latin letters and digits only, so a code written beside CJK text
+// ("請補上3.aida的段落") is found; any other edge is bounded by any letter or digit.
+const edgeIsAscii = (c: string | undefined): boolean => c !== undefined && /[A-Za-z0-9]/.test(c);
+const before = (term: string): string => (edgeIsAscii(term.at(0)) ? '(?<![A-Za-z0-9])' : '(?<![\\p{L}\\p{N}])');
+const after = (term: string): string => (edgeIsAscii(term.at(-1)) ? '(?![A-Za-z0-9])' : '(?![\\p{L}\\p{N}])');
+
 // An explicit framework label followed by a loaded hook code or label. The
 // labels are the framework names; the codes come from the data. A plain word
 // that equals a code ("Curiosity") is not a label.
@@ -65,7 +78,9 @@ const labelCodes = [...HOOKS, ...VARIANT_FORMULAS, ...FRAME_IDS, ...FRAME_LIBRAR
   .map((c) => c.toLowerCase().trim())
   .filter((c) => c !== '')
   .sort((a, b) => b.length - a.length);
-export const LABEL_SOURCE = `(?<![\\p{L}\\p{N}])(?:${LABEL_WORDS.join('|')})\\s*[:：=\\-–]\\s*(?:${labelCodes.map(escape).join('|')})(?![\\p{L}\\p{N}])`;
+export const LABEL_SOURCE = `(?<![A-Za-z0-9])(?:${LABEL_WORDS.join('|')})\\s*[:：=\\-–]\\s*(?:${labelCodes.map((c) => `${escape(c)}${after(c)}`).join('|')})`;
 
-export const INTERNAL_TERM_SOURCE = `(?<![\\p{L}\\p{N}])(?:${[...INTERNAL_TERMS.map(escape), ...CODE_PATTERNS].join('|')})(?![\\p{L}\\p{N}])|${LABEL_SOURCE}`;
+const termSource = (t: string): string => `${before(t)}${escape(t)}${after(t)}`;
+const ASCII_BOUND = (source: string): string => `(?<![A-Za-z0-9])${source}(?![A-Za-z0-9])`;
+export const INTERNAL_TERM_SOURCE = `${[...INTERNAL_TERMS.map(termSource), ...CODE_PATTERNS.map(ASCII_BOUND)].join('|')}|${LABEL_SOURCE}`;
 export const internalTermPattern = (flags = 'iu'): RegExp => new RegExp(INTERNAL_TERM_SOURCE, flags);
