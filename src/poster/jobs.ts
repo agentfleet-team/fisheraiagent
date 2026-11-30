@@ -264,6 +264,16 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
       logLine(ctx.sink, 'node_end', { ...fields, mismatches: problems.length, ms: ctx.now() - checkStart });
       return { ...(wasUnchecked ? { unchecked: true } : {}), versions: kept.map(({ v }) => v), assumptions: c.assumptions, questions: c.questions, strategies: kept.flatMap(({ i }) => c.strategies[i] ?? []), brief: c.brief };
     };
+    // A readable unsupported verdict sticks to the same copy: when the repair
+    // returns a version word for word as the one already withheld and this
+    // score was unreadable, that version stays withheld.
+    if (unchecked && standing !== undefined && (checked.ok || (checked.kind === 'advisory'))) {
+      const pass: CheckPass = checked.ok ? checked : checked.candidate;
+      const copyOf = (v: CopyVersion): string => JSON.stringify([v.headline, v.sub, v.body, v.cta]);
+      const blocked = new Set(standing.candidate.unsupported.map((j) => standing?.candidate.versions[j]).filter((v): v is CopyVersion => v !== undefined).map(copyOf));
+      const carried = pass.versions.flatMap((v, i) => (blocked.has(copyOf(v)) ? [i] : []));
+      if (carried.length > 0) return stand({ ...pass, unsupported: [...new Set([...pass.unsupported, ...carried])] }, checked.ok ? [] : checked.problems, true);
+    }
     // A shape-valid, grounded draft with only hints ships after one writer call.
     if (!checked.ok && checked.kind === 'advisory') return stand(checked.candidate, checked.problems, unchecked);
     if (!checked.ok && checked.kind === 'unsupported') {
@@ -542,6 +552,8 @@ async function resultOf(made: Made, request: CopyJobRequest, model: CopyModel, c
     const translated = await localizeLines(model, request.brief, flatten(guide));
     logLine(ctx.sink, translated === undefined ? 'node_fail' : 'node_end', translated === undefined ? { ...logged, code: 'bad_model_output', ms: ctx.now() - t0 } : { ...logged, ms: ctx.now() - t0 });
     lines = translated === undefined ? undefined : rebuild(guide, translated);
+    // The plain unchecked line is required: it stays in English when the translation fails.
+    if (lines === undefined && made.unchecked === true && !revising) base.reminders = { title: NOTES_TITLE, items: [UNCHECKED_LINE_EN] };
   }
   if (lines === undefined) return base;
   base.assumptions_line = lines.assumptions;

@@ -15,7 +15,7 @@ const KEY = 'SEED-GEMINI-KEY-scorer197';
 const RAW = JSON.stringify(GOLDEN.model_output);
 const LINE = 'Some facts could not be checked automatically; please confirm prices, dates and claims.';
 
-async function run(scoreText: (call: number) => string | undefined, score?: (count: number) => unknown[]) {
+async function run(scoreText: (call: number) => string | undefined, score?: (count: number) => unknown[], more: { texts?: string[]; localize?: (lines: string[]) => string[] } = {}) {
   const calls: FakeCall[] = [];
   const scoreCalls: FakeCall[] = [];
   const lines: string[] = [];
@@ -26,7 +26,7 @@ async function run(scoreText: (call: number) => string | undefined, score?: (cou
         provider,
         apiKey,
         model: 'gem-model',
-        fetchImpl: fakeProviderFetch({ provider: 'gemini', apiKey: KEY, texts: [RAW], calls, scoreCalls, scoreText, ...(score === undefined ? {} : { score }) }, 'gem-model'),
+        fetchImpl: fakeProviderFetch({ provider: 'gemini', apiKey: KEY, texts: more.texts ?? [RAW], calls, scoreCalls, scoreText, ...(more.localize === undefined ? {} : { localize: more.localize }), ...(score === undefined ? {} : { score }) }, 'gem-model'),
       }),
   });
   const out = store.submit('m', { brief: GOLDEN.brief, brand_text: GOLDEN.brand_text, provider: 'gemini', purpose: GOLDEN.purpose }, KEY);
@@ -87,4 +87,29 @@ test('parseScoresOrFault names the class of each failure', () => {
   assert.equal(parseScoresOrFault('{"scores":[{}]}', 1, 'conversion'), 'wrong_shape');
   assert.equal(parseScoresOrFault('{"other":1}', 1, 'conversion'), 'wrong_shape');
   assert.ok(Array.isArray(parseScoresOrFault(JSON.stringify({ scores: [passingScore()] }), 1, 'conversion')));
+});
+
+test('the English unchecked line survives an unreadable translation response', async () => {
+  const r = await run(() => 'not json at all', undefined, { localize: () => [] });
+  assert.equal(r.view?.status, 'done', JSON.stringify(r.view?.error));
+  assert.equal(r.view?.result?.versions.length, 3);
+  assert.equal(r.view?.result?.reminders?.items.filter((i) => i === LINE).length, 1);
+});
+
+test('a repair that returns the same copy keeps the earlier unsupported verdict when its score is unreadable', async () => {
+  const r = await run((n) => (n === 0 ? undefined : 'not json at all'), (count) => Array.from({ length: count }, (_, i) => passingScore({ unsupported: i === 0 })), { texts: [RAW, RAW] });
+  assert.equal(r.calls.length, 2);
+  assert.equal(r.scoreCalls.length, 3);
+  assert.equal(r.view?.status, 'done', JSON.stringify(r.view?.error));
+  assert.equal(r.view?.result?.versions.length, 2);
+});
+
+test('an empty scorer reply is retried once and logged with a parse class', async () => {
+  const r = await run(() => '');
+  assert.equal(r.view?.status, 'done', JSON.stringify(r.view?.error));
+  assert.equal(r.scoreCalls.length, 2);
+  assert.equal(r.scoreCalls[0]?.body, r.scoreCalls[1]?.body);
+  assert.equal(r.view?.result?.versions.length, 3);
+  assert.equal(r.view?.result?.reminders?.items.filter((i) => i === LINE).length, 1);
+  assert.deepEqual(r.lines.filter((l) => l.event === 'node_fail' && l.node === 'score').map((l) => l.reason), ['not_json', 'not_json']);
 });
