@@ -40,7 +40,7 @@ import {
 } from '../src/poster/guide/checks.js';
 import { COPY_CHECKLIST, activeChecks, checklistFor, scorerRowsFor } from '../src/poster/guide/copychecks.js';
 import { LOCALIZE_SYSTEM_PROMPT } from '../src/poster/localize.js';
-import { expertSection } from '../src/poster/guide/expert.js';
+import { expertSection, isCjkBrief } from '../src/poster/guide/expert.js';
 import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE } from '../src/poster/prompt.js';
@@ -277,6 +277,63 @@ test('menus: a Chinese brief shows plain Chinese options and a number resolves t
   const en = withMenuOptions(asked, 'social', 'en');
   assert.equal(parseComment('3: 1', en).openAnswers.get('action'), 'save');
   assert.equal(applyAnswers(ASSUMED, parseComment('1: 3', en).answers).purpose.value, 'brand');
+});
+
+// A draft that asks one question: a CJK brief gets CJK copy, and the platform
+// assumption is left open so the question stays on the page.
+const ZH_MENU_HEADLINES = ['冬季茶罐暖心上市', '一罐好茶陪你過冬', '送禮就選這罐冬茶'];
+const ZH_MENU_SUBS = ['手作茶罐一口暖意送給想念的人', '冬天的早晨需要一杯熱茶陪伴', '送給家人朋友溫暖的心意一份'];
+function menuCheck(brief: string, question: Record<string, unknown>) {
+  const sample = structuredClone(GOLDEN.model_output);
+  sample.platform.given = false;
+  sample.questions = [question];
+  for (const version of sample.versions) {
+    for (const point of version.selling_points) {
+      if (point.source === 'REQUEST') point.source = 'BRAND';
+    }
+  }
+  if (isCjkBrief(brief)) {
+    sample.brief.proposition = { value: '冬季茶罐適合送禮', given: false };
+    sample.versions = sample.versions.map((version: Record<string, unknown>, i: number) => ({
+      ...version,
+      headline: ZH_MENU_HEADLINES[i],
+      sub: ZH_MENU_SUBS[i],
+      body: '清晨沖一杯，香氣慢慢散開。',
+      cta: '來店挑選',
+      selling_points: [],
+    }));
+  }
+  return checkDraft(JSON.stringify(sample), {
+    brief,
+    brandText: `${GOLDEN.brand_text} 12 tea bags in each tin.`,
+    givenPurpose: 'conversion',
+  });
+}
+
+test('menus: a Chinese brief that names platforms in English gets Chinese labels on the plain options', () => {
+  const result = menuCheck('請幫我做一張冬季茶罐海報，放在 Instagram 和 Google Business Profile。', {
+    field: 'platform',
+    text: '要在哪裡使用？',
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.ok ? [] : result.problems));
+  if (!result.ok) return;
+  const choices = result.questions[0]?.options ?? [];
+  assert.ok(choices.includes('Instagram'));
+  assert.equal(choices.filter((choice) => /\p{Script=Han}/u.test(choice)).length, 2, JSON.stringify(choices));
+});
+
+test('menus: raw purpose codes in model-provided option labels are refused on every field the member reads as written', () => {
+  for (const field of ['offer', 'price', 'period']) {
+    const question = { field, text: 'Which option?' };
+    const clean = menuCheck(GOLDEN.brief, { ...question, options: ['First idea', 'Second idea', 'Third idea'] });
+    assert.equal(clean.ok, true, field);
+    for (const code of ['conversion', 'social', 'brand spirit']) {
+      const seeded = menuCheck(GOLDEN.brief, { ...question, options: [code, 'Second idea', 'Third idea'] });
+      assert.equal(seeded.ok, false, `${field}: ${code}`);
+      if (seeded.ok) continue;
+      assert.match(seeded.problems.join('\n'), /internal option code/, `${field}: ${code}`);
+    }
+  }
 });
 
 // --- 2.12 notes and suggestions ------------------------------------------------

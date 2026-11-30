@@ -15,9 +15,9 @@ import {
 } from './contract.js';
 import { z } from 'zod';
 import { FRAME_OF, type FrameId } from './copyprompt.js';
-import { FAB_SOURCES, FIELD_RULES, HOOKS, MAX_FAB, NINE, VARIANT_FORMULAS, fieldRuleProblems, isCjkBrief, isFragmentOf, propositionProblems, type FieldLike } from './guide/expert.js';
+import { FAB_SOURCES, FIELD_RULES, HOOKS, MAX_FAB, NINE, VARIANT_FORMULAS, fieldRuleProblems, hasCjkChar, isCjkBrief, isFragmentOf, propositionProblems, type FieldLike } from './guide/expert.js';
 import { desireProblems } from './judge.js';
-import type { MemberLanguage } from './guide/menulabels.js';
+import { MENU_FIELDS, type MemberLanguage } from './guide/menulabels.js';
 import { AUDIENCE_OPTIONS, MAX_QUESTIONS, claimHits, normalizeQuestions, withMenuOptions, type ClaimHit, type Pack } from './guide/checks.js';
 import { activeChecks, checklistFor, type CodeCheck } from './guide/copychecks.js';
 import type { VersionScore } from './score.js';
@@ -233,8 +233,10 @@ export function parseRevision(raw: string): ModelRevision | undefined {
   return parseJson(raw, modelReviseSchema);
 }
 
-// The language the member reads the menu choices in: the language of the brief.
-const memberLanguage = (brief: string): MemberLanguage => (isCjkBrief(brief) ? 'zh' : 'en');
+// The language the member reads the menu choices in: a brief that holds one
+// CJK character is Chinese; Latin names in it (a platform's own name) never
+// tip it.
+const memberLanguage = (brief: string): MemberLanguage => (hasCjkChar(brief) ? 'zh' : 'en');
 
 const norm = (s: string): string => s.normalize('NFKC');
 
@@ -433,7 +435,10 @@ export function questionProblems(questions: readonly Question[], requireAudience
     for (const o of q.options ?? []) {
       const badOption = memberTextProblem(o);
       if (badOption) out.push(`a question option ${badOption}`);
-      const rawOption = q.field === 'audience' ? optionLabelProblem(o) : undefined;
+      // A menu field's choices come from the guide labels (withMenuOptions);
+      // the check covers the option lists the model wrote that reach the
+      // member as written (audience, offer, price, period).
+      const rawOption = MENU_FIELDS.includes(q.field) ? undefined : optionLabelProblem(o);
       if (rawOption) out.push(`a question option ${rawOption}`);
     }
     // Reply rule: audience options are proposed for this product, 3 to 4. The
