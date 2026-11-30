@@ -36,7 +36,8 @@
     },
     {
       "field": "audience",
-      "text": "Who is this poster for?"
+      "text": "Who is this poster for?",
+      "options": ["Home cooks", "Gift buyers", "Local café owners"]
     },
     {
       "field": "platform",

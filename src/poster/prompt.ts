@@ -1,5 +1,7 @@
 import { COPY_GUIDE_BLOCK } from './copyprompt.js';
 import { MAX_FAB } from './guide/expert.js';
+import { MAX_QUESTIONS } from './guide/checks.js';
+import { OPEN_FIELDS } from './contract.js';
 import type { Assumptions, BrandProfile, CopyRequest, ReviseRequest } from './contract.js';
 
 export const SYSTEM_PROMPT = [
@@ -11,15 +13,15 @@ export const SYSTEM_PROMPT = [
   COPY_GUIDE_BLOCK,
   'Write three versions. They must differ in approach, not in wording, and each gets its own plain "angle" label.',
   'Assumptions: the job has a purpose, an audience and a platform. Mark a field given=true only when the member stated it — the purpose in this request, the audience or the platform in the BRIEF or the BRAND TEXT. Otherwise infer a sensible value and mark given=false.',
-  'Questions: for each field marked given=false write one short question the member can answer, as "questions" entries with "field" and "text", at most three. Ask nothing about a given field.',
+  `Questions: for each field marked given=false write one short question the member can answer, as "questions" entries with "field" and "text", at most ${MAX_QUESTIONS}. Ask nothing about a given field.`,
   'Reply with one JSON object and nothing else, with exactly these keys:',
   '"purpose" ({"value": "conversion"|"social"|"brand", "given": boolean}),',
   '"audience" ({"value": string, "given": boolean}),',
   '"platform" ({"value": string, "given": boolean}),',
   '"brief" ({"proposition": {"value": string, "given": boolean}, "offer": {"value": string, "given": boolean}, "period": {"value": string, "given": boolean}, "proof": {"items": array of strings, "given": boolean}}),',
-  '"questions" (array of {"field": "purpose"|"audience"|"platform", "text": string}; empty when every field is given),',
-  '"open_questions" (optional array of {"field": "offer"|"price"|"period", "text": string}; the offer details, price or period the sources lack; with "questions" at most three),',
-  `"versions" (array of exactly 3 objects): each "headline" (string), "sub" (string), "body" (string), "selling_points" (array of 0 to ${MAX_FAB} objects {"feature": string, "benefit": string, "source": "REQUEST"|"BRAND", "quote": string}), "cta" (string), "angle" (string), "feeling" (string), "hook" (one of the hook menu; the three differ), "formula" (one of the variant formulas; the three differ), "life_forces" (array of 1 or 2 driver numbers), "considered" (array of the 3 driver numbers you weighed; every number in "life_forces" comes from it), "headline_leads" (the driver number the headline leads with; it equals the first number in "life_forces").`,
+  '"questions" (array of {"field": "purpose"|"audience"|"platform", "text": string, "options": optional array of short strings}; empty when every field is given; an audience question always carries 3 to 4 options proposed for this product),',
+  `"open_questions" (optional array of {"field": ${OPEN_FIELDS.map((f) => `"${f}"`).join('|')}, "text": string}; the action, offer details, price, period or proof the sources lack; with "questions" at most ${MAX_QUESTIONS}),`,
+  `"versions" (array of exactly 3 objects): each "headline" (string), "sub" (string), "body" (string), "selling_points" (array of 0 to ${MAX_FAB} objects {"feature": string, "benefit": string, "source": "REQUEST"|"BRAND", "quote": string}), "cta" (string), "angle" (string), "feeling" (string), "hook" (one of the hook menu; the three differ), "formula" (one of the variant formulas; the three differ), "life_forces" (array of 1 or 2 driver numbers), "considered" (array of the 3 driver numbers you weighed; every number in "life_forces" comes from it), "headline_leads" (the driver number the headline leads with; it equals the first number in "life_forces"), and optional "note" (only a booking path, map link, URL or phone number that the BRIEF or the BRAND TEXT holds, copied exactly; leave it out when the sources hold none).`,
 ].join('\n');
 
 // The audience the brand profile names, with what each segment cares about and
@@ -107,7 +109,14 @@ function sources(request: Pick<CopyRequest, 'brief' | 'brand_text' | 'brand_prof
   ];
 }
 
-export function buildRevisePrompt(request: ReviseRequest, assumptions: Assumptions): string {
+// A member's choice for a pending open question, resolved in code from the
+// comment (for example "1: 2" picks the second option of question 1).
+export interface Selection {
+  question: string;
+  answer: string;
+}
+
+export function buildRevisePrompt(request: ReviseRequest, assumptions: Assumptions, selections: readonly Selection[] = []): string {
   return [
     ...sources(request),
     '<previous_draft>',
@@ -116,6 +125,7 @@ export function buildRevisePrompt(request: ReviseRequest, assumptions: Assumptio
     '<assumptions>',
     JSON.stringify(assumptions),
     '</assumptions>',
+    ...(selections.length === 0 ? [] : ['<member_choices>', ...selections.map((c) => `${c.question} -> ${c.answer}`), '</member_choices>']),
     '<comment>',
     request.comment,
     '</comment>',
@@ -128,9 +138,10 @@ export function buildReviseRepairPrompt(
   assumptions: Assumptions,
   previous: string,
   problems: string[],
+  selections: readonly Selection[] = [],
 ): string {
   return [
-    buildRevisePrompt(request, assumptions),
+    buildRevisePrompt(request, assumptions, selections),
     '<previous_output>',
     previous,
     '</previous_output>',

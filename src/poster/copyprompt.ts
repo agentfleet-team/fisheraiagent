@@ -9,6 +9,8 @@
 
 import { PURPOSES } from './contract.js';
 import { EXPERT_PROMPT_LINES, EXPERT_VERSION, FRAME_OF, HOOKS, MAX_FAB, VARIANT_FORMULAS } from './guide/expert.js';
+import { CHECKS_PROMPT_LINES, CHECKS_VERSION } from './guide/checks.js';
+import { COPY_CHECKLIST_VERSION } from './guide/copychecks.js';
 import { LATIN_GUIDE, LATIN_VERSION } from './guide/latin.js';
 import { BLIND_SPOTS, BLIND_SPOTS_VERSION } from './guide/blindspots.js';
 import { FRAME_LIBRARY, FRAMES_VERSION } from './guide/frames.js';
@@ -21,7 +23,7 @@ import {
   LIFE_FORCE_8,
 } from './guide/lf8.js';
 
-export const COPY_PROMPT_VERSION = 'copy-guide-v1b';
+export const COPY_PROMPT_VERSION = 'copy-guide-v1c';
 
 // The data modules under ./guide carry their own version ids. The prompt
 // version above moves with every edit to this block or to any of them; the
@@ -31,6 +33,8 @@ export const GUIDE_DATA_VERSIONS: Readonly<Record<string, string>> = {
   frames: FRAMES_VERSION,
   blindspots: BLIND_SPOTS_VERSION,
   expert: EXPERT_VERSION,
+  checks: CHECKS_VERSION,
+  checklist: COPY_CHECKLIST_VERSION,
   latin: LATIN_VERSION,
 };
 
@@ -42,6 +46,7 @@ export { FRAME_IDS, FRAME_OF, type FrameId } from './guide/expert.js';
 const purposeLines: readonly string[] = [
   `The purposes are ${PURPOSES.join(', ')}. The frame each purpose writes on is in the "Frame instructions" row below; the frame's definition is in the library further down.`,
   ...EXPERT_PROMPT_LINES,
+  ...CHECKS_PROMPT_LINES,
   'Latin briefs keep the character guides below. A CJK brief uses the ideograph bands in the guide data rows above:',
   ...PURPOSES.map((id) => {
     const g = LATIN_GUIDE[id];
