@@ -57,7 +57,7 @@ export function parseJudgment(raw: string, count: number): number[] | undefined 
 // One judge call. An unreadable reply fails the job closed: the check does
 // not fall back to the writer's own claim.
 export async function judgeHeadlines(model: CopyModel, headlines: readonly string[]): Promise<number[]> {
-  const raw = await model({ system: JUDGE_SYSTEM_PROMPT, prompt: buildJudgePrompt(headlines) });
+  const raw = await model({ system: JUDGE_SYSTEM_PROMPT, prompt: buildJudgePrompt(headlines), thinking: 'low' });
   const judged = parseJudgment(raw, headlines.length);
   if (judged === undefined) throw new PosterError('bad_model_output');
   return judged;

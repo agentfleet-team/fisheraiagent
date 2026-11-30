@@ -156,8 +156,14 @@ test('prompt: the writer holds the menus as copied; the rubric, the pack and the
     const body = expertSection(file).trim();
     for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) assert.ok(!system.includes(body), `${file} is not restated in the writer prompt`);
   }
-  assert.ok(SCORE_SYSTEM_PROMPT.includes(expertSection('section-2-11.md').trim()), 'the scorer reads the rubric rules as copied');
-  assert.equal(SCORE_SYSTEM_PROMPT.split(expertSection('section-2-11.md').trim()).length, 2, 'once');
+  // The guide text is copied as is, except the three phrases that ask for a reason on a passing row or a supported claim.
+  const lean = expertSection('section-2-11.md').trim()
+    .replace('Each returns `{pass: boolean, reason: nonempty text}`.', 'Each returns `{pass: boolean}` plus a nonempty `reason` only when pass is false.')
+    .replace('claims:{unsupported:boolean,reason:nonempty text}', 'claims:{unsupported:boolean,reason: nonempty text only when unsupported is true}')
+    .replace('false requires a reason explaining source support or absence of such claims.', 'false needs no reason.');
+  assert.ok(SCORE_SYSTEM_PROMPT.includes(lean), 'the scorer reads the rubric rules as copied, with the lean reason rule');
+  assert.equal(SCORE_SYSTEM_PROMPT.split(lean).length, 2, 'once');
+  assert.ok(!/reason: nonempty text\}/.test(SCORE_SYSTEM_PROMPT) && !SCORE_SYSTEM_PROMPT.includes('false requires a reason'), 'no earlier line asks for a reason on a pass');
 });
 
 // --- 2.7 decision menus --------------------------------------------------------

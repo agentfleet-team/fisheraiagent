@@ -123,7 +123,7 @@ Each node writes one allowlisted log line: `node_start`, then `node_end`, or `no
 
 | provider | call | official reference |
 |---|---|---|
-| Gemini | `POST /v1beta/models/{model}:generateContent`, header `x-goog-api-key`, body `systemInstruction`, `contents`, `generationConfig.responseMimeType` | https://ai.google.dev/api/generate-content |
+| Gemini | `POST /v1beta/models/{model}:generateContent`, header `x-goog-api-key`, body `systemInstruction`, `contents`, `generationConfig.responseMimeType`, `generationConfig.thinkingConfig.thinkingLevel` (`LOW`, `MEDIUM`, `HIGH`; Gemini 3 or later; `gemini-3.8-flash` refuses `MINIMAL`; levels: https://ai.google.dev/gemini-api/docs/thinking). The writer asks for `MEDIUM`; the headline judge, the scorer and the translation ask for `LOW`. Reply `usageMetadata.promptTokenCount`, `candidatesTokenCount` and `thoughtsTokenCount` go to the `node_end` line as `prompt_tokens`, `output_tokens` and `thought_tokens` (numbers only). A model id set in `POSTER_GEMINI_MODEL` must accept `thinkingLevel`. | https://ai.google.dev/api/generate-content |
 | OpenAI | `POST /v1/responses` (Responses API), `Authorization: Bearer`, body `model`, `instructions`, `input`, `text.format` = `json_object`, `store` = false. JSON mode needs the word JSON in the input; the system prompt has it. | https://platform.openai.com/docs/api-reference/responses/create |
 | xAI (Grok) | `POST https://api.x.ai/v1/responses` (OpenAI-compatible Responses API), `Authorization: Bearer`, body `model`, `input` (system and user messages), `store` = false. xAI marks Chat Completions deprecated, so the adapter uses Responses. | https://docs.x.ai/developers/model-capabilities/text/generate-text |
 

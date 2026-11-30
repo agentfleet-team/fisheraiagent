@@ -31,6 +31,10 @@ export interface PosterLogFields {
   mismatches?: number;
   // Whole milliseconds a node took (a number only).
   ms?: number;
+  // Token counts of the node's model call (numbers only).
+  prompt_tokens?: number;
+  output_tokens?: number;
+  thought_tokens?: number;
 }
 
 export type PosterLogSink = (line: string) => void;
@@ -54,6 +58,10 @@ export function logLine(sink: PosterLogSink, event: PosterLogEvent, fields: Post
   if (fields.frames !== undefined && /^[a-z0-9_|,.:-]{1,160}$/.test(fields.frames)) safe.frames = fields.frames;
   if (fields.mismatches !== undefined && Number.isInteger(fields.mismatches) && fields.mismatches >= 0) safe.mismatches = fields.mismatches;
   if (fields.ms !== undefined && Number.isInteger(fields.ms) && fields.ms >= 0) safe.ms = fields.ms;
+  const wholeNumber = (n: number | undefined): n is number => n !== undefined && Number.isInteger(n) && n >= 0;
+  if (wholeNumber(fields.prompt_tokens)) safe.prompt_tokens = fields.prompt_tokens;
+  if (wholeNumber(fields.output_tokens)) safe.output_tokens = fields.output_tokens;
+  if (wholeNumber(fields.thought_tokens)) safe.thought_tokens = fields.thought_tokens;
   if (fields.picture_prompt_version !== undefined && /^[a-z0-9.-]{1,40}$/.test(fields.picture_prompt_version)) {
     safe.picture_prompt_version = fields.picture_prompt_version;
   }
