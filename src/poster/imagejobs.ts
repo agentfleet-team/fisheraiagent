@@ -234,7 +234,15 @@ export class ImageJobStore {
             let current: Picture = decodeAsset(request.previous.picture);
             const changes = splitChanges(request.comment ?? '', PICTURE_GUIDE.edit.max_changes);
             for (const change of changes) {
-              current = await model({ prompt: promptFor(true, change), references: [current, ...refs], aspect, edit: true, complex });
+              current = await model({
+                prompt: promptFor(true, change),
+                references: [current, ...refs],
+                aspect,
+                edit: true,
+                complex,
+                // Gemini continues the interaction that drew the picture it is editing.
+                ...(current.interaction_id === undefined ? {} : { previous_interaction_id: current.interaction_id }),
+              });
             }
             generated = current;
           } else {
@@ -272,6 +280,11 @@ export class ImageJobStore {
           text_mode: textMode,
           format,
           template,
+          // Regions the member asked to keep pixel-identical come back from the
+          // picture before this revision, never from the model's redraw.
+          ...(sourcePrevious && request.previous !== undefined && request.fixed_regions !== undefined && !recompose
+            ? { fixed: { original: decodeAsset(request.previous.picture), regions: request.fixed_regions } }
+            : {}),
         });
         compose.end();
       } catch (err) {
@@ -325,7 +338,7 @@ export class ImageJobStore {
       if (vision === undefined) throw new PosterError('internal_error');
       const text = await vision({
         system: JUDGE_SYSTEM,
-        prompt: buildJudgePrompt(input.targets, input.textMode),
+        prompt: buildJudgePrompt(input.targets, input.textMode, input.refs.length > 0),
         images: [picture],
       });
       const findings = parseJudgement(text, input.targets);

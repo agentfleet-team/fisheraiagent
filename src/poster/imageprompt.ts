@@ -201,12 +201,16 @@ const lit = (s: Scene): string => `Lit by ${lowerFirst(bare(s.light))}.`;
 
 // One main colour with its tints plus at most one accent (the lead-colour
 // rule): the colours the member's profile names, read from the scene only.
-function paletteSentence(s: Scene): string | undefined {
+function paletteClause(s: Scene): string | undefined {
   const [main, accent] = s.palette;
   if (main === undefined) return undefined;
   const { lead, tints, accent: accentLead } = s.guide.palette;
-  return `${lead} ${main} ${tints}${accent === undefined ? '' : ` ${accentLead} ${accent}`}.`;
+  return `${lead} ${main} ${tints}${accent === undefined ? '' : ` ${accentLead} ${accent}`}`;
 }
+const paletteSentence = (s: Scene): string | undefined => {
+  const c = paletteClause(s);
+  return c === undefined ? undefined : `${c}.`;
+};
 
 // One role line per input image, each with exactly one job.
 function roleLine(label: string, ref: Ref, guide: PictureGuide): string {
@@ -237,7 +241,37 @@ function unusualWords(copy: CopyDraft): string[] {
   return [...new Set(unusual)].slice(0, 5);
 }
 
-const quoted = (value: string): string => `"${value.replace(/"/g, "'")}"`;
+// The approved words go in unchanged, between straight quotes; an embedded
+// quote stays as typed, so no character of the approved text is rewritten.
+const quoted = (value: string): string => `"${value}"`;
+
+// The copy as typed slots, in the order the type reads. Each carries the
+// approved string verbatim; the renderers choose only the words around it.
+interface TextSlot {
+  label: string;
+  value: string;
+}
+function textSlots(copy: CopyDraft): TextSlot[] {
+  const slots: TextSlot[] = [];
+  if (copy.headline !== '') slots.push({ label: 'headline', value: copy.headline });
+  if (copy.sub !== '') slots.push({ label: 'sub', value: copy.sub });
+  if (copy.body !== '') slots.push({ label: 'body', value: copy.body });
+  for (const point of copy.selling_points) slots.push({ label: 'point', value: point });
+  if (copy.cta !== '') slots.push({ label: 'action line', value: copy.cta });
+  return slots;
+}
+
+// One inline run of the slots for the narrative and the short prompts: the
+// exact strings, then the hard words spelt out.
+function inlineText(s: Scene): string {
+  const slots = textSlots(s.copy).map((slot) => `${slot.label} ${quoted(slot.value)}`);
+  const spelt = unusualWords(s.copy).map((word) => `spell ${quoted(word)} as ${[...word].join('-')}`);
+  return [...slots, ...spelt].join('; ');
+}
+
+// Sentence-final marks of a member's own words become semicolons so a long
+// brief reads as one clause of a one-sentence slot.
+const clause = (value: string): string => oneLine(value).replace(/[.!?。！？]+(?=\s|$)/g, ';').replace(/;\s*$/, '');
 
 // The approved words, one per line: compose mode shows them as context only;
 // model mode quotes every field exactly, in the order the type reads.
@@ -319,108 +353,124 @@ function renderOpenai(s: Scene): string {
   return lines.join('\n');
 }
 
-// --- Gemini: a narrative paragraph, positive framing ---------------------
+// --- Gemini: one narrative paragraph, positive framing --------------------
 
+// One imperative paragraph in the researched order: subject, action, place,
+// composition, style. The approved type, when the model draws it, is a clause
+// of the same paragraph; a short exclusion closes it.
 function renderGemini(s: Scene): string {
-  const { realism, marks, references } = s.guide;
+  const { realism, marks, references, text } = s.guide;
   const label = (n: number): string => `Attached image ${n}`;
-  const labelRule = s.hasPhotos ? marks.product_label_positive : '';
-  const surfaces = [`${marks.positive_surfaces}, ${marks.surfaces_tail}${labelRule === '' ? '' : `, and ${labelRule}`}.`, marks.qr_blank_positive].join(' ');
-  const closing =
-    s.textMode === 'compose'
-      ? `Nothing else: ${marks.negatives.join(', ')}, ${marks.english_clause}.`
-      : `Nothing else: ${marks.negatives.filter((n) => n !== 'no extra text').join(', ')}, ${marks.english_clause}.`;
+  // Each attached image in the narrative's own voice: its role, and for a
+  // paired product its exact contents; one exclusion for all of them.
+  const roles = s.refs.map((ref) =>
+    ref.kind === 'paired' ? `${label(ref.n)} is ${ref.product}, containing exactly ${ref.items.join(' and ')}.` : roleLine(label(ref.n), ref, s.guide),
+  );
+  const onlyListed = s.refs.some((ref) => ref.kind === 'paired') ? ['Show only the listed items, in these proportions, and add nothing else.'] : [];
+  const shows = detailLines(s).map((line) => line.replace(/^([^:]+): (.*)$/, (_m, name: string, rest: string) => `${name} shows ${lowerFirst(rest)}`));
+  const surfaces = [
+    s.hasPhotos
+      ? `${marks.positive_surfaces}, ${marks.surfaces_tail_label}, and ${marks.product_label_positive}.`
+      : `${marks.positive_surfaces}, ${marks.surfaces_tail}.`,
+    marks.qr_blank_positive,
+  ].join(' ');
+  const typed = s.textMode === 'model' ? `${text.inline_lead}: ${inlineText(s)}, with ${text.compact_model}.` : undefined;
+  const closing = `Nothing else: ${marks.negatives.filter((n) => s.textMode === 'compose' || n !== 'no extra text').join(', ')}, ${marks.english_clause}.`;
   if (s.edit !== undefined) {
-    const paragraph = [
+    return [
       `Using the attached images, keep everything the same, but change: ${sentence(s.edit)}`,
-      ...labelled(s, label),
+      ...roles,
+      ...onlyListed,
       `Keep ${keepList(s)} exactly the same.`,
       realism.register_positive,
       surfaces,
+      ...(s.textMode === 'model' ? [setText(s)] : []),
+      ...(typed === undefined ? [] : [typed]),
       closing,
-    ];
-    if (s.textMode === 'model') paragraph.push(setText(s), s.guide.text.model_mode, s.guide.text.offer_hierarchy);
-    return [paragraph.join(' '), ...(s.textMode === 'model' ? copyContext(s) : [])].join('\n');
+    ].join(' ');
   }
-  const details = detailLines(s);
   const colour = paletteSentence(s);
-  const paragraph = [
+  return [
     `Create a photorealistic ${s.aspect} photograph of ${s.subjectName}, for use as the picture of a poster.`,
-    ...(s.refs.length > 0 ? ['Using the attached images as the only source of the product:', ...labelled(s, label), references.preserve_gemini] : []),
-    ...details,
+    ...(s.refs.length > 0 ? ['Using the attached images as the only source of the product:', ...roles, ...onlyListed, references.preserve_gemini] : []),
+    ...shows,
     `The photograph shows ${s.subject}.`,
-    `The action and the place come from the member's brief: ${s.brief}. Brand text for context: ${s.brandText}.`,
+    `The action and the place come from the member's brief: ${bare(s.brief)}. The brand's own words, for context, are: ${bare(s.brandText)}.`,
     `${upperFirst(realism.backdrop_context)}.`,
     `${composition(s)}.`,
     s.textMode === 'compose'
       ? `The ${s.emptyPosition} ${s.emptyShare} percent of the frame is a vast, empty, calm, evenly toned backdrop, leaving room for overlaid text.`
       : setText(s),
-    `Light: ${s.light}`,
+    ...(typed === undefined ? [] : [typed]),
+    lit(s),
     ...(colour === undefined ? [] : [colour]),
     realism.register_positive,
     realism.camera_appearance,
     realism.depth,
     realism.surface_cues,
     surfaces,
-  ];
-  if (s.redraw !== undefined) paragraph.push(`Requested change: ${s.redraw}`);
-  if (s.textMode === 'model') paragraph.push(s.guide.text.model_mode, s.guide.text.offer_hierarchy, marks.language_positive);
-  paragraph.push(closing, realism.mood);
-  return [paragraph.join(' '), ...copyContext(s)].join('\n');
+    ...(s.redraw === undefined ? [] : [`Requested change: ${sentence(s.redraw)}`]),
+    realism.mood_narrative,
+    closing,
+  ].join(' ');
 }
 
-// --- xAI: at most six short sentences in a fixed order, positive phrasing -
+// --- xAI: four to six short sentences in a fixed order, positive phrasing --
 
-// The order is subject, details, art direction, light, colour, composition.
-// The member's brief and brand text follow the prose as tagged context, after
-// the marker line; they are data, not instructions to the model.
+// The order is subject, details, art direction, light, colour, composition
+// (the type, in model mode, is the last sentence). The whole prompt is the
+// prose: the brief and brand text are folded into the subject sentence, the
+// approved copy is a clause of the last sentence in model mode and absent in
+// compose mode. Never more than six sentences.
 function renderXai(s: Scene): string {
-  const { realism, marks } = s.guide;
+  const { realism, marks, text } = s.guide;
   const label = (n: number): string => `<IMAGE_${n - 1}>`;
-  const context = [`The member's brief: ${s.brief}`, ...(s.brandText === '(none given)' ? [] : [`Brand text: ${s.brandText}`])];
-  const tail = [...(s.redraw === undefined ? [] : [`Requested change: ${s.redraw}`]), ...context, ...(s.textMode === 'model' ? [...copyContext(s), s.guide.text.model_mode, s.guide.text.offer_hierarchy, marks.language_positive] : copyContext(s))];
+  const marksPositive = `${marks.positive_surfaces}${s.hasPhotos ? `, and ${marks.product_label_positive}` : ''}, and ${lowerFirst(bare(marks.qr_blank_positive))}`;
+  const typed = s.textMode === 'model' ? `${text.inline_lead}: ${inlineText(s)}, with ${text.compact_model}.` : undefined;
   if (s.edit !== undefined) {
-    const prose = [
+    const sources = s.refs.map((ref) =>
+      ref.kind === 'previous'
+        ? `${label(ref.n)} is ${s.guide.references.previous}`
+        : ref.kind === 'paired'
+          ? `${label(ref.n)} is ${ref.product}, containing exactly ${ref.items.join(' and ')}`
+          : `${label(ref.n)} is product photo ${ref.index} of ${ref.total}`,
+    );
+    return [
       sentence(`Change only this: ${bare(s.edit)}`),
       `Keep ${keepList(s)} exactly as they are, as ${lowerFirst(realism.register_positive)}`,
-      ...s.refs.map((ref) =>
-        ref.kind === 'previous'
-          ? `${label(ref.n)} is ${s.guide.references.previous}.`
-          : ref.kind === 'paired'
-            ? `${label(ref.n)} is ${ref.product}.`
-            : `${label(ref.n)} is product photo ${ref.index} of ${ref.total}.`,
-      ),
-    ];
-    if (s.textMode === 'model') prose.push(setText(s));
-    // A revision never repeats the scene or the member's context.
-    return [prose.join(' '), ...(s.textMode === 'model' ? [...copyContext(s), s.guide.text.model_mode, s.guide.text.offer_hierarchy, marks.language_positive] : [])].join('\n');
+      `${upperFirst(sources.join('; '))}.`,
+      `${upperFirst(lowerFirst(marksPositive))}.`,
+      ...(s.textMode === 'model' ? [setText(s)] : []),
+      ...(typed === undefined ? [] : [typed]),
+    ].join(' ');
   }
-  const colour = paletteSentence(s);
-  // A paired photo keeps its fixed role line (intent rule 32); the other
-  // photos share one sentence.
-  const paired = s.refs.filter((ref) => ref.kind === 'paired').map((ref) => roleLine(label(ref.n), ref, s.guide));
-  const clauses = s.refs.flatMap((ref) => {
-    if (ref.kind === 'photo') {
-      return [`${label(ref.n)} is product photo ${ref.index} of ${ref.total}${ref.description === undefined ? '' : `, ${bare(ref.description)}`}`];
+  const colour = paletteClause(s);
+  // Each photo in one sentence: its role, its contents (paired) or its
+  // description, then the one exclusion.
+  const sources = s.refs.flatMap((ref) => {
+    if (ref.kind === 'photo') return [`${label(ref.n)} is product photo ${ref.index} of ${ref.total}${ref.description === undefined ? '' : `, ${lowerFirst(bare(ref.description))}`}`];
+    if (ref.kind === 'paired') {
+      return [`${label(ref.n)} is ${ref.product}, containing exactly ${ref.items.join(' and ')}${ref.description === undefined ? '' : `, ${lowerFirst(bare(ref.description))}`}`];
     }
-    if (ref.kind === 'paired' && ref.description !== undefined) return [`${label(ref.n)} shows ${bare(ref.description)}`];
     return [];
   });
-  const marksPositive = `${marks.positive_surfaces}${s.hasPhotos ? `, and ${marks.product_label_positive}` : ''}, and ${lowerFirst(bare(marks.qr_blank_positive))}`;
-  const prose = [
-    `A real photograph of ${s.subjectName}, ${s.subject}.`,
-    ...paired,
-    ...(clauses.length > 0
-      ? [`${upperFirst(clauses.join('; '))}, the only source of the product, in its exact shape, colour, portion and count, showing only the items they contain.`]
+  const paired = s.refs.some((ref) => ref.kind === 'paired');
+  const brief = s.brief === '(none given)' ? '' : `; the brief says ${clause(s.brief)}`;
+  const brand = s.brandText === '(none given)' ? '' : `; brand text ${clause(s.brandText)}`;
+  const redraw = s.redraw === undefined ? '' : `; requested change ${clause(s.redraw)}`;
+  const light = `${lit(s).replace(/\.$/, '')}${colour === undefined ? '' : `, and ${lowerFirst(colour)}`}.`;
+  return [
+    `A real photograph of ${s.subjectName}, ${s.subject}${brief}${brand}${redraw}.`,
+    ...(sources.length > 0
+      ? [`${upperFirst(sources.join('; '))}; they are the only source of the product, in its exact shape, colour, portion and count${paired ? ', and add nothing else' : ''}.`]
       : []),
     `${bare(realism.register_positive)}, with ${lowerFirst(realism.grain_lead)}, and ${realism.backdrop_context}; ${lowerFirst(marksPositive)}.`,
-    lit(s),
-    ...(colour === undefined ? [] : [colour]),
+    light,
     s.textMode === 'compose'
       ? `${composition(s)}, and the ${s.emptyPosition} ${s.emptyShare} percent of the frame is a smooth, evenly toned, softly out-of-focus backdrop.`
       : `${composition(s)}, with the text set in the ${s.emptyPosition} ${s.emptyShare} percent of the frame on a calm, evenly toned area.`,
-  ];
-  return [prose.join(' '), ...tail].join('\n');
+    ...(typed === undefined ? [] : [typed]),
+  ].join(' ');
 }
 
 const RENDERERS: Record<Provider, (scene: Scene) => string> = {

@@ -69,13 +69,19 @@ export const MARK_PREFIX = 'visible text or mark';
 export const JUDGE_SYSTEM =
   'You compare one picture with written contents descriptions and report differences. You answer with one JSON object and nothing else.';
 
-export function buildJudgePrompt(targets: readonly CheckTarget[], textMode: 'compose' | 'model' = 'compose'): string {
+// `productLabels`: the job sent product photos, so the lettering a product's
+// own label already carries is allowed (the picture prompt says the same).
+export function buildJudgePrompt(
+  targets: readonly CheckTarget[],
+  textMode: 'compose' | 'model' = 'compose',
+  productLabels = true,
+): string {
   const typed = textMode === 'model' && targets.some((t) => t.product === POSTER_TEXT);
   const lines = [
     'Look at the attached picture. For each product below, the contents description lists exactly what the product holds or shows.',
     'Report, per product: "missing" (listed items that are not visible), "extra" (visible items that are on or in the product but are not listed), "count_issues" (an item shown with a different number than listed).',
     'Judge only the listed products. Ignore the background, the surface and props that are not part of a product. Use empty lists when nothing differs. Each entry is a short plain phrase.',
-    `Also report any visible letters, numbers, stamps, embossing, labels, logos or brand marks on any object in the picture, including food and packaging. Add each as an "extra" entry of the product it is on, or of the first product when it is on no listed product, written "${MARK_PREFIX}: <what and where>". This rule overrides the limit above: it covers every object, the background and props too.${typed ? ` The one exception is the type of the product named "${POSTER_TEXT}": those lines are meant to be in the picture.` : ''}`,
+    `Also report any visible letters, numbers, stamps, embossing, labels, logos or brand marks on any object in the picture, including food and packaging. Add each as an "extra" entry of the product it is on, or of the first product when it is on no listed product, written "${MARK_PREFIX}: <what and where>". This rule overrides the limit above: it covers every object, the background and props too.${productLabels ? ' The one exception is lettering a product already carries on its own label or packaging as the reference photo shows it: that is not a mark. Everything else, including any stamp, embossing or added lettering on that product, is.' : ''}${typed ? ` The one exception is the type of the product named "${POSTER_TEXT}": those lines are meant to be in the picture.` : ''}`,
     ...(typed
       ? [
           `The product named "${POSTER_TEXT}" lists lines of type the picture must show exactly, character for character. A listed line that is absent, or shown with any different spelling, goes in "missing" (write the listed line). Any other visible type, including the wrong spelling you saw, goes in "extra".`,

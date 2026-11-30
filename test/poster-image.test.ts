@@ -669,8 +669,8 @@ test('picture prompts: a revision names one change and keeps the rest', () => {
     const prompt = buildImagePrompt({ request, provider, format: FMT, template: TPL, textMode: 'compose', hasPrevious: true, photoCount: 1, comment: 'make the light warmer' });
     assert.ok(prompt.includes('make the light warmer'), provider);
     assert.ok(prompt.includes('Keep'), provider);
-    assert.ok(prompt.includes(`${refLabel(provider, 1)} is the previous picture.`), provider);
-    assert.ok(prompt.includes(`${refLabel(provider, 2)} is product photo 1 of 1.`), provider);
+    assert.ok(prompt.includes(`${refLabel(provider, 1)} is the previous picture`), provider);
+    assert.ok(prompt.includes(`${refLabel(provider, 2)} is product photo 1 of 1`), provider);
     if (provider !== 'gemini') assert.ok(prompt.startsWith('Change only this: make the light warmer'), provider);
   }
 });
@@ -740,9 +740,9 @@ for (const provider of PROVIDERS) {
       await pollImage(h, rev.body.job_id);
       const edit = wireOf(provider, h.calls[1] as FakeImageCall);
       assert.deepEqual(edit.images, [job1.result.picture.data, ...photos.map((p) => p.data)]);
-      assert.ok(edit.prompt.includes(`${refLabel(provider, 1)} is the previous picture.`));
-      assert.ok(edit.prompt.includes(`${refLabel(provider, 2)} is product photo 1 of 2.`));
-      assert.ok(edit.prompt.includes(`${refLabel(provider, 3)} is product photo 2 of 2.`));
+      assert.ok(edit.prompt.includes(`${refLabel(provider, 1)} is the previous picture`));
+      assert.ok(edit.prompt.includes(`${refLabel(provider, 2)} is product photo 1 of 2`));
+      assert.ok(edit.prompt.includes(`${refLabel(provider, 3)} is product photo 2 of 2`));
       assert.ok(edit.prompt.includes('warmer light'));
     } finally {
       await h.close();

@@ -25,7 +25,7 @@ import { createPosterService } from '../src/poster/service.js';
 import { createVisionModel } from '../src/poster/visionmodels.js';
 import { fakeImageProviderFetch, fakeVisionProviderFetch, type FakeCall, type FakeImageCall } from './fakes-poster.js';
 import { cookiePair, FakeOidcProvider, freePort } from './fakes.js';
-import { refLabel, TEST_DRAFT, TEST_PICTURE, TEST_PICTURE_B64 } from './poster-image-helpers.js';
+import { pairedRole, refLabel, TEST_DRAFT, TEST_PICTURE, TEST_PICTURE_B64 } from './poster-image-helpers.js';
 
 const BRIEF = readFileSync(new URL('./fixtures/poster/brief.txt', import.meta.url), 'utf8').trim();
 const BRAND = readFileSync(new URL('./fixtures/poster/brand.txt', import.meta.url), 'utf8');
@@ -114,7 +114,7 @@ test('the picture prompt gives each paired photo the fixed contents role line', 
     });
     assert.ok(
       prompt.includes(
-        `${refLabel(provider, 1)} is ${TART.name}. It contains exactly: ${TART.contents.join('; ')}. Show only these items, in these proportions; add nothing else.`,
+        pairedRole(provider, 1, TART.name, TART.contents),
       ),
       provider,
     );
@@ -132,8 +132,8 @@ test('the picture prompt gives each paired photo the fixed contents role line', 
       photoRoles: [{ product: TART.name, contents: TART.contents }],
       comment: 'x',
     });
-    assert.ok(revised.includes(`${refLabel(provider, 1)} is the previous picture.`), provider);
-    assert.ok(revised.includes(`${refLabel(provider, 2)} is ${TART.name}.`), provider);
+    assert.ok(revised.includes(`${refLabel(provider, 1)} is the previous picture`), provider);
+    assert.ok(revised.includes(`${refLabel(provider, 2)} is ${TART.name}`), provider);
   }
 });
 
@@ -395,7 +395,7 @@ test('each photo reaches the model with its contents role line, on every provide
       assert.equal(refs, 1);
       assert.ok(
         prompt.includes(
-          `${refLabel(provider, 1)} is ${TART.name}. It contains exactly: ${TART.contents.join('; ')}. Show only these items, in these proportions; add nothing else.`,
+          pairedRole(provider, 1, TART.name, TART.contents),
         ),
         provider,
       );
@@ -436,8 +436,8 @@ test('an extra item triggers exactly one regeneration whose prompt names the mis
       assert.ok(second.prompt.includes('fix only that'));
       // The first picture goes back in as the first input, then the photo.
       assert.equal(second.refs, 2);
-      assert.ok(second.prompt.includes(`${refLabel(provider, 1)} is the previous picture.`));
-      assert.ok(second.prompt.includes(`${refLabel(provider, 2)} is ${TART.name}.`));
+      assert.ok(second.prompt.includes(`${refLabel(provider, 1)} is the previous picture`));
+      assert.ok(second.prompt.includes(`${refLabel(provider, 2)} is ${TART.name}`));
       // The result is the corrected picture; the check says so.
       assert.equal(job.result.picture.data, PICTURE_2_B64);
       assert.deepEqual(job.result.check, { status: 'clean', corrected: true, findings: [] });

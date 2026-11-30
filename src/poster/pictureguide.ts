@@ -72,6 +72,7 @@ const guideSchema = z
         register_positive: prose,
         depth: prose,
         mood: prose,
+        mood_narrative: prose,
         light_fallback: prose,
         authentic: prose,
         avoid: z.array(prose).min(1),
@@ -87,6 +88,7 @@ const guideSchema = z
         no_object_marks: prose,
         positive_surfaces: prose,
         surfaces_tail: prose,
+        surfaces_tail_label: prose,
         negative_wording: prose,
         qr: prose,
         product_label: prose,
@@ -100,7 +102,7 @@ const guideSchema = z
       })
       .strict(),
     palette: z.object({ lead: prose, tints: prose, accent: prose }).strict(),
-    text: z.object({ model_mode: prose, offer_hierarchy: prose }).strict(),
+    text: z.object({ model_mode: prose, inline_lead: prose, compact_model: prose, offer_hierarchy: prose }).strict(),
     references: z
       .object({
         numbering: prose,

@@ -35,6 +35,9 @@ export interface PictureRequest {
   complex?: boolean;
   // How many pictures to draw from this one request (default 1).
   variants?: number;
+  // Gemini only: the interaction that drew the first reference, so a second
+  // edit continues that conversation (server-side state) instead of starting cold.
+  previous_interaction_id?: string;
 }
 
 export type { PosterAspect };
@@ -50,6 +53,8 @@ const { openai: OPENAI, gemini: GEMINI, xai: XAI } = PICTURE_GUIDE.providers;
 export interface Picture {
   data: Buffer;
   mime_type: ImageMime;
+  // Gemini: the id of the interaction that returned this picture.
+  interaction_id?: string;
 }
 
 export type ImageModel = (request: PictureRequest) => Promise<Picture>;
@@ -86,7 +91,7 @@ function field(value: unknown, key: string): unknown {
 }
 
 // One output as the provider returned it: base64 bytes, or an image URL.
-type Found = { b64?: string; url?: string };
+type Found = { b64?: string; url?: string; interaction_id?: string };
 
 interface Call {
   url: string;
@@ -108,6 +113,7 @@ function geminiCall(options: ImageModelOptions, request: PictureRequest): Call {
   };
   // Thinking is always on; the provider default applies to ordinary scenes.
   if (request.complex === true) body.generation_config = { thinking_level: GEMINI.complex.thinking_level };
+  if (request.previous_interaction_id !== undefined) body.previous_interaction_id = request.previous_interaction_id;
   return {
     url: 'https://generativelanguage.googleapis.com/v1beta/interactions',
     headers: { 'x-goog-api-key': options.apiKey, 'Api-Revision': '2026-05-20' },
@@ -116,13 +122,15 @@ function geminiCall(options: ImageModelOptions, request: PictureRequest): Call {
       const steps = field(reply, 'steps');
       if (!Array.isArray(steps)) return [];
       const found: Found[] = [];
+      const id = field(reply, 'id');
+      const interaction = typeof id === 'string' && id !== '' ? { interaction_id: id } : {};
       for (const step of steps) {
         if (field(step, 'type') !== 'model_output') continue;
         const content = field(step, 'content');
         if (!Array.isArray(content)) continue;
         for (const part of content) {
           const data = field(part, 'data');
-          if (field(part, 'type') === 'image' && typeof data === 'string' && data !== '') found.push({ b64: data });
+          if (field(part, 'type') === 'image' && typeof data === 'string' && data !== '') found.push({ b64: data, ...interaction });
         }
       }
       return found.slice(0, 1);
@@ -232,7 +240,7 @@ export function createImageVariantsModel(options: ImageModelOptions): ImageVaria
     if (bytes === undefined || bytes.length === 0) throw new PosterError('bad_model_output');
     const mime = sniffMime(bytes);
     if (mime === undefined) throw new PosterError('bad_model_output');
-    return { data: bytes, mime_type: mime };
+    return { data: bytes, mime_type: mime, ...(found.interaction_id === undefined ? {} : { interaction_id: found.interaction_id }) };
   };
   const one = async (request: PictureRequest): Promise<Picture[]> => {
     // The provider limit is enforced before dispatch; a caller that sends more

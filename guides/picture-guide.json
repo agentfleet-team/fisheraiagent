@@ -20,6 +20,7 @@
     "camera_cue": "Camera, lens and film words only cue an appearance; they guarantee nothing, so only Gemini's narrative prompt carries them, once, as a look.",
     "depth": "Shallow depth of field, the background softly out of focus.",
     "mood": "Mood: calm, warm, true to life.",
+    "mood_narrative": "The mood is calm, warm and true to life.",
     "light_fallback": "soft window light from the upper left, diffused, with a gentle highlight on the product surface and a soft shadow falling to the lower right.",
     "camera_appearance": "Shot on a medium-format camera with an 85mm lens at f/2.8; these words cue the look only.",
     "backdrop_context": "the backdrop is a real, lived-in setting drawn from the brief, with context around the subject",
@@ -30,6 +31,7 @@
     "no_object_marks": "No letters, numbers, stamps, embossing, engraving, labels or brand marks on any object, including food and packaging; every surface stays plain.",
     "positive_surfaces": "Every object has plain, unmarked surfaces",
     "surfaces_tail": "with no lettering, stamp or engraving anywhere",
+    "surfaces_tail_label": "with no stamp or engraving anywhere",
     "product_label_positive": "the only lettering is what the product already carries in the reference photo",
     "negative_wording": "no extra text, no watermark, no logo, no QR code, no English unless the approved copy has English",
     "qr": "A QR code is never drawn by the model, because a redrawn code does not scan. Leave blank space for a person to place the original file.",
@@ -53,6 +55,8 @@
   },
   "text": {
     "model_mode": "Put the exact words in quotes, say where they sit, spell an unusual word letter by letter, ask for no extra text, then check the spelling.",
+    "inline_lead": "The type reads exactly, glyph-correct and legible, in this reading order",
+    "compact_model": "the main number large and bold, the explanation smaller, and any other lettering only in the language of the copy",
     "offer_hierarchy": "Give an offer or number a clear hierarchy: the main number large and bold as the visual lead, the explanation smaller; do not set everything as one uniform block of text."
   },
   "references": {

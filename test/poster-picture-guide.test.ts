@@ -18,7 +18,7 @@ import { parsePictureGuide, PICTURE_GUIDE } from '../src/poster/pictureguide.js'
 import { activeTemplates, LEGACY_TEMPLATE_ID, TEMPLATES } from '../src/poster/templates.js';
 import { createVisionModel } from '../src/poster/visionmodels.js';
 import { fakeImageProviderFetch, fakeVisionProviderFetch, type FakeCall, type FakeImageCall } from './fakes-poster.js';
-import { refLabel, TEST_DRAFT, TEST_PICTURE, TEST_PICTURE_B64 } from './poster-image-helpers.js';
+import { pairedRole, refLabel, TEST_DRAFT, TEST_PICTURE, TEST_PICTURE_B64 } from './poster-image-helpers.js';
 
 const FMT = FORMATS[DEFAULT_FORMAT_ID];
 const TPL = TEMPLATES[LEGACY_TEMPLATE_ID];
@@ -184,11 +184,15 @@ test('the image fakes accept the legal shapes and reject the limits and bad valu
   assert.equal(await probe('openai', OPENAI_EDITS, openaiBody), 200);
   assert.equal(await probe('openai', OPENAI_EDITS, { ...openaiBody, images: Array(16).fill({ image_url: photoUrl }) }), 200);
   assert.equal(await probe('gemini', GEMINI_URL, geminiBody), 200);
-  assert.equal(await probe('gemini', GEMINI_URL, { ...geminiBody, input: [geminiBody.input[0], ...Array(14).fill(imagePart)] }), 200);
+  assert.equal(await probe('gemini', GEMINI_URL, { ...geminiBody, input: [geminiBody.input[0], ...Array(10).fill(imagePart)] }), 200);
   assert.equal(await probe('gemini', GEMINI_URL, { ...geminiBody, generation_config: { thinking_level: 'high' } }), 200);
   assert.equal(await probe('xai', XAI_EDITS, xaiBody), 200);
   assert.equal(await probe('xai', XAI_EDITS, { ...xaiBody, images: Array(5).fill({ url: photoUrl }) }), 200);
   // Rejections.
+  // Gemini: 10 object references at most, so 11 and 15 images are refused.
+  assert.equal(await probe('gemini', GEMINI_URL, { ...geminiBody, input: [geminiBody.input[0], ...Array(11).fill(imagePart)] }), 400);
+  assert.equal(await probe('gemini', GEMINI_URL, { ...geminiBody, input: [geminiBody.input[0], ...Array(15).fill(imagePart)] }), 400);
+  assert.equal(await probe('gemini', GEMINI_URL, { ...geminiBody, previous_interaction_id: 'never-issued' }), 400);
   assert.equal(await probe('openai', OPENAI_EDITS, { ...openaiBody, size: '1440x1800' }), 400);
   assert.equal(await probe('openai', OPENAI_EDITS, { ...openaiBody, images: [{ url: photoUrl }] }), 400);
   assert.equal(await probe('openai', OPENAI_EDITS, { ...openaiBody, complexity: 'extreme' }), 400);
@@ -297,7 +301,7 @@ test('xAI revision: five photos plus the previous picture send five inputs, prev
   const sent = wire(calls[0]);
   assert.equal(sent.images.length, 5);
   assert.equal(sent.images[0], b64(PIC_A), 'the previous picture keeps the first slot');
-  assert.ok(sent.prompt.includes('<IMAGE_0> is the previous picture.') && sent.prompt.includes('<IMAGE_4> is product photo 4 of 4.'), sent.prompt);
+  assert.ok(sent.prompt.includes('<IMAGE_0> is the previous picture') && sent.prompt.includes('<IMAGE_4> is product photo 4 of 4'), sent.prompt);
   assert.ok(!sent.prompt.includes('<IMAGE_5>'));
 });
 
@@ -477,12 +481,15 @@ test('OpenAI: the result comes first, then labelled sections, with the actual su
 
 test('Gemini: one imperative paragraph of subject, action, setting, composition and style, with product fidelity', () => {
   const text = prompt('gemini', paired);
-  const paragraph = text.split('\n')[0] ?? '';
+  const paragraph = text;
+  assert.ok(!text.includes('\n'), 'one paragraph, no labelled blocks');
+  assert.ok(!/\b(Light|Mood|Headline|Sub|Body):/.test(text), 'no labels inside the narrative');
+  assert.ok(paragraph.endsWith(`Nothing else: ${PICTURE_GUIDE.marks.negatives.join(', ')}, ${PICTURE_GUIDE.marks.english_clause}.`), 'the short exclusion closes it');
   assert.ok(paragraph.startsWith('Create a photorealistic 4:5 photograph of Harbor Tart'));
   const at = (needle: string): number => paragraph.indexOf(needle);
   assert.ok(at('The photograph shows') > 0 && at('Warm kitchen, steam rising') > at('The photograph shows'));
-  assert.ok(at('Warm kitchen, steam rising') < at('4:5 frame') && at('4:5 frame') < at('Light:') && at('Light:') < at('Photorealistic, a real photograph'));
-  assert.ok(paragraph.includes('Harbor tart: a glazed ceramic dish in a kraft box.') || paragraph.includes('Harbor Tart: a glazed ceramic dish in a kraft box.'));
+  assert.ok(at('Warm kitchen, steam rising') < at('4:5 frame') && at('4:5 frame') < at('Lit by') && at('Lit by') < at('Photorealistic, a real photograph'));
+  assert.ok(paragraph.includes('Harbor Tart shows a glazed ceramic dish in a kraft box.'), paragraph);
   assert.ok(paragraph.includes(PICTURE_GUIDE.references.preserve_gemini), 'critical reference detail stays exactly unchanged');
   assert.equal((paragraph.match(/85mm lens at f\/2\.8/g) ?? []).length, 1, 'one camera appearance cue');
   assert.ok(paragraph.includes('these words cue the look only'));
@@ -495,8 +502,7 @@ test('Gemini: one imperative paragraph of subject, action, setting, composition 
 });
 
 const sentencesOf = (text: string): string[] => {
-  const prose = text.split("\nThe member's brief:")[0] ?? '';
-  return prose.split(/(?<=[.!?])\s+/).filter((s) => s.trim() !== '');
+  return text.split(/(?<=[.!?])\s+/).filter((s) => s.trim() !== '');
 };
 
 test('xAI: four to six short sentences in fixed order, with the colour sentence before the composition', () => {
@@ -521,7 +527,8 @@ test('xAI: four to six short sentences in fixed order, with the colour sentence 
     for (let i = 0; i < count; i += 1) assert.ok(text.includes(`<IMAGE_${i}>`), `${where} <IMAGE_${i}>`);
     assert.ok(!text.includes(`<IMAGE_${count}>`), where);
     // Positive phrasing: no negation in the prose at all, one grain cue on the product surface.
-    const prose = text.split("\nThe member's brief:")[0] ?? '';
+    const prose = text;
+    assert.ok(!text.includes('\n'), `${where}: one paragraph`);
     assert.equal((prose.match(negation) ?? []).length, 0, `${where}: ${prose}`);
     assert.equal((prose.match(/grain/g) ?? []).length, 1);
     assert.ok(prose.includes('fine natural grain, unretouched, on the product surface'));
@@ -529,8 +536,9 @@ test('xAI: four to six short sentences in fixed order, with the colour sentence 
   }
   // A paired product keeps its fixed role line and its one paired exclusion at most.
   const withPair = prompt('xai', paired);
-  assert.ok(withPair.includes(`<IMAGE_0> is ${TART.name}. It contains exactly: ${TART.contents.join('; ')}. Show only these items, in these proportions; add nothing else.`));
-  assert.ok(((withPair.split("\nThe member's brief:")[0] ?? '').match(negation) ?? []).length <= 1);
+  assert.ok(withPair.includes(pairedRole('xai', 1, TART.name, TART.contents)));
+  assert.ok((withPair.match(negation) ?? []).length <= 1);
+  assert.ok(sentencesOf(withPair).length >= 4 && sentencesOf(withPair).length <= 6, 'paired photos stay within the sentence budget');
   assert.ok(withPair.includes('a glazed ceramic dish in a kraft box'), 'material and packaging from the photo description');
   // Negative control: the negation counter catches a seeded avoid list.
   assert.equal(('No shiny surfaces and not plastic.'.match(negation) ?? []).length, 2);
@@ -566,14 +574,15 @@ test('one consistent exception for the product label; QR stays absent with room 
     assert.ok(!/redraw|draw a QR/i.test(withPhoto));
   }
   // xAI keeps its wording positive: it never names a QR code.
-  assert.ok(!(prompt('xai', { photoCount: 1 }).split("\nThe member's brief:")[0] ?? '').includes('QR'));
+  assert.ok(!prompt('xai', { photoCount: 1 }).includes('QR'));
   assert.ok(prompt('openai').includes('no QR code') && prompt('gemini').includes('no QR code'));
 });
 
 test('frozen language: no English unless the approved copy has English', () => {
   assert.ok(prompt('openai').includes(PICTURE_GUIDE.marks.english_clause));
   assert.ok(prompt('gemini').includes(PICTURE_GUIDE.marks.english_clause));
-  assert.ok(prompt('xai', { textMode: 'model' }).includes(PICTURE_GUIDE.marks.language_positive));
+  assert.ok(prompt('xai', { textMode: 'model' }).includes(PICTURE_GUIDE.text.compact_model));
+  assert.ok(prompt('gemini', { textMode: 'model' }).includes(PICTURE_GUIDE.text.compact_model));
 });
 
 const ENGLISH_COPY = { ...TEST_DRAFT, headline: 'Chrysanthemum Tea', sub: 'XJ9-Pro Edition', cta: 'Order today' };
@@ -581,16 +590,24 @@ const ENGLISH_COPY = { ...TEST_DRAFT, headline: 'Chrysanthemum Tea', sub: 'XJ9-P
 test('model mode quotes the exact words in reading order and spells an unusual word letter by letter', () => {
   for (const provider of PROVIDERS) {
     const text = prompt(provider, { textMode: 'model' }, { copy: ENGLISH_COPY });
-    assert.ok(text.includes('Render exactly this text, character for character'), provider);
-    assert.ok(text.includes('Headline: "Chrysanthemum Tea"') && text.includes('Sub: "XJ9-Pro Edition"') && text.includes('Action line: "Order today"'), provider);
-    assert.ok(text.indexOf('Headline:') < text.indexOf('Sub:') && text.indexOf('Sub:') < text.indexOf('Action line:'), provider);
-    assert.ok(text.includes('Spell "Chrysanthemum" letter by letter: C-h-r-y-s-a-n-t-h-e-m-u-m.'), provider);
-    assert.ok(text.includes('Spell "XJ9-Pro" letter by letter: X-J-9---P-r-o.') || text.includes('Spell "XJ9-Pro"'), provider);
-    assert.ok(text.includes(PICTURE_GUIDE.text.model_mode) && text.includes(PICTURE_GUIDE.text.offer_hierarchy), provider);
-    assert.ok(text.includes('lower 42 percent') || text.includes('percent of the frame'), `${provider}: placement`);
+    if (provider === 'openai') {
+      assert.ok(text.includes('Render exactly this text, character for character'), provider);
+      assert.ok(text.includes('Headline: "Chrysanthemum Tea"') && text.includes('Sub: "XJ9-Pro Edition"') && text.includes('Action line: "Order today"'), provider);
+      assert.ok(text.indexOf('Headline:') < text.indexOf('Sub:') && text.indexOf('Sub:') < text.indexOf('Action line:'), provider);
+      assert.ok(text.includes('Spell "Chrysanthemum" letter by letter: C-h-r-y-s-a-n-t-h-e-m-u-m.'), provider);
+      assert.ok(text.includes(PICTURE_GUIDE.text.model_mode) && text.includes(PICTURE_GUIDE.text.offer_hierarchy), provider);
+    } else {
+      // Gemini and xAI carry the slots inside their own prose, strings verbatim.
+      assert.ok(text.includes(PICTURE_GUIDE.text.inline_lead), provider);
+      assert.ok(text.includes('headline "Chrysanthemum Tea"') && text.includes('sub "XJ9-Pro Edition"') && text.includes('action line "Order today"'), provider);
+      assert.ok(text.indexOf('headline "') < text.indexOf('sub "') && text.indexOf('sub "') < text.indexOf('action line "'), provider);
+      assert.ok(text.includes('spell "Chrysanthemum" as C-h-r-y-s-a-n-t-h-e-m-u-m'), provider);
+      assert.ok(text.includes(PICTURE_GUIDE.text.compact_model), provider);
+    }
+    assert.ok(text.includes('percent of the frame'), `${provider}: placement`);
     // Compose mode only shows the words as context, unquoted.
     const compose = prompt(provider, {}, { copy: ENGLISH_COPY });
-    assert.ok(!compose.includes('Headline: "') && !compose.includes('Spell "'), provider);
+    assert.ok(!compose.includes('Headline: "') && !compose.includes('headline "') && !compose.includes('Spell "') && !compose.includes('spell "'), provider);
   }
 });
 
@@ -645,10 +662,14 @@ test('a placeholder in member text never reaches a provider; genuine xAI tokens 
 test('model text mode carries the text rules and the offer hierarchy; compose mode does not', () => {
   for (const provider of PROVIDERS) {
     const model = prompt(provider, { textMode: 'model' });
-    assert.ok(model.includes(PICTURE_GUIDE.text.model_mode), provider);
-    assert.ok(model.includes(PICTURE_GUIDE.text.offer_hierarchy), provider);
+    if (provider === 'openai') {
+      assert.ok(model.includes(PICTURE_GUIDE.text.model_mode), provider);
+      assert.ok(model.includes(PICTURE_GUIDE.text.offer_hierarchy), provider);
+    } else {
+      assert.ok(model.includes(PICTURE_GUIDE.text.inline_lead) && model.includes(PICTURE_GUIDE.text.compact_model), provider);
+    }
     const compose = prompt(provider);
-    assert.ok(!compose.includes(PICTURE_GUIDE.text.offer_hierarchy), provider);
+    assert.ok(!compose.includes(PICTURE_GUIDE.text.offer_hierarchy) && !compose.includes(PICTURE_GUIDE.text.compact_model), provider);
     assert.ok(!compose.includes('Render exactly'), provider);
   }
 });
@@ -660,7 +681,7 @@ test('a revision keeps the list of what stays and never repeats the whole scene 
     for (const item of PICTURE_GUIDE.edit.keep) assert.ok(edit.includes(item), `${provider} keep ${item}`);
     assert.ok(edit.length < fresh.length, `${provider}: the edit prompt is shorter than the generation prompt`);
     assert.ok(!edit.includes(TPL.picture.subject), provider);
-    assert.ok(edit.includes(`${refLabel(provider, 1)} is the previous picture.`));
+    assert.ok(edit.includes(`${refLabel(provider, 1)} is the previous picture`));
   }
   assert.ok(prompt('xai', { hasPrevious: true, comment: 'x' }).startsWith('Change only this: x'));
 });
@@ -668,7 +689,7 @@ test('a revision keeps the list of what stays and never repeats the whole scene 
 test('a change asked for while the picture is drawn again is a request, not an edit of a missing picture', () => {
   for (const provider of PROVIDERS) {
     const text = prompt(provider, { comment: 'put it on a wooden table' });
-    assert.ok(text.includes('Requested change: put it on a wooden table'), provider);
+    assert.ok(text.includes('Requested change: put it on a wooden table') || text.includes('requested change put it on a wooden table'), provider);
     assert.ok(!text.includes('previous picture'), provider);
     assert.ok(text.includes(TPL.picture.subject), provider);
   }
@@ -707,4 +728,123 @@ test('no prompt leaves a placeholder; only Gemini names a lens, once, as an appe
   }
   assert.ok(LENS.test('shot at 85mm, f/1.8'));
   assert.ok(PLACEHOLDER.test('a photo of {product} for [BRAND NAME]'));
+});
+
+// --- structure, not string assembly (round 3) -------------------------------
+
+const sentenceCount = (text: string): number => (text.match(/[.!?。！？](?=\s|$)/g) ?? []).length;
+const ROLES = Array.from({ length: 5 }, (_, i) => ({
+  product: `Teal ceramic set ${i + 1}`,
+  contents: ['2 teal ceramic cups', '1 kraft box with a printed label'],
+  description: 'Two teal ceramic cups with a printed label on kraft packaging, on an oak table',
+}));
+
+test('xAI: the whole prompt stays within four to six sentences, every photo keeps its contents, one exclusion at most', () => {
+  for (const photoCount of [2, 5]) {
+    for (const textMode of ['compose', 'model'] as const) {
+      for (const paired of [false, true]) {
+        const text = prompt('xai', { photoCount, textMode, photoRoles: paired ? ROLES.slice(0, photoCount) : [] }, { copy: { ...TEST_DRAFT, headline: 'Try "Chrysanthemum" Tea' } });
+        const where = `${photoCount} ${textMode} ${paired ? 'paired' : 'unpaired'}`;
+        const n = sentenceCount(text);
+        assert.ok(n >= 4 && n <= 6, `${where}: ${n} sentences`);
+        for (let i = 0; i < photoCount; i += 1) assert.ok(text.includes(`<IMAGE_${i}>`), where);
+        assert.ok(!text.includes(`<IMAGE_${photoCount}>`), where);
+        assert.ok((text.match(/add nothing else/g) ?? []).length <= (paired ? 1 : 0), where);
+        if (paired) for (const role of ROLES.slice(0, photoCount)) assert.ok(text.includes(`${role.product}, containing exactly 2 teal ceramic cups and 1 kraft box with a printed label`), where);
+        assert.equal((text.match(/grain/g) ?? []).length, 1, where);
+        // Material, count and colour from the photo description reach the prompt.
+        assert.ok(paired ? text.includes('oak table') : true, where);
+        // Order: subject, sources, details, light, colour, composition, then the type.
+        const at = (needle: string): number => text.indexOf(needle);
+        assert.ok(at('A real photograph of') === 0 && at('Photorealistic') < at('Lit by') && at('Lit by') < at('4:5 frame:'), where);
+        if (textMode === 'model') assert.ok(at('4:5 frame:') < at('The type reads exactly'), where);
+      }
+    }
+  }
+  // Negative control: the counter sees a seventh sentence.
+  assert.equal(sentenceCount('One. Two. Three. Four. Five. Six. Seven.'), 7);
+});
+
+test('the Gemini paragraph keeps the product details, the lens cue and the approved copy inside one narrative, closed by the short exclusion', () => {
+  const copy = { ...TEST_DRAFT, headline: 'Try "Chrysanthemum" Tea' };
+  for (const textMode of ['compose', 'model'] as const) {
+    const text = prompt('gemini', { textMode, photoCount: 2, photoRoles: ROLES.slice(0, 2) }, { copy });
+    assert.ok(!text.includes('\n'), textMode);
+    assert.ok(!/\b(Light|Mood|Headline|Sub|Body|Points|Action line|Text|Layout of numbers):/.test(text), `${textMode}: no labels`);
+    assert.ok(text.includes('containing exactly 2 teal ceramic cups and 1 kraft box with a printed label'), textMode);
+    assert.equal((text.match(/85mm lens/g) ?? []).length, 1, textMode);
+    assert.ok(text.endsWith(`${PICTURE_GUIDE.marks.english_clause}.`) && text.lastIndexOf('Nothing else:') > text.lastIndexOf('The mood is'), textMode);
+    assert.equal(text.includes('headline "Try "Chrysanthemum" Tea"'), textMode === 'model', textMode);
+    assert.ok(!text.includes('<approved_copy>'), textMode);
+  }
+});
+
+test('approved text passes through verbatim, embedded quotation marks included, in every provider', () => {
+  const copy = { ...TEST_DRAFT, headline: 'Try "Chrysanthemum" Tea' };
+  for (const provider of PROVIDERS) {
+    const text = prompt(provider, { textMode: 'model' }, { copy });
+    assert.ok(text.includes('Try "Chrysanthemum" Tea'), provider);
+    assert.ok(!text.includes("Try 'Chrysanthemum' Tea"), provider);
+  }
+});
+
+test('the product label exception reads the same in the generator and the judge; the QR room stays in every edit', () => {
+  for (const provider of PROVIDERS) {
+    const edit = prompt(provider, { hasPrevious: true, photoCount: 1, comment: 'make the light warmer' });
+    assert.ok(edit.includes('original file to be placed later') || edit.includes('original file can be placed there later'), `${provider}: QR room in the edit`);
+    assert.ok(edit.includes('already carries') || edit.includes('already printed on the product'), `${provider}: label exception in the edit`);
+    assert.ok(!/QR/.test(provider === 'xai' ? edit : ''), 'xAI stays positive');
+  }
+  const gemini = prompt('gemini', { photoCount: 1 });
+  const sentenceWithLabel = gemini.split(/(?<=\.)\s/).find((s) => s.includes('already carries')) ?? '';
+  assert.ok(!/no lettering/.test(sentenceWithLabel), 'the label permission is not contradicted in its own sentence');
+  const judge = buildJudgePrompt([{ product: 'poster text', contents: ['x'] }], 'model', true);
+  assert.ok(/already carries on its own label/.test(judge));
+  assert.ok(!/already carries on its own label/.test(buildJudgePrompt([{ product: 'poster text', contents: ['x'] }], 'model', false)), 'no photos, no label exception');
+});
+
+test('an edit is one change unless the member lists several; "and" joins instructions only', () => {
+  assert.deepEqual(splitChanges('Make the lighting warmer', 3), ['Make the lighting warmer']);
+  assert.deepEqual(splitChanges('Add salt and pepper to the table', 3), ['Add salt and pepper to the table']);
+  assert.deepEqual(splitChanges('Make the lighting warmer and remove the cup on the left', 3), ['Make the lighting warmer', 'remove the cup on the left']);
+  assert.deepEqual(splitChanges('Make the lighting warmer; remove the cup on the left', 3), ['Make the lighting warmer', 'remove the cup on the left']);
+  assert.equal(splitChanges('Warm light; remove the cup; lift the crop; turn the box', 3).length, 3);
+});
+
+test('Gemini: the second edit continues the interaction that drew the first', async () => {
+  const { job, calls } = await runJob('gemini', { previous: previousVersion(), comment: 'make the light warmer; move the cup left' }, { images: [b64(PIC_B), b64(PIC_C)] });
+  assert.equal(job.status, 'done', JSON.stringify(job.error));
+  const [one, two] = [wire(calls[0]).body, wire(calls[1]).body];
+  assert.equal(one.previous_interaction_id, undefined, 'the first edit starts from the stored picture');
+  assert.equal(two.previous_interaction_id, 'interaction-1');
+  // Negative control: the fake refuses an id it never issued.
+  const refused = fakeImageProviderFetch({ provider: 'gemini', apiKey: 'SEED', images: [TEST_PICTURE_B64], calls: [] }, 'seed');
+  const reply = await refused('https://generativelanguage.googleapis.com/v1beta/interactions', {
+    method: 'POST',
+    headers: { 'x-goog-api-key': 'SEED', 'Api-Revision': '2026-05-20', 'content-type': 'application/json' },
+    body: JSON.stringify({ ...geminiBody, model: 'seed', previous_interaction_id: 'never-issued' }),
+  });
+  assert.equal(reply.status, 400);
+});
+
+test('a fixed region of a picture revision keeps the original pixels and takes the edit elsewhere', async () => {
+  const regions = [[0, 0, 0.5, 0.25]];
+  const run = async (extra: Record<string, unknown>) => {
+    const { job } = await runJob('openai', { previous: previousVersion(TEST_DRAFT, 'model'), comment: 'make the light warmer', ...extra }, { images: [b64(PIC_B)] });
+    assert.equal(job.status, 'done', JSON.stringify(job.error));
+    return decodeRaster(Buffer.from(job.result.png, 'base64'), 'image/png');
+  };
+  const plain = await run({});
+  const kept = await run({ fixed_regions: regions });
+  const { width, height } = kept;
+  const at = (r: { pixels: Uint8Array }, x: number, y: number): string => [...r.pixels.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)].join(',');
+  const original = decodeRaster(
+    renderPoster({ picture: { data: PIC_A, mime_type: 'image/png' }, copy: TEST_DRAFT, text_mode: 'model', format: FMT, template: TPL }).png,
+    'image/png',
+  );
+  assert.equal(at(kept, 10, 10), at(original, 10, 10), 'inside the region: the original pixels');
+  assert.notEqual(at(kept, 10, 10), at(plain, 10, 10), 'without the region the edit shows there');
+  assert.equal(at(kept, width - 1, height - 1), at(plain, width - 1, height - 1), 'outside: the edit');
+  // A region without a picture revision is refused.
+  assert.equal(parseImageJobRequest({ ...request('openai'), fixed_regions: regions }), undefined);
 });

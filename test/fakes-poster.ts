@@ -201,16 +201,21 @@ const XAI_QUALITIES = ['low', 'medium', 'auto'];
 const OPENAI_IMAGE_COMPLEXITIES = ['low', 'medium', 'high'];
 const IMAGE_DATA_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 
-function geminiImageProblem(url: URL, body: unknown, model: string): string | undefined {
+function geminiImageProblem(url: URL, body: unknown, model: string, issued: ReadonlySet<string>): string | undefined {
   if (url.origin !== 'https://generativelanguage.googleapis.com') return 'wrong host';
   if (url.pathname !== '/v1beta/interactions') return 'wrong path';
   if (!isObject(body)) return 'body is not an object';
-  const extra = onlyKeys(body, ['model', 'input', 'response_format', 'generation_config']);
+  const extra = onlyKeys(body, ['model', 'input', 'response_format', 'generation_config', 'previous_interaction_id']);
   if (extra) return extra;
   if (body.model !== model) return 'unknown model';
   if (!Array.isArray(body.input) || body.input.length === 0) return 'input is required';
-  // Up to 14 reference images in total (10 objects and 4 characters).
-  if (body.input.filter((i) => isObject(i) && i.type === 'image').length > 14) return 'too many reference images (14 at most)';
+  // Up to 14 reference images in total, of which at most 10 are objects. The
+  // wire has no character marker, so every image here is an object reference.
+  const images = body.input.filter((i) => isObject(i) && i.type === 'image').length;
+  if (images > 10) return 'too many object reference images (10 at most)';
+  if (body.previous_interaction_id !== undefined && (typeof body.previous_interaction_id !== 'string' || !issued.has(body.previous_interaction_id))) {
+    return 'unknown previous_interaction_id';
+  }
   if (body.generation_config !== undefined) {
     const g = body.generation_config;
     if (!isObject(g) || onlyKeys(g, ['thinking_level']) || !['minimal', 'medium', 'high'].includes(String(g.thinking_level))) {
@@ -289,6 +294,8 @@ function xaiImageProblem(url: URL, body: unknown, model: string): string | undef
 
 export function fakeImageProviderFetch(options: FakeImageProviderOptions, model: string): typeof fetch {
   let n = 0;
+  // Interaction ids this fake has handed out (Gemini server-side state).
+  const issued = new Set<string>();
   return async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     const headers: Record<string, string> = {};
@@ -324,7 +331,7 @@ export function fakeImageProviderFetch(options: FakeImageProviderOptions, model:
     }
     const problem =
       options.provider === 'gemini'
-        ? geminiImageProblem(url, body, model)
+        ? geminiImageProblem(url, body, model, issued)
         : options.provider === 'openai'
           ? openaiImageProblem(url, body, model)
           : xaiImageProblem(url, body, model);
@@ -332,7 +339,10 @@ export function fakeImageProviderFetch(options: FakeImageProviderOptions, model:
     const payload = options.images[Math.min(n, options.images.length - 1)] ?? '';
     n += 1;
     if (options.provider === 'gemini') {
+      const id = `interaction-${issued.size + 1}`;
+      issued.add(id);
       return reply(200, {
+        id,
         steps: [{ type: 'model_output', content: [{ type: 'image', data: payload, mime_type: 'image/jpeg' }] }],
       });
     }
