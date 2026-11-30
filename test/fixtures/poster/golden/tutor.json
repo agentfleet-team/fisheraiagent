@@ -22,7 +22,9 @@
         "cta": "Book the free trial lesson",
         "angle": "a steady start",
         "feeling": "care for your child",
-        "life_forces": [7, 3]
+        "life_forces": [7, 3],
+        "considered": [7, 3, 2],
+        "headline_leads": 7
       },
       {
         "headline": "One tutor, the whole term",
@@ -36,7 +38,9 @@
         "cta": "Meet your child's tutor",
         "angle": "one steady tutor",
         "feeling": "trust that lasts",
-        "life_forces": [7]
+        "life_forces": [7],
+        "considered": [7, 2, 5],
+        "headline_leads": 7
       },
       {
         "headline": "Always know how your child is doing",
@@ -50,7 +54,9 @@
         "cta": "Discover Brightpath Tutoring",
         "angle": "the name behind the notes",
         "feeling": "quiet reassurance",
-        "life_forces": [3]
+        "life_forces": [3],
+        "considered": [3, 2, 5],
+        "headline_leads": 3
       }
     ]
   }
