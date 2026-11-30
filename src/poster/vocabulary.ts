@@ -4,7 +4,7 @@ import { RUBRIC_ROW_IDS } from './guide/checks.js';
 import { COPY_CHECKLIST } from './guide/copychecks.js';
 import { HOOKS, VARIANT_FORMULAS } from './guide/expert.js';
 import { FRAME_LIBRARY } from './guide/frames.js';
-import { LIFE_FORCE_8 } from './guide/lf8.js';
+import { LEARNED_WANTS, LIFE_FORCE_8 } from './guide/lf8.js';
 import { RAW_MENU_CODES } from './guide/menulabels.js';
 import { PURPOSES } from './contract.js';
 
@@ -47,6 +47,9 @@ export const INTERNAL_TERMS: readonly string[] = [
       ...FRAME_LIBRARY.flatMap((f) => [...frameNames(f.id), ...f.hidden]),
       ...BLIND_SPOTS.map((b) => b.id.toLowerCase()),
       ...LIFE_FORCE_8.map((f) => f.name.toLowerCase()),
+      // The owner zh-TW names of the eight and of the nine learned wants (CP-22). The owner's labels for the groups are code patterns below.
+      ...LIFE_FORCE_8.map((f) => f.owner.owner_name.toLowerCase()),
+      ...LEARNED_WANTS.map((w) => w.owner.owner_name.toLowerCase()),
       ...HOOKS.flatMap((h) => hookTerms(h.toLowerCase())),
       ...VARIANT_FORMULAS.map((f) => f.toLowerCase()),
       ...RUBRIC_TERMS,
@@ -63,7 +66,8 @@ const escape = (t: string): string =>
 
 // Words and codes written as digits (LF8, LF-3, "life force 8") are patterns,
 // not rows: the numbers are an internal record.
-const CODE_PATTERNS = ['lf\\s*-?\\s*\\d', 'life\\s*force\\s*-?\\s*(?:\\d|eight)'];
+// The owner's zh labels for the groups (加分原力, 生命原力, 八大原力) are refused inside any text.
+const CODE_PATTERNS = ['lf\\s*-?\\s*\\d', 'life\\s*force\\s*-?\\s*(?:\\d|eight)', '加分原力', '生命原力', '八大原力'];
 
 // A term is a whole word at its edges. A Latin or digit edge is bounded by
 // Latin letters and digits only, so a code written beside CJK text
@@ -76,7 +80,7 @@ const after = (term: string): string => (edgeIsAscii(term.at(-1)) ? '(?![A-Za-z0
 // labels are the framework names; the codes come from the data. A plain word
 // that equals a code ("Curiosity") is not a label.
 const LABEL_WORDS = ['hook', 'frame', 'formula', 'aida', 'lf8', 'life\\s*force'];
-const labelCodes = [...HOOKS, ...VARIANT_FORMULAS, ...FRAME_IDS, ...FRAME_LIBRARY.map((f) => f.id), ...LIFE_FORCE_8.map((f) => f.name)]
+const labelCodes = [...HOOKS, ...VARIANT_FORMULAS, ...FRAME_IDS, ...FRAME_LIBRARY.map((f) => f.id), ...LIFE_FORCE_8.map((f) => f.name), ...LIFE_FORCE_8.map((f) => f.owner.owner_name), ...LEARNED_WANTS.map((w) => w.owner.owner_name)]
   .map((c) => c.toLowerCase().trim())
   .filter((c) => c !== '')
   .sort((a, b) => b.length - a.length);

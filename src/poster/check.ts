@@ -21,6 +21,7 @@ import { MENU_FIELDS, type MemberLanguage } from './guide/menulabels.js';
 import { AUDIENCE_OPTIONS, MAX_QUESTIONS, claimHits, normalizeQuestions, withMenuOptions, type ClaimHit, type Pack } from './guide/checks.js';
 import { activeChecks, checklistFor, type CodeCheck } from './guide/copychecks.js';
 import type { VersionScore } from './score.js';
+import { lifeForceAvoidProblems } from './guide/lfavoid.js';
 import { memberHint } from './guide/memberhints.js';
 import { internalTermPattern, optionLabelProblem } from './vocabulary.js';
 
@@ -44,6 +45,8 @@ export interface InternalStrategy {
   // The hook and the variant formula the version took from the guide menus.
   hook?: string;
   formula?: string;
+  // The one learned want (1 to 9) the version added, when it added one.
+  learned_want?: number;
 }
 
 // The brief the engine froze before writing (guide: brief fields): each entry
@@ -158,6 +161,8 @@ const versionInputSchema = draftSchema
     life_forces: lifeForcesSchema,
     considered: consideredSchema,
     headline_leads: driverSchema,
+    // The one learned want the version adds, 1 to 9 (guide section 2.33); internal record only.
+    learned_want: z.number().int().min(1).max(9).optional(),
     // The optional note of the output template (guide: template field order).
     note: z.string().trim().min(1).max(MAX_NOTE_CHARS).optional(),
   })
@@ -587,6 +592,10 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     if (on('fields')) q?.push(...fieldRuleProblems(d, purpose, sources.brief));
     if (on('ctaVerb')) q?.push(...ctaVerbProblems(d, purpose, sources.brief));
     if (on('priceTalk')) q?.push(...priceTalkProblems(d, purpose));
+    // The avoid rule of the lead Life Force (CP-22): a hint, except where it blocks.
+    const avoid = lifeForceAvoidProblems(v.life_forces[0], [draftText(d), d.note ?? '', d.angle, d.feeling ?? ''].join('\n'), own);
+    q?.push(...avoid.hints);
+    facts.push(...avoid.block.map((b) => `version ${i + 1}: ${b}`));
   });
   const briefText = [parsed.brief.proposition.value, parsed.brief.offer.value, parsed.brief.period.value].join('\n');
   const memberText = [briefText, ...drafts.map((d) => `${draftText(d)}\n${d.note ?? ''}\n${d.angle}\n${d.feeling ?? ''}`)].join('\n');
@@ -602,7 +611,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
   const versions: CopyVersion[] = drafts.map(
-    ({ life_forces: _life, considered: _considered, headline_leads: _leads, hook: _hook, formula: _formula, ...v }, i) => {
+    ({ life_forces: _life, considered: _considered, headline_leads: _leads, learned_want: _learned, hook: _hook, formula: _formula, ...v }, i) => {
       const hints = versionHints(sources.scores?.[i], quality[i] ?? [], [...(codeHints[i] ?? []), ...(propositionAdvice.length > 0 ? [PROPOSITION_HINT] : [])], languageOf(sources.brief));
       return hints.length === 0 ? v : { ...v, hints };
     },
@@ -612,6 +621,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     life_forces: v.life_forces,
     hook: v.hook,
     formula: v.formula,
+    ...(v.learned_want === undefined ? {} : { learned_want: v.learned_want }),
   }));
   const unsupported = (sources.scores ?? []).flatMap((s, i) => (s.unsupported ? [i] : []));
   const unsupportedClaims: Record<number, string[]> = {};
@@ -754,6 +764,8 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
     ],
     written,
   );
+  const avoid = lifeForceAvoidProblems(patch.life_forces?.[0], draftText(draft), own);
+  quality.push(...avoid.hints);
   if (patch.life_forces !== undefined) {
     for (const d of driverProblems({
       life_forces: patch.life_forces,
@@ -773,7 +785,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   const source = `${sources.brief}\n${sources.brandText}\n${sources.comment}\n${previousText}`;
   const facts = factProblems(memberText, source, 'none of the brief, the brand text, the comment or the previous draft');
   const claimed = claimProblems(on('pack') ? sources.pack : undefined, `${memberText}`, source);
-  facts.push(...claimed.unsupported);
+  facts.push(...claimed.unsupported, ...avoid.block);
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
   const lead = patch.life_forces?.[0];

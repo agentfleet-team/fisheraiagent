@@ -1,6 +1,6 @@
 // The expert guide, read as data (intent rules 43-46). The text under
 // guides/expert/ is copied verbatim by a script from the port map; this module
-// never writes guide content. It loads six sections, refuses a file whose body
+// never writes guide content. It loads seven sections, refuses a file whose body
 // no longer matches the sha256 in guides/expert/index.json, and reads the menus
 // and numbers the engine checks against out of those files:
 //   2.4  purpose playbooks (CP-04)        2.5  brief fields (CP-05)
@@ -8,6 +8,7 @@
 //        prefixes and verbs, claim patterns (CP-10, CP-11, CP-12)
 //   2.10 generation rules (CP-13)         2.14 consultant duties (CP-17)
 //   2.15 FAB selling-point object (CP-19)
+//   2.33 owner Life Force 8 and nine learned wants (CP-22)
 // A section that loses a part this module reads fails at startup, not in a job.
 
 import { createHash } from 'node:crypto';
@@ -17,7 +18,7 @@ import { z } from 'zod';
 import { PURPOSES, type Purpose } from '../contract.js';
 import { LATIN_GUIDE } from './latin.js';
 
-export const EXPERT_VERSION = 'expert-guide-v1';
+export const EXPERT_VERSION = 'expert-guide-v2';
 
 const DIR = fileURLToPath(new URL('../../../guides/expert/', import.meta.url));
 
@@ -141,6 +142,72 @@ function parseNine(body: string): NineRows {
   };
 }
 
+// --- 2.33 owner Life Force 8 and nine learned wants (CP-22) -------------------
+
+export interface OwnerLifeForce {
+  id: number;
+  owner_name: string;
+  core_desire: string;
+  brief_cue: string;
+  headline_pattern: string;
+  avoid_rule: string;
+}
+
+export interface OwnerLearnedWant {
+  owner_name: string;
+  want: string;
+  brief_cue: string;
+  how_to_add: string;
+  pairs_with: readonly number[];
+}
+
+const tableRows = (body: string, firstHeader: string): string[][] => {
+  const lines = body.split('\n');
+  const start = lines.findIndex((l) => l.startsWith('|') && l.split('|')[1]?.trim() === firstHeader);
+  if (start < 0) throw new Error(`guides/expert: the table "${firstHeader}" not found`);
+  const rows: string[][] = [];
+  for (const l of lines.slice(start + 2)) {
+    if (!l.startsWith('|')) break;
+    rows.push(l.split('|').slice(1, -1).map((c) => c.trim()));
+  }
+  return rows;
+};
+
+function parseOwnerLf8(body: string): readonly OwnerLifeForce[] {
+  const rows = tableRows(body, '#').map((c, i): OwnerLifeForce => {
+    const cell = (n: number): string => need(c[n], `Life Force row ${i + 1} cell ${n}`);
+    if (Number(cell(0)) !== i + 1) throw new Error(`guides/expert: Life Force row ${i + 1} is out of order`);
+    return {
+      id: i + 1,
+      owner_name: cell(1),
+      core_desire: cell(2),
+      brief_cue: cell(3),
+      headline_pattern: cell(4),
+      avoid_rule: cell(5),
+    };
+  });
+  if (rows.length !== 8) throw new Error(`guides/expert: expected 8 Life Force rows, found ${rows.length}`);
+  return rows;
+}
+
+function parseOwnerLearned(body: string): readonly OwnerLearnedWant[] {
+  const rows = tableRows(body, 'Owner name').map((c, i): OwnerLearnedWant => {
+    const cell = (n: number): string => need(c[n], `learned want row ${i + 1} cell ${n}`);
+    return {
+      owner_name: cell(0),
+      want: cell(1),
+      brief_cue: cell(2),
+      how_to_add: cell(3),
+      pairs_with: cell(4).split(',').map((n) => Number(n.trim())),
+    };
+  });
+  if (rows.length !== 9) throw new Error(`guides/expert: expected 9 learned want rows, found ${rows.length}`);
+  for (const r of rows) {
+    if (r.pairs_with.some((n) => !Number.isInteger(n) || n < 1 || n > 8)) throw new Error(`guides/expert: learned want ${r.owner_name} pairs with an unknown Life Force`);
+  }
+  return rows;
+}
+
 // --- the loaded guide --------------------------------------------------------
 
 const S24 = expertSection('section-2-4.md');
@@ -149,12 +216,15 @@ const S29 = expertSection('section-2-9.md');
 const S210 = expertSection('section-2-10.md');
 const S214 = expertSection('section-2-14.md');
 const S215 = expertSection('section-2-15.md');
+const S233 = expertSection('section-2-33.md');
 
 export const PLAYBOOKS = parsePlaybooks(S24);
 export const BRIEF_FIELD_LINES: readonly string[] = need(numbered(S25), 'the brief fields');
 export const GENERATION_RULE_LINES: readonly string[] = need(numbered(S210), 'the generation rules');
 export const CONSULTANT_DUTY_LINES: readonly string[] = need(numbered(S214), 'the consultant duties');
 export const NINE = parseNine(S29);
+export const OWNER_LF8: readonly OwnerLifeForce[] = parseOwnerLf8(S233);
+export const OWNER_LEARNED_WANTS: readonly OwnerLearnedWant[] = parseOwnerLearned(S233);
 
 export const HOOKS: readonly string[] = NINE.hooks;
 export const FRAME_OF: Readonly<Record<Purpose, FrameId>> = Object.freeze({ ...NINE.frameOf });
@@ -188,6 +258,7 @@ export const EXPERT_PROMPT_LINES: readonly string[] = [
   labelled('Generation rules ("ask" is the BRIEF, "brand_facts.texts" is the BRAND TEXT and the audience lines):', S210),
   labelled('Consultant duties:', S214),
   labelled('Selling-point object and template fields:', S215),
+  labelled('Owner Life Force 8 and nine learned wants (owner names, brief cues, headline patterns, avoid rules):', S233),
 ];
 
 // --- member-copy rules read from the rows ------------------------------------

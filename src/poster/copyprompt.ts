@@ -23,7 +23,7 @@ import {
   LIFE_FORCE_8,
 } from './guide/lf8.js';
 
-export const COPY_PROMPT_VERSION = 'copy-guide-v1c';
+export const COPY_PROMPT_VERSION = 'copy-guide-v1d';
 
 // The data modules under ./guide carry their own version ids. The prompt
 // version above moves with every edit to this block or to any of them; the
@@ -61,11 +61,13 @@ const purposeLines: readonly string[] = [
 ];
 
 const lifeForceLines: readonly string[] = LIFE_FORCE_8.map(
-  (f) => `${f.id} = ${f.name}. Use when ${f.use_when}. Avoid when ${f.avoid_when}.`,
+  (f) =>
+    `${f.id} = ${f.name}. Use when ${f.use_when}. Avoid when ${f.avoid_when}. Owner name ${f.owner.owner_name}; brief cue: ${f.owner.brief_cue}; avoid rule: ${f.owner.avoid_rule}.`,
 );
 
 const learnedLines: readonly string[] = [
-  `Secondary appeals (internal, optional, supporting only, never the lead): ${LEARNED_WANTS.map((w) => w.name).join('; ')}. ${LEARNED_WANTS_NOTE}`,
+  `Secondary appeals (internal, optional, supporting only, never the lead). A version adds at most one, as a number in "learned_want": ${LEARNED_WANTS.map((w, i) => `${i + 1} = ${w.name} (owner name ${w.owner.owner_name}; pairs with ${w.owner.pairs_with.join(', ')})`).join('; ')}. ${LEARNED_WANTS_NOTE}`,
+  'Choose the lead driver from the owner brief cues above: the cue that the BRIEF and the BRAND TEXT match most directly. Add one learned want only when it supports the lead and its cue is in the BRIEF; put the "how to add it" move of the owner row into the copy. The headline leads with the lead driver.',
 ];
 
 const frameLines: readonly string[] = FRAME_LIBRARY.map(
@@ -92,6 +94,7 @@ export const COPY_GUIDE_LINES: readonly string[] = [
   '"angle" names the version\'s approach in plain member words (for example "store visit with friends") — never a frame name, a driver name, a code or a number, and no two versions share a label.',
   '"feeling" is one plain phrase naming the human want the version leans on, shaped by the drivers without naming them.',
   '"life_forces" holds the driver numbers, one or two, for the internal record only. The first number is the driver the headline leads with.',
+  '"learned_want" (optional, one number from 1 to 9) records the one learned want the version adds, for the internal record only.',
 ];
 
 export const COPY_GUIDE_BLOCK: string = COPY_GUIDE_LINES.join('\n');
