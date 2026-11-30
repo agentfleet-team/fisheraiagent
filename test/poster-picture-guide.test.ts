@@ -1271,3 +1271,20 @@ test('xAI budget (regression probe): fresh and correction prompts segment to 4-6
   }
   assert.ok(counts.every((n) => n >= 4 && n <= 6), `fresh and correction: ${counts}`);
 });
+
+test('xAI budget (item 4 oracle): the no-photo fresh compose prompt stays 4-6 sentences, positive only, on the job wire', async () => {
+  const count = new Intl.Segmenter('en', { granularity: 'sentence' });
+  const sentences = (text: string): number => [...count.segment(text)].filter((s) => s.segment.trim() !== '').length;
+  const over = { brief: 'A ceramic cup on a table', brand_text: 'A ceramic studio', brand_profile: { colours: ['#336699', '#cc9944'] } };
+  const built = prompt('xai', { textMode: 'compose', hasPrevious: false, photoCount: 0 }, over);
+  assert.ok(!/ignore all text, brand and watermark/i.test(built), built);
+  assert.ok(sentences(built) >= 4 && sentences(built) <= 6, `xAI full prompt segments: ${sentences(built)}`);
+  // The same request through the actual job reaches the wire with the same count.
+  const { job, calls } = await runJob('xai', { ...over, text_mode: 'compose' });
+  assert.equal(job.status, 'done', JSON.stringify(job.error));
+  const sent = wire(calls[0]).prompt;
+  assert.ok(!/ignore all text, brand and watermark/i.test(sent), sent);
+  assert.ok(sentences(sent) >= 4 && sentences(sent) <= 6, `wire segments: ${sentences(sent)}`);
+  // Negative control: the counter sees a three-sentence prompt as too short.
+  assert.equal(sentences('One. Two. Three.'), 3);
+});

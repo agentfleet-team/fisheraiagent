@@ -598,24 +598,37 @@ const SEGMENTER = new Intl.Segmenter('en', { granularity: 'sentence' });
 const sentenceCount = (prompt: string): number => [...SEGMENTER.segment(prompt)].filter((seg) => seg.segment.trim() !== '').length;
 
 const XAI_MAX_SENTENCES = 6;
+const XAI_MIN_SENTENCES = 4;
 
 // Optional slots, dropped in this order while the prompt is over budget.
 type XaiSlot = 'brand' | 'descriptions' | 'brief';
 const XAI_DROP_ORDER: readonly XaiSlot[] = ['brand', 'descriptions', 'brief'];
 
+// Optional positive slots, added in this order while the prompt is under the
+// floor: the mood as its own sentence, then the backdrop setting as its own.
+// Both come from the loaded guide; neither is a negative clause.
+type XaiExtra = 'light' | 'setting';
+const XAI_EXTRA_ORDER: readonly XaiExtra[] = ['light', 'setting'];
+
 function renderXai(s: Scene): string {
   const budget = XAI_MAX_SENTENCES;
   const dropped = new Set<XaiSlot>();
-  let prompt = renderXaiWith(s, dropped);
+  const extras = new Set<XaiExtra>();
+  let prompt = renderXaiWith(s, dropped, extras);
+  for (const slot of XAI_EXTRA_ORDER) {
+    if (sentenceCount(prompt) >= XAI_MIN_SENTENCES) break;
+    extras.add(slot);
+    prompt = renderXaiWith(s, dropped, extras);
+  }
   for (const slot of XAI_DROP_ORDER) {
     if (sentenceCount(prompt) <= budget) break;
     dropped.add(slot);
-    prompt = renderXaiWith(s, dropped);
+    prompt = renderXaiWith(s, dropped, extras);
   }
   return prompt;
 }
 
-function renderXaiWith(s: Scene, dropped: ReadonlySet<XaiSlot>): string {
+function renderXaiWith(s: Scene, dropped: ReadonlySet<XaiSlot>, extras: ReadonlySet<XaiExtra>): string {
   const { realism, marks, text } = s.guide;
   const label = (n: number): string => `<IMAGE_${n - 1}>`;
   const marksPositive = `${marks.positive_surfaces}${s.productRefs ? `, and ${marks.product_label_positive}` : ''}, and ${lowerFirst(bare(marks.qr_blank_positive))}`;
@@ -677,7 +690,13 @@ function renderXaiWith(s: Scene, dropped: ReadonlySet<XaiSlot>): string {
   const brand = s.brandText === '(none given)' || dropped.has('brand') ? '' : `; brand text ${clause(s.brandText)}`;
   const redraw = s.redraw === undefined ? '' : `; requested change ${clause(s.redraw)}`;
   const lightCore = `Lit by ${lowerFirst(bare(s.light))}${colour === undefined ? '' : `, and ${lowerFirst(colour)}`}, with ${lowerFirst(bare(s.mood))}`;
-  const look = `${bare(realism.register_positive)}, with ${lowerFirst(realism.grain_lead)}, and ${realism.backdrop_context}; ${lowerFirst(marksPositive)}.`;
+  const setting = extras.has('setting');
+  const look = `${bare(realism.register_positive)}, with ${lowerFirst(realism.grain_lead)}${setting ? '' : `, and ${realism.backdrop_context}`}; ${lowerFirst(marksPositive)}.`;
+  const settingSentence = setting ? [sentence(upperFirst(bare(realism.backdrop_context)))] : [];
+  const moodSplit = extras.has('light');
+  const lightText = moodSplit
+    ? `Lit by ${lowerFirst(bare(s.light))}${colour === undefined ? '' : `, and ${lowerFirst(colour)}`}. ${sentence(upperFirst(bare(s.mood)))}`
+    : `${lightCore}.`;
   if (s.textMode === 'model') {
     // Sentence budget: the sources fold into the subject sentence; light,
     // mood, composition, the text area and the overlay rule share one
@@ -693,7 +712,8 @@ function renderXaiWith(s: Scene, dropped: ReadonlySet<XaiSlot>): string {
     `A real photograph of ${clause(s.subjectName)}, ${s.subject}${brief}${brand}${redraw}.`,
     ...(sourcesText === '' ? [] : [sourcesText]),
     look,
-    `${lightCore}.`,
+    ...settingSentence,
+    lightText,
     `${composition(s)}${s.composition === undefined ? '' : `, ${lowerFirst(bare(s.composition))}`}${s.hierarchy === undefined ? '' : `, ${lowerFirst(bare(s.hierarchy))}`}, and the ${s.emptyPosition} ${s.emptyShare} percent of the frame is a smooth, evenly toned, softly out-of-focus backdrop.`,
   ].join(' ');
 }
