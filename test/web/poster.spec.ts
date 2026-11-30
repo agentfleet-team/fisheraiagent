@@ -373,11 +373,28 @@ test('a poster version can be recomposed, picture-revised and adopted', async ()
   assert.deepEqual(await page.locator('#format-select option').allTextContents(), [
     'Instagram post (4:5)',
     'Story (9:16)',
+    'Square post (1:1)',
   ]);
+
+  // The template picker: one card per active template, the default for
+  // conversion preselected; a purpose filter with no match empties the grid;
+  // picking a card selects it.
+  assert.deepEqual(await page.locator('#template-grid .template-card').evaluateAll((els) => els.map((e) => e.getAttribute('data-template')).sort()), [
+    'full-bleed-bottom-band',
+    'hero-top-band',
+  ]);
+  assert.equal(await page.locator('#template-grid .template-card[aria-checked="true"]').getAttribute('data-template'), 'full-bleed-bottom-band');
+  assert.equal(await page.locator('#template-grid .template-card svg rect').count() > 4, true);
+  await page.selectOption('#category-select', 'food-beverage');
+  assert.equal(await page.locator('#template-grid .template-card').count(), 2);
+  await page.selectOption('#purpose-select', '');
+  await page.locator('#template-grid .template-card[data-template="hero-top-band"]').click();
+  assert.equal(await page.locator('#template-grid .template-card[aria-checked="true"]').getAttribute('data-template'), 'hero-top-band');
 
   await page.click('#image-btn');
   await page.waitForSelector('#poster:not([hidden])', { timeout: 20_000 });
   assert.equal(await page.locator('#iversions .version-tab').count(), 1);
+  assert.equal(await page.inputValue('#e-template'), 'hero-top-band');
 
   // A text revision recomposes with zero provider calls.
   await page.fill('#e-headline', 'Edited headline');

@@ -188,7 +188,9 @@ components:
         copy: { $ref: '#/components/schemas/CopyDraft' }
         approved_hash: { type: string, pattern: '^[0-9a-f]{64}$' }
         format: { type: string, description: 'A format id from formats/poster.json.' }
-        layout: { type: string, description: 'The layout variant name inside the format record.' }
+        layout: { type: string, description: 'The template id (same value as template).' }
+        template: { type: string, description: 'The template that laid this version out; absent on versions made before templates (they count as full-bleed-bottom-band).' }
+        template_version: { type: integer, minimum: 1 }
         text_mode: { $ref: '#/components/schemas/TextMode' }
         comment: { type: string, nullable: true, maxLength: 1000, description: 'The picture comment that produced this version; null on the first.' }
         parent: { type: integer, nullable: true, description: 'The 1-based index of the version it was based on; null on the first.' }
@@ -206,6 +208,7 @@ components:
         provider: { $ref: '#/components/schemas/Provider' }
         text_mode: { $ref: '#/components/schemas/TextMode' }
         format: { type: string, description: 'A format id from formats/poster.json (the page reads the list from /v1/config). A revision inherits the previous version’s format when absent.' }
+        template: { type: string, description: 'An active template id from templates/ (the page reads the list from /v1/config). A revision inherits the previous version’s template when absent. A template or format other than the previous version’s draws a new picture and needs the provider key; combined with comment it is invalid_request.' }
         logo: { $ref: '#/components/schemas/ImageAsset' }
         photos: { type: array, maxItems: 6, items: { $ref: '#/components/schemas/ImageAsset' } }
         brand_profile: { $ref: '#/components/schemas/BrandProfile', description: 'The structured brand profile; when the job does not name a logo or photos itself, the profile’s assets are the job’s.' }
@@ -224,7 +227,10 @@ components:
         check: { $ref: '#/components/schemas/PictureCheck' }
         width: { type: integer }
         height: { type: integer }
-        gaps: { type: array, items: { type: string, enum: [logo, photos] }, description: 'Inputs the job ran without.' }
+        gaps: { type: array, items: { type: string }, description: 'Inputs the job ran without: logo, photos, or a template variable with no data. Its zone stays reserved and empty.' }
+        flags: { type: array, items: { type: string }, description: 'Copy that did not fit its zone as written: too_long:<zone>, cut:<zone>, too_many:<zone>. Absent when nothing was flagged.' }
+        template: { type: string }
+        template_version: { type: integer, minimum: 1 }
     PictureCheck:
       type: object
       additionalProperties: false
@@ -427,9 +433,27 @@ components:
       properties:
         stages: { type: array, items: { $ref: '#/components/schemas/Stage' } }
         text_modes: { type: array, items: { $ref: '#/components/schemas/TextMode' } }
+        purposes: { type: array, items: { type: string }, description: 'The template purposes the picker filters by.' }
+        templates:
+          type: array
+          description: The active templates from templates/ for the picker; `thumb` is a zone schematic of the first format.
+          items:
+            type: object
+            required: [id, name, category, purpose, version, formats, default_for_purpose]
+            properties:
+              id: { type: string }
+              name: { type: object, properties: { zh-TW: { type: string }, en: { type: string } } }
+              category: { type: string }
+              purpose: { type: string }
+              version: { type: integer }
+              formats: { type: array, items: { type: string } }
+              default_for_purpose: { type: boolean }
+              required_fields: { type: array, items: { type: string } }
+              optional_fields: { type: array, items: { type: string } }
+              thumb: { type: object }
         formats:
           type: array
-          description: The poster formats from formats/poster.json — canvas size, label and layout id. The page picks one per image job.
+          description: The poster formats from formats/poster.json — canvas size, label and the default template id (`layout`, kept for older clients). The page picks one per image job.
           items:
             type: object
             required: [id, label, layout, width, height]

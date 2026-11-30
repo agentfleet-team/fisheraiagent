@@ -18,6 +18,7 @@ import {
   parseJudgement,
   photoRoles,
 } from '../src/poster/imagecheck.js';
+import { LEGACY_TEMPLATE_ID, TEMPLATES } from '../src/poster/templates.js';
 import { buildImagePrompt } from '../src/poster/imageprompt.js';
 import { createImageModel } from '../src/poster/imagemodels.js';
 import { createPosterService } from '../src/poster/service.js';
@@ -103,6 +104,7 @@ test('the picture prompt gives each paired photo the fixed contents role line', 
   const prompt = buildImagePrompt({
     request: baseRequest(),
     format,
+    template: TEMPLATES[LEGACY_TEMPLATE_ID],
     textMode: 'compose',
     hasPrevious: false,
     photoCount: 2,
@@ -119,6 +121,7 @@ test('the picture prompt gives each paired photo the fixed contents role line', 
   const revised = buildImagePrompt({
     request: baseRequest(),
     format,
+    template: TEMPLATES[LEGACY_TEMPLATE_ID],
     textMode: 'compose',
     hasPrevious: true,
     photoCount: 1,

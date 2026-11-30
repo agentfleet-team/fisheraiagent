@@ -1,5 +1,6 @@
 import { sniffMime, type ImageMime, type Provider } from './contract.js';
 import { PosterError } from './errors.js';
+import type { PosterAspect } from './formats.js';
 import { errorCodeForStatus } from './models.js';
 
 // The image port: one picture call per provider, used by the picture node of
@@ -28,7 +29,7 @@ export interface PictureRequest {
   aspect: PosterAspect;
 }
 
-export type PosterAspect = '4:5' | '9:16';
+export type { PosterAspect };
 
 // Provider parameters per ratio. Gemini takes both ratios by name. OpenAI
 // takes only a pixel size (custom WIDTHxHEIGHT: multiples of 16, ratio
@@ -36,8 +37,8 @@ export type PosterAspect = '4:5' | '9:16';
 // the prompt still states 4:5 and the compose crop fits the canvas.
 //   https://developers.openai.com/api/docs/guides/image-generation
 //   https://docs.x.ai/developers/model-capabilities/images/generation
-export const OPENAI_SIZE: Record<PosterAspect, string> = { '4:5': '1024x1280', '9:16': '1152x2048' };
-export const XAI_ASPECT: Record<PosterAspect, string> = { '4:5': '3:4', '9:16': '9:16' };
+export const OPENAI_SIZE: Record<PosterAspect, string> = { '4:5': '1024x1280', '9:16': '1152x2048', '1:1': '1024x1024' };
+export const XAI_ASPECT: Record<PosterAspect, string> = { '4:5': '3:4', '9:16': '9:16', '1:1': '1:1' };
 
 export interface Picture {
   data: Buffer;

@@ -11,7 +11,8 @@ import type {
   Stage,
 } from './contract.js';
 import { errorView, PosterError, posterCodeOf, type PosterErrorView } from './errors.js';
-import { DEFAULT_FORMAT_ID, FORMATS, getFormat, type PosterFormat } from './formats.js';
+import { DEFAULT_FORMAT_ID, FORMATS, type PosterFormat } from './formats.js';
+import { resolveJobLayout, type Template } from './templates.js';
 import type { ImageModel, Picture } from './imagemodels.js';
 import { logLine, type PosterLogSink } from './log.js';
 import { buildImagePrompt, PICTURE_PROMPT_VERSION } from './imageprompt.js';
@@ -38,7 +39,10 @@ export interface ImageJobResult {
   // version record so the next revision can send it back.
   picture: { mime_type: ImageMime; data: string };
   format: string;
+  // The template id (the stage 2b `layout` field carries the same value).
   layout: string;
+  template: string;
+  template_version: number;
   // The picture prompt that drew the picture (rule 28). A recompose keeps
   // the previous version's record.
   picture_prompt_version?: PictureVersionRecord;
@@ -47,7 +51,11 @@ export interface ImageJobResult {
   check?: PictureCheck;
   width: number;
   height: number;
+  // Template variables with no data (their zones stay reserved and empty).
   gaps: string[];
+  // Copy that did not fit its zone as written (see ComposedPoster.flags);
+  // absent when nothing was flagged.
+  flags?: string[];
 }
 
 export interface ImageJobView {
@@ -93,6 +101,7 @@ type NodeLog = (
 interface CheckJob {
   request: ImageJobRequest;
   format: PosterFormat;
+  template: Template;
   textMode: 'compose' | 'model';
   refs: Picture[];
   roles: PhotoRole[];
@@ -158,11 +167,19 @@ export class ImageJobStore {
       // not say otherwise) its format; a fresh job defaults to compose mode
       // and the default format.
       const textMode = request.text_mode ?? request.previous?.text_mode ?? 'compose';
-      const format = getFormat(request.format ?? request.previous?.format) ?? FORMATS[DEFAULT_FORMAT_ID];
+      // The template and format: a revision inherits the previous version's.
+      // A different template or format draws the picture again (#136): the
+      // zones, the product area and the empty area are not the same.
+      const resolved = resolveJobLayout(request, DEFAULT_FORMAT_ID);
+      const template = resolved.template;
+      const format = FORMATS[resolved.formatId] ?? FORMATS[DEFAULT_FORMAT_ID];
+      if (format === undefined) throw new PosterError('internal_error');
+      const recompose = request.previous !== undefined && request.comment === undefined && !resolved.switched;
+      const sourcePrevious = request.previous !== undefined && !resolved.switched;
       let generated: Picture;
       let promptVersion: PictureVersionRecord | undefined;
       let check: PictureCheck | undefined;
-      if (request.previous !== undefined && request.comment === undefined) {
+      if (request.previous !== undefined && recompose) {
         // Text/layout revision: recompose on the stored picture bytes. Zero
         // model calls — there is no picture node.
         generated = decodeAsset(request.previous.picture);
@@ -174,13 +191,13 @@ export class ImageJobStore {
         const roles = photoRoles(request);
         // A picture revision puts the previous picture first on the edit
         // route; a fresh job gets only the brand references.
-        const references =
-          request.previous === undefined ? refs : [decodeAsset(request.previous.picture), ...refs];
+        const references = request.previous === undefined || !sourcePrevious ? refs : [decodeAsset(request.previous.picture), ...refs];
         const prompt = buildImagePrompt({
           request,
           format,
+          template,
           textMode,
-          hasPrevious: request.previous !== undefined,
+          hasPrevious: sourcePrevious,
           photoCount: refs.length,
           photoRoles: roles,
           ...(request.comment === undefined ? {} : { comment: request.comment }),
@@ -203,7 +220,7 @@ export class ImageJobStore {
         const targets = checkTargets(roles);
         if (targets.length > 0 && this.deps.visionFactory !== undefined) {
           const outcome = await this.checkAndCorrect(
-            { request, format, textMode, refs, roles, targets, picture: generated, apiKey },
+            { request, format, template, textMode, refs, roles, targets, picture: generated, apiKey },
             node,
           );
           generated = outcome.picture;
@@ -221,6 +238,7 @@ export class ImageJobStore {
           logo: request.logo === undefined ? undefined : decodeAsset(request.logo),
           text_mode: textMode,
           format,
+          template,
         });
         compose.end();
       } catch (err) {
@@ -230,7 +248,7 @@ export class ImageJobStore {
       const gaps: string[] = [];
       if (request.logo === undefined) gaps.push('logo');
       // Photos only feed the model call; a recompose never uses them.
-      if (request.comment !== undefined || request.previous === undefined) {
+      if (!recompose) {
         if ((request.photos ?? []).length === 0) gaps.push('photos');
       }
       record.result = {
@@ -238,12 +256,15 @@ export class ImageJobStore {
         png: poster.png.toString('base64'),
         picture: { mime_type: generated.mime_type, data: generated.data.toString('base64') },
         format: format.id,
-        layout: format.layout,
+        layout: template.id,
+        template: template.id,
+        template_version: template.version,
         ...(promptVersion === undefined ? {} : { picture_prompt_version: promptVersion }),
         ...(check === undefined ? {} : { check }),
         width: poster.width,
         height: poster.height,
-        gaps,
+        gaps: [...new Set([...gaps, ...poster.gaps])],
+        ...(poster.flags.length === 0 ? {} : { flags: poster.flags }),
       };
       record.status = 'done';
       logLine(this.deps.logSink, 'job_done', { job_id: id, provider: request.provider });
@@ -300,6 +321,7 @@ export class ImageJobStore {
     const prompt = buildImagePrompt({
       request: input.request,
       format: input.format,
+      template: input.template,
       textMode: input.textMode,
       hasPrevious: true,
       photoCount: input.refs.length,

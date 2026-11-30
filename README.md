@@ -27,7 +27,7 @@ Technical source code, operational templates, and architecture decision records 
 | Transcript tool | [`src/`](src/) | CLI, HTTP job service, Discord bot, MCP server, [`web/`](web/) page, and [`openapi.yaml`](openapi.yaml). |
 | Digest tool | [`src/digest/`](src/digest/) | Script generation job API ([README](src/digest/README.md)). |
 | Voice tool | [`src/voice/`](src/voice/) | Text-to-speech MP3 and time-mark job API ([README](src/voice/README.md)). |
-| Poster tool | [`src/poster/`](src/poster/) | Copy draft and image job APIs, poster revisions and adopt, sign-in with invite list, three model providers ([README](src/poster/README.md)); page in [`web-poster/`](web-poster/); format data in [`formats/`](formats/). |
+| Poster tool | [`src/poster/`](src/poster/) | Copy draft and image job APIs, poster revisions and adopt, sign-in with invite list, three model providers ([README](src/poster/README.md)); page in [`web-poster/`](web-poster/); format data in [`formats/`](formats/) and template data in [`templates/`](templates/). |
 | Mac caption reader | [`src/caption-reader.ts`](src/caption-reader.ts) | Standalone HTTP caption reader ([`src/caption-reader-service.ts`](src/caption-reader-service.ts)) and remote adapter ([`src/captions-remote.ts`](src/captions-remote.ts)). |
 | Architecture decisions (ADRs) | [`docs/adr/`](docs/adr/) | Public technical ADRs, starting with [ADR 0001](docs/adr/0001-captions-first-transcript-source.md). |
 | Private technical RFCs and ADRs | allen-ai-os `docs/morning-podcast/rfc/` (RFC-001..004); allen-ai-os `docs/adr/0012-morning-podcast-night-loop.md` and `docs/adr/0013-mac-inbound-channels.md` | Text pointers only. The allen-ai-os repository is private. |

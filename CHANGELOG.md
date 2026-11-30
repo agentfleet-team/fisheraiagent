@@ -9,6 +9,27 @@ git tags on `main`.
 
 ### Added
 
+- Poster template library, foundation (agentfleet-team/fisheraiagent#136):
+  a poster template is one versioned JSON file in `templates/`, shared by
+  every tenant and read by both engines; adding one is a data change only.
+  A record holds, per format (`ig-4x5`, `story-9x16`, new `square-1x1`),
+  the zones as canvas fractions (picture box, logo, text, image), the
+  backing panels, per-zone `max_chars` and `min_pt`; the variables it
+  reads; the picture instruction (subject, frame share, position, empty
+  area); required and optional fields and `copy_shape`. The loader refuses
+  a template whose text overlaps the picture box. The picture prompt and
+  compose read the template, so text never lands on the product and copy
+  that does not fit is cut and listed in the result's `flags`; a variable
+  with no data keeps its zone reserved and appears in `gaps`. The old
+  formats file keeps only the canvas; its layout became the template
+  `full-bleed-bottom-band` (the default; the body paragraph is no longer
+  drawn, as the band has no room for it), and `hero-top-band` is new. The
+  job request and version record gain `template`; a template or format
+  switch draws a new picture instead of cropping the old one, so it needs
+  the provider key. `GET /v1/config` lists `templates` and `purposes`; the
+  page gains a template picker (filter by purpose and category, one
+  thumbnail per template).
+
 - Poster brand profile (agentfleet-team/fisheraiagent#157): both job
   contracts gain an optional, strict `brand_profile` — the member's tenant
   data as structured fields (`story`, `products` with `contents`,

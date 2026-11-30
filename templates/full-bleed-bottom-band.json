@@ -1,0 +1,293 @@
+{
+  "id": "full-bleed-bottom-band",
+  "name": {
+    "zh-TW": "滿版照片，底部文字帶",
+    "en": "Full-bleed photo, text band at the bottom"
+  },
+  "category": "food-beverage",
+  "purpose": "conversion",
+  "version": 1,
+  "status": "active",
+  "default_for_purpose": true,
+  "formats": {
+    "ig-4x5": {
+      "zones": [
+        {
+          "id": "picture",
+          "kind": "picture",
+          "box": [0.08, 0.1, 0.84, 0.4]
+        },
+        {
+          "id": "logo",
+          "kind": "logo",
+          "box": [0.035185, 0.028148, 0.12963, 0.103704],
+          "var": "logo"
+        },
+        {
+          "id": "headline",
+          "kind": "text",
+          "box": [0.063, 0.595, 0.874, 0.13],
+          "var": "headline",
+          "max_chars": 24,
+          "size_pt": 68,
+          "min_pt": 44,
+          "weight": 700,
+          "line_height": 1.25,
+          "style": "plain",
+          "backing": "band"
+        },
+        {
+          "id": "sub",
+          "kind": "text",
+          "box": [0.063, 0.73, 0.874, 0.07],
+          "var": "sub",
+          "max_chars": 40,
+          "size_pt": 32,
+          "min_pt": 24,
+          "weight": 400,
+          "line_height": 1.4,
+          "style": "plain",
+          "backing": "band"
+        },
+        {
+          "id": "points",
+          "kind": "text",
+          "box": [0.063, 0.805, 0.874, 0.11],
+          "var": "selling_points",
+          "max_chars": 60,
+          "size_pt": 28,
+          "min_pt": 22,
+          "weight": 400,
+          "line_height": 1.5,
+          "style": "plain",
+          "backing": "band"
+        },
+        {
+          "id": "cta",
+          "kind": "text",
+          "box": [0.063, 0.925, 0.874, 0.045],
+          "var": "cta",
+          "max_chars": 16,
+          "size_pt": 32,
+          "min_pt": 24,
+          "weight": 700,
+          "line_height": 1.4,
+          "style": "chip",
+          "backing": "band"
+        }
+      ],
+      "backings": {
+        "band": {
+          "box": [0, 0.58, 1, 0.42],
+          "opacity": 0.8,
+          "feather": 0.06
+        }
+      }
+    },
+    "story-9x16": {
+      "zones": [
+        {
+          "id": "picture",
+          "kind": "picture",
+          "box": [0.08, 0.1, 0.84, 0.4]
+        },
+        {
+          "id": "logo",
+          "kind": "logo",
+          "box": [0.046296, 0.026042, 0.138889, 0.078125],
+          "var": "logo"
+        },
+        {
+          "id": "headline",
+          "kind": "text",
+          "box": [0.063, 0.595, 0.874, 0.12],
+          "var": "headline",
+          "max_chars": 24,
+          "size_pt": 88,
+          "min_pt": 56,
+          "weight": 700,
+          "line_height": 1.25,
+          "style": "plain",
+          "backing": "band"
+        },
+        {
+          "id": "sub",
+          "kind": "text",
+          "box": [0.063, 0.72, 0.874, 0.08],
+          "var": "sub",
+          "max_chars": 40,
+          "size_pt": 44,
+          "min_pt": 30,
+          "weight": 400,
+          "line_height": 1.4,
+          "style": "plain",
+          "backing": "band"
+        },
+        {
+          "id": "points",
+          "kind": "text",
+          "box": [0.063, 0.805, 0.874, 0.11],
+          "var": "selling_points",
+          "max_chars": 60,
+          "size_pt": 36,
+          "min_pt": 26,
+          "weight": 400,
+          "line_height": 1.5,
+          "style": "plain",
+          "backing": "band"
+        },
+        {
+          "id": "cta",
+          "kind": "text",
+          "box": [0.063, 0.925, 0.874, 0.04],
+          "var": "cta",
+          "max_chars": 16,
+          "size_pt": 40,
+          "min_pt": 28,
+          "weight": 700,
+          "line_height": 1.4,
+          "style": "chip",
+          "backing": "band"
+        }
+      ],
+      "backings": {
+        "band": {
+          "box": [0, 0.58, 1, 0.42],
+          "opacity": 0.8,
+          "feather": 0.06
+        }
+      }
+    },
+    "square-1x1": {
+      "zones": [
+        {
+          "id": "picture",
+          "kind": "picture",
+          "box": [0.08, 0.1, 0.84, 0.4]
+        },
+        {
+          "id": "logo",
+          "kind": "logo",
+          "box": [0.035, 0.035, 0.12, 0.12],
+          "var": "logo"
+        },
+        {
+          "id": "headline",
+          "kind": "text",
+          "box": [0.063, 0.595, 0.874, 0.14],
+          "var": "headline",
+          "max_chars": 24,
+          "size_pt": 56,
+          "min_pt": 38,
+          "weight": 700,
+          "line_height": 1.25,
+          "style": "plain",
+          "backing": "band"
+        },
+        {
+          "id": "sub",
+          "kind": "text",
+          "box": [0.063, 0.74, 0.874, 0.07],
+          "var": "sub",
+          "max_chars": 40,
+          "size_pt": 28,
+          "min_pt": 22,
+          "weight": 400,
+          "line_height": 1.4,
+          "style": "plain",
+          "backing": "band"
+        },
+        {
+          "id": "points",
+          "kind": "text",
+          "box": [0.063, 0.815, 0.874, 0.11],
+          "var": "selling_points",
+          "max_chars": 60,
+          "size_pt": 24,
+          "min_pt": 20,
+          "weight": 400,
+          "line_height": 1.5,
+          "style": "plain",
+          "backing": "band"
+        },
+        {
+          "id": "cta",
+          "kind": "text",
+          "box": [0.063, 0.935, 0.874, 0.045],
+          "var": "cta",
+          "max_chars": 16,
+          "size_pt": 26,
+          "min_pt": 20,
+          "weight": 700,
+          "line_height": 1.4,
+          "style": "chip",
+          "backing": "band"
+        }
+      ],
+      "backings": {
+        "band": {
+          "box": [0, 0.58, 1, 0.42],
+          "opacity": 0.8,
+          "feather": 0.06
+        }
+      }
+    }
+  },
+  "variables": [
+    {
+      "name": "headline",
+      "source": "copy"
+    },
+    {
+      "name": "sub",
+      "source": "copy"
+    },
+    {
+      "name": "selling_points",
+      "source": "copy",
+      "repeat": {
+        "max": 3
+      }
+    },
+    {
+      "name": "cta",
+      "source": "copy"
+    },
+    {
+      "name": "logo",
+      "source": "tenant"
+    }
+  ],
+  "picture": {
+    "subject": "the product the brief and the brand profile describe, one hero subject, on a plain surface with at most one supporting prop that the sources name",
+    "frame_share": 0.4,
+    "position": "upper",
+    "empty_area": {
+      "position": "lower",
+      "share": 0.42
+    },
+    "light": "soft window light from the upper left, diffused, with a gentle highlight on the product surface and a soft shadow falling to the lower right.",
+    "text_in_picture": false
+  },
+  "required_fields": [
+    "headline",
+    "sub",
+    "selling_points",
+    "cta"
+  ],
+  "optional_fields": [
+    "logo"
+  ],
+  "copy_shape": {
+    "include": [
+      "headline",
+      "sub",
+      "selling_points",
+      "cta"
+    ],
+    "omit": [
+      "body"
+    ],
+    "note": "A headline, one supporting line, up to three short selling points and one action."
+  }
+}

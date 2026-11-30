@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { isFormatId } from './formats.js';
+import { isActiveTemplateId } from './templates.js';
 
 // The copy job contract. Every input is explicit: a later stage can keep the
 // brief and the brand text on the server without changing this shape.
@@ -281,6 +282,10 @@ export const imageVersionSchema = z
     approved_hash: hashSchema,
     format: z.string().min(1).max(40),
     layout: z.string().min(1).max(40),
+    // The template that laid this version out (#136). Absent on versions
+    // made before templates; they count as the legacy full-bleed layout.
+    template: z.string().min(1).max(60).optional(),
+    template_version: z.number().int().min(1).optional(),
     text_mode: z.enum(['compose', 'model']),
     // The picture comment that produced this version, and the 1-based
     // index of the version it was based on; null on the first version.
@@ -311,6 +316,15 @@ export const imageJobRequestSchema = z
       .min(1)
       .max(40)
       .refine(isFormatId, { message: 'unknown format' })
+      .optional(),
+    // A template id from templates/ (active only); a revision inherits the
+    // previous version's template when absent. A different template or
+    // format than the previous version's draws the picture again.
+    template: z
+      .string()
+      .min(1)
+      .max(60)
+      .refine(isActiveTemplateId, { message: 'unknown template' })
       .optional(),
     logo: assetSchema.optional(),
     photos: z.array(assetSchema).max(MAX_PHOTOS).optional(),
