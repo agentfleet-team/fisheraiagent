@@ -24,6 +24,11 @@ const openaiSchema = z
   .object({
     endpoint_with_photos: z.literal('edits'),
     quality: z.enum(['low', 'medium', 'high', 'auto']),
+    // Vendor: higher complexity when layout decisions are left open (a fresh
+    // picture), low for a targeted edit.
+    complexity: z.object({ generate: z.enum(['low', 'medium', 'high']), edit: z.enum(['low', 'medium', 'high']) }).strict(),
+    // The images[] limit of the edits endpoint.
+    max_references: z.number().int().min(1).max(16),
     sizes: byAspect(z.string().regex(/^\d+x\d+$/)),
     legal: z
       .object({
@@ -71,20 +76,41 @@ const guideSchema = z
         authentic: prose,
         avoid: z.array(prose).min(1),
         camera_cue: prose,
+        camera_appearance: prose,
+        backdrop_context: prose,
+        surface_cues: prose,
+        grain_lead: prose,
       })
       .strict(),
     marks: z
       .object({
         no_object_marks: prose,
         positive_surfaces: prose,
+        surfaces_tail: prose,
         negative_wording: prose,
         qr: prose,
         product_label: prose,
+        product_label_positive: prose,
+        negatives: z.array(prose).min(1),
+        english_clause: prose,
+        language_positive: prose,
+        no_object_marks_with_label: prose,
+        qr_blank: prose,
+        qr_blank_positive: prose,
       })
       .strict(),
+    palette: z.object({ lead: prose, tints: prose, accent: prose }).strict(),
     text: z.object({ model_mode: prose, offer_hierarchy: prose }).strict(),
     references: z
-      .object({ numbering: prose, placeholders: text, photo: prose, previous: prose, paired_tail: prose })
+      .object({
+        numbering: prose,
+        placeholders: text,
+        photo: prose,
+        previous: prose,
+        paired_tail: prose,
+        preserve_openai: prose,
+        preserve_gemini: prose,
+      })
       .strict(),
     edit: z
       .object({
@@ -92,6 +118,9 @@ const guideSchema = z
         keep: z.array(prose).min(1),
         pixel_exact: prose,
         clean_source: prose,
+        // One change per provider edit: a comment with more is split, and the
+        // rest folds into the last pass.
+        max_changes: z.number().int().min(1).max(5),
       })
       .strict(),
     providers: z
@@ -101,12 +130,25 @@ const guideSchema = z
           .object({
             // The uppercase K is required: lowercase is rejected upstream.
             image_size: z.string().regex(/^[124]K$/),
+            // Every attached image is an object image (limit 10 of 14 total).
+            max_references: z.number().int().min(1).max(10),
+            // Thinking is always on; the provider default (medium) applies
+            // to ordinary scenes and this level to complex ones.
+            complex: z
+              .object({
+                thinking_level: z.enum(['minimal', 'medium', 'high']),
+                min_references: z.number().int().min(1),
+                min_items: z.number().int().min(1),
+              })
+              .strict(),
             aspect_ratio: byAspect(z.string().regex(/^\d+:\d+$/)),
           })
           .strict(),
         xai: z
           .object({
             quality: z.enum(['low', 'medium', 'auto']),
+            // Vendor: up to five source images for one edit.
+            max_references: z.number().int().min(1).max(5),
             resolution: z.enum(['1k', '2k']),
             aspect_ratio: byAspect(z.string().regex(/^\d+:\d+$/)),
             // xAI has no 4:5: it draws the nearest ratio and code crops.

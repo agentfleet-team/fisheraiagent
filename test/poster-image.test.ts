@@ -730,8 +730,11 @@ for (const provider of PROVIDERS) {
       const job1 = await pollImage(h, first.body.job_id);
       const fresh = wireOf(provider, h.calls[0] as FakeImageCall);
       assert.deepEqual(fresh.images, photos.map((p) => p.data));
-      assert.ok(fresh.prompt.includes(`${refLabel(provider, 1)} is product photo 1 of 2. It is the only source of the product's shape, colour, portion and arrangement.`));
-      assert.ok(fresh.prompt.includes(`${refLabel(provider, 2)} is product photo 2 of 2.`));
+      assert.ok(fresh.prompt.includes(`${refLabel(provider, 1)} is product photo 1 of 2`));
+      assert.ok(fresh.prompt.includes(`${refLabel(provider, 2)} is product photo 2 of 2`));
+      // OpenAI and Gemini give each photo its own role sentences; xAI shares one.
+      if (provider !== 'xai') assert.ok(fresh.prompt.includes("It is the only source of the product's shape, colour, portion and arrangement."));
+      else assert.ok(fresh.prompt.includes("the only source of the product, in its exact shape, colour, portion and count"));
 
       const rev = await postImage(h, jobBody({ provider, photos, previous: previousOf(job1.result), comment: 'warmer light' }), provider);
       await pollImage(h, rev.body.job_id);

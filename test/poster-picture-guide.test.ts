@@ -1,37 +1,61 @@
 // Picture guide and provider adapters (agentfleet-team/fisheraiagent#182):
 // the guide is validated data, one scene spec renders three ways, and each
-// provider call carries its own size, quality and reference shape. Provider
-// fakes only; nothing here reaches a network.
+// provider call carries its own size, quality, limits and reference shape.
+// Provider fakes only; nothing here reaches a network.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { Resvg } from '@resvg/resvg-js';
+import { splitChanges } from '../src/poster/changes.js';
+import { decodeRaster, renderPoster } from '../src/poster/compose.js';
 import { approvedCopyHash, parseImageJobRequest, PROVIDERS, type Provider } from '../src/poster/contract.js';
+import { PosterError } from '../src/poster/errors.js';
 import { DEFAULT_FORMAT_ID, FORMATS } from '../src/poster/formats.js';
-import { buildImagePrompt } from '../src/poster/imageprompt.js';
-import { createImageModel } from '../src/poster/imagemodels.js';
+import { buildJudgePrompt, textTarget } from '../src/poster/imagecheck.js';
+import { ImageJobStore } from '../src/poster/imagejobs.js';
+import { buildImagePrompt, type ImagePromptInput } from '../src/poster/imageprompt.js';
+import { createImageModel, createImageVariantsModel, type PictureRequest } from '../src/poster/imagemodels.js';
 import { parsePictureGuide, PICTURE_GUIDE } from '../src/poster/pictureguide.js';
 import { activeTemplates, LEGACY_TEMPLATE_ID, TEMPLATES } from '../src/poster/templates.js';
-import { fakeImageProviderFetch, type FakeImageCall } from './fakes-poster.js';
+import { createVisionModel } from '../src/poster/visionmodels.js';
+import { fakeImageProviderFetch, fakeVisionProviderFetch, type FakeCall, type FakeImageCall } from './fakes-poster.js';
 import { refLabel, TEST_DRAFT, TEST_PICTURE, TEST_PICTURE_B64 } from './poster-image-helpers.js';
 
 const FMT = FORMATS[DEFAULT_FORMAT_ID];
 const TPL = TEMPLATES[LEGACY_TEMPLATE_ID];
 const MODELS: Record<Provider, string> = { gemini: 'gemini-test', openai: 'openai-test', xai: 'xai-test' };
+const KEYS: Record<Provider, string> = { gemini: 'SEED-G', openai: 'SEED-O', xai: 'SEED-X' };
+const BRIEF = 'A ceramic cup on a table. Warm kitchen, steam rising.';
+const COLOURS = ['#336699', '#cc9944'];
+const TART = { name: 'Harbor Tart', contents: ['3 strawberry halves', '1 mint leaf'] };
 
-const request = (provider: Provider) => {
+// Built from parts so the file holds no literal address.
+const SLASHES = '/'.repeat(2);
+const SVG_NS = `http:${SLASHES}www.w3.org/2000/svg`;
+const png = (fill: string): Buffer =>
+  Buffer.from(new Resvg(`<svg xmlns="${SVG_NS}" width="200" height="300"><rect width="200" height="300" fill="${fill}"/></svg>`).render().asPng());
+const PIC_A = png('#204060');
+const PIC_B = png('#a04030');
+const PIC_C = png('#30a040');
+const b64 = (b: Buffer): string => b.toString('base64');
+
+const request = (provider: Provider, over: Record<string, unknown> = {}) => {
+  const copy = (over.copy as typeof TEST_DRAFT | undefined) ?? TEST_DRAFT;
   const parsed = parseImageJobRequest({
-    copy: TEST_DRAFT,
-    approved_hash: approvedCopyHash(TEST_DRAFT),
-    brief: 'A ceramic cup on a table.',
-    brand_text: '',
+    copy,
+    approved_hash: approvedCopyHash(copy),
+    brief: BRIEF,
+    brand_text: 'Ceramic studio',
     provider,
+    brand_profile: { colours: COLOURS },
+    ...over,
   });
-  assert.ok(parsed);
+  assert.ok(parsed, JSON.stringify(over).slice(0, 200));
   return parsed;
 };
 
-const prompt = (provider: Provider, over: Partial<Parameters<typeof buildImagePrompt>[0]> = {}): string =>
+const prompt = (provider: Provider, over: Partial<ImagePromptInput> = {}, reqOver: Record<string, unknown> = {}): string =>
   buildImagePrompt({
-    request: request(provider),
+    request: request(provider, reqOver),
     provider,
     format: FMT,
     template: TPL,
@@ -42,6 +66,7 @@ const prompt = (provider: Provider, over: Partial<Parameters<typeof buildImagePr
   });
 
 const clone = (): any => JSON.parse(JSON.stringify(PICTURE_GUIDE));
+const negation = /\b(no|not|never|without|avoid|nothing|don't)\b/gi;
 
 // --- the guide is validated data ---------------------------------------------
 
@@ -51,7 +76,7 @@ test('the picture guide loads with a version id and every size legal', () => {
   assert.ok(parsePictureGuide(clone()));
 });
 
-test('the guide loader refuses an illegal size, a lowercase image size, a placeholder and an unknown key', () => {
+test('the guide loader refuses an illegal size, a lowercase image size, a bad limit, a placeholder and an unknown key', () => {
   const bad = (edit: (g: any) => void): void => {
     const g = clone();
     edit(g);
@@ -60,6 +85,9 @@ test('the guide loader refuses an illegal size, a lowercase image size, a placeh
   bad((g) => { g.providers.openai.sizes['4:5'] = '1000x1250'; });
   bad((g) => { g.providers.openai.sizes['4:5'] = '1024x1024'; });
   bad((g) => { g.providers.openai.sizes['9:16'] = '512x912'; });
+  bad((g) => { g.providers.openai.complexity.edit = 'extreme'; });
+  bad((g) => { g.providers.openai.max_references = 17; });
+  bad((g) => { g.providers.xai.max_references = 6; });
   bad((g) => { g.providers.gemini.image_size = '1k'; });
   bad((g) => { g.providers.xai.resolution = '4k'; });
   bad((g) => { g.realism.register = 'a photograph of [PRODUCT NAME]'; });
@@ -70,54 +98,340 @@ test('the guide loader refuses an illegal size, a lowercase image size, a placeh
 
 // --- the provider calls ------------------------------------------------------
 
-async function call(provider: Provider, aspect: '4:5' | '9:16' | '1:1', withPhoto: boolean): Promise<any> {
+async function call(provider: Provider, over: Partial<PictureRequest> & { photos?: number } = {}): Promise<{ url: string; body: any }> {
   const calls: FakeImageCall[] = [];
-  const keys: Record<Provider, string> = { gemini: 'SEED-G', openai: 'SEED-O', xai: 'SEED-X' };
   const model = createImageModel({
     provider,
-    apiKey: keys[provider],
+    apiKey: KEYS[provider],
     model: MODELS[provider],
-    fetchImpl: fakeImageProviderFetch({ provider, apiKey: keys[provider], images: [TEST_PICTURE_B64], calls }, MODELS[provider]),
+    fetchImpl: fakeImageProviderFetch({ provider, apiKey: KEYS[provider], images: [TEST_PICTURE_B64], calls }, MODELS[provider]),
   });
+  const { photos = 0, ...rest } = over;
   await model({
     prompt: 'p',
-    references: withPhoto ? [{ mime_type: 'image/png', data: TEST_PICTURE }] : [],
-    aspect,
+    references: Array.from({ length: photos }, () => ({ mime_type: 'image/png' as const, data: TEST_PICTURE })),
+    aspect: '4:5',
+    ...rest,
   });
   assert.equal(calls.length, 1);
   return { url: calls[0]?.url ?? '', body: JSON.parse(calls[0]?.body ?? '{}') };
 }
 
-test('OpenAI: photos go to the edits endpoint as images[] with a legal WxH size', async () => {
+test('OpenAI: photos go to the edits endpoint as images[] with a legal WxH size, high quality and complexity by kind', async () => {
   for (const aspect of ['4:5', '9:16', '1:1'] as const) {
-    const withPhoto = await call('openai', aspect, true);
+    const withPhoto = await call('openai', { photos: 1, aspect });
     assert.ok(withPhoto.url.endsWith('/v1/images/edits'));
     assert.equal(withPhoto.body.images.length, 1);
-    assert.match(withPhoto.body.size, /^\d+x\d+$/);
     assert.equal(withPhoto.body.size, PICTURE_GUIDE.providers.openai.sizes[aspect]);
-    const text = await call('openai', aspect, false);
+    const text = await call('openai', { aspect });
     assert.ok(text.url.endsWith('/v1/images/generations'));
     assert.equal(text.body.images, undefined);
   }
+  const fresh = (await call('openai', { photos: 1 })).body;
+  assert.equal(fresh.quality, 'high');
+  assert.equal(fresh.complexity, 'high', 'open layout: high complexity');
+  assert.equal((await call('openai', { photos: 1, edit: true })).body.complexity, 'low', 'targeted edit: low complexity');
+  assert.equal(fresh.n, 1);
 });
 
-test('Gemini: the ratio is named and the image size has an uppercase K', async () => {
+test('Gemini: the ratio is named, the image size is exactly 2K, the keys are snake case', async () => {
   for (const aspect of ['4:5', '9:16', '1:1'] as const) {
-    const { body } = await call('gemini', aspect, true);
+    const { body } = await call('gemini', { photos: 1, aspect });
     assert.equal(body.response_format.aspect_ratio, aspect);
-    assert.match(body.response_format.image_size, /^[124]K$/);
+    assert.equal(body.response_format.image_size, '2K');
+    assert.deepEqual(Object.keys(body.response_format).sort(), ['aspect_ratio', 'image_size', 'mime_type', 'type']);
   }
+  // The provider default thinking applies to an ordinary scene; a complex one asks for high.
+  assert.equal((await call('gemini', { photos: 1 })).body.generation_config, undefined);
+  assert.deepEqual((await call('gemini', { photos: 1, complex: true })).body.generation_config, { thinking_level: 'high' });
 });
 
 test('xAI: 3:4 for 4:5 (code crops), quality and resolution pinned, b64_json', async () => {
-  const { body, url } = await call('xai', '4:5', true);
+  const { body, url } = await call('xai', { photos: 1 });
   assert.ok(url.endsWith('/v1/images/edits'));
   assert.equal(body.aspect_ratio, '3:4');
   assert.equal(body.quality, 'medium');
   assert.equal(body.resolution, '2k');
   assert.equal(body.response_format, 'b64_json');
   assert.equal(PICTURE_GUIDE.providers.xai.crop_to_requested, true);
-  assert.equal((await call('xai', '9:16', false)).body.aspect_ratio, '9:16');
+  assert.equal((await call('xai', { aspect: '9:16' })).body.aspect_ratio, '9:16');
+});
+
+// --- request fakes reject what the real tools reject ---------------------------
+
+const photoUrl = `data:image/png;base64,${TEST_PICTURE_B64}`;
+async function probe(provider: Provider, url: string, body: unknown, contentType = 'application/json'): Promise<number> {
+  const f = fakeImageProviderFetch({ provider, apiKey: 'SEED', images: [TEST_PICTURE_B64], calls: [] }, 'seed');
+  const auth: Record<string, string> =
+    provider === 'gemini' ? { 'x-goog-api-key': 'SEED', 'Api-Revision': '2026-05-20' } : { authorization: 'Bearer SEED' };
+  return (await f(url, { method: 'POST', headers: { ...auth, 'content-type': contentType }, body: JSON.stringify(body) })).status;
+}
+const origin = (host: string): string => `https:${SLASHES}${host}`;
+const OPENAI_EDITS = `${origin('api.openai.com')}/v1/images/edits`;
+const XAI_EDITS = `${origin('api.x.ai')}/v1/images/edits`;
+const GEMINI_URL = `${origin('generativelanguage.googleapis.com')}/v1beta/interactions`;
+const openaiBody = { model: 'seed', prompt: 'p', size: '1024x1280', quality: 'high', complexity: 'low', images: [{ image_url: photoUrl }] };
+const imagePart = { type: 'image', mime_type: 'image/png', data: TEST_PICTURE_B64 };
+const geminiBody = {
+  model: 'seed',
+  input: [{ type: 'text', text: 'p' }, imagePart],
+  response_format: { type: 'image', mime_type: 'image/jpeg', aspect_ratio: '4:5', image_size: '2K' },
+};
+const xaiBody = { model: 'seed', prompt: 'p', n: 1, aspect_ratio: '3:4', resolution: '2k', quality: 'medium', response_format: 'b64_json', images: [{ url: photoUrl }] };
+
+test('the image fakes accept the legal shapes and reject the limits and bad values (with valid controls)', async () => {
+  // Valid controls first: each must pass, so a rejection below proves the check can fail.
+  assert.equal(await probe('openai', OPENAI_EDITS, openaiBody), 200);
+  assert.equal(await probe('openai', OPENAI_EDITS, { ...openaiBody, images: Array(16).fill({ image_url: photoUrl }) }), 200);
+  assert.equal(await probe('gemini', GEMINI_URL, geminiBody), 200);
+  assert.equal(await probe('gemini', GEMINI_URL, { ...geminiBody, input: [geminiBody.input[0], ...Array(14).fill(imagePart)] }), 200);
+  assert.equal(await probe('gemini', GEMINI_URL, { ...geminiBody, generation_config: { thinking_level: 'high' } }), 200);
+  assert.equal(await probe('xai', XAI_EDITS, xaiBody), 200);
+  assert.equal(await probe('xai', XAI_EDITS, { ...xaiBody, images: Array(5).fill({ url: photoUrl }) }), 200);
+  // Rejections.
+  assert.equal(await probe('openai', OPENAI_EDITS, { ...openaiBody, size: '1440x1800' }), 400);
+  assert.equal(await probe('openai', OPENAI_EDITS, { ...openaiBody, images: [{ url: photoUrl }] }), 400);
+  assert.equal(await probe('openai', OPENAI_EDITS, { ...openaiBody, complexity: 'extreme' }), 400);
+  assert.equal(await probe('openai', OPENAI_EDITS, { ...openaiBody, images: Array(17).fill({ image_url: photoUrl }) }), 400);
+  assert.equal(await probe('gemini', GEMINI_URL, { ...geminiBody, response_format: { ...geminiBody.response_format, image_size: '1k' } }), 400);
+  assert.equal(await probe('gemini', GEMINI_URL, { ...geminiBody, input: [geminiBody.input[0], ...Array(15).fill(imagePart)] }), 400);
+  assert.equal(await probe('gemini', GEMINI_URL, { ...geminiBody, generation_config: { thinking_level: 'extreme' } }), 400);
+  assert.equal(await probe('gemini', GEMINI_URL, { ...geminiBody, generationConfig: { thinkingLevel: 'high' } }), 400);
+  assert.equal(await probe('xai', XAI_EDITS, { ...xaiBody, aspect_ratio: '4:5' }), 400);
+  assert.equal(await probe('xai', XAI_EDITS, { ...xaiBody, quality: 'high' }), 400);
+  assert.equal(await probe('xai', XAI_EDITS, xaiBody, 'multipart/form-data'), 415);
+  assert.equal(await probe('xai', XAI_EDITS, { ...xaiBody, images: Array(6).fill({ url: photoUrl }) }), 400);
+});
+
+test('an adapter refuses more references than the provider takes, before any call leaves', async () => {
+  for (const [provider, limit] of [['openai', 16], ['gemini', 10], ['xai', 5]] as const) {
+    assert.equal(PICTURE_GUIDE.providers[provider].max_references, limit);
+    const calls: FakeImageCall[] = [];
+    const model = createImageModel({
+      provider,
+      apiKey: KEYS[provider],
+      model: MODELS[provider],
+      fetchImpl: fakeImageProviderFetch({ provider, apiKey: KEYS[provider], images: [TEST_PICTURE_B64], calls }, MODELS[provider]),
+    });
+    const refs = (n: number) => Array.from({ length: n }, () => ({ mime_type: 'image/png' as const, data: TEST_PICTURE }));
+    await model({ prompt: 'p', references: refs(limit), aspect: '4:5' });
+    assert.equal(calls.length, 1, `${provider} at the limit`);
+    await assert.rejects(model({ prompt: 'p', references: refs(limit + 1), aspect: '4:5' }), (e) => e instanceof PosterError && e.code === 'invalid_request');
+    assert.equal(calls.length, 1, `${provider}: nothing sent over the limit`);
+  }
+});
+
+// --- jobs: reference limits, edits, variants, text check ----------------------
+
+const asset = (data: Buffer) => ({ mime_type: 'image/png' as const, data: b64(data) });
+const previousVersion = (copy = TEST_DRAFT, text_mode: 'compose' | 'model' = 'compose') => ({
+  picture: asset(PIC_A),
+  copy,
+  approved_hash: approvedCopyHash(copy),
+  format: DEFAULT_FORMAT_ID,
+  layout: LEGACY_TEMPLATE_ID,
+  text_mode,
+  comment: null,
+  parent: null,
+});
+
+interface JobRun {
+  job: any;
+  calls: FakeImageCall[];
+  visionCalls: FakeCall[];
+}
+async function runJob(provider: Provider, over: Record<string, unknown>, options: { images?: string[]; judge?: string[] } = {}): Promise<JobRun> {
+  const calls: FakeImageCall[] = [];
+  const visionCalls: FakeCall[] = [];
+  // One fake per job, so a sequence of replies runs across the calls.
+  const imageFetch = fakeImageProviderFetch({ provider, apiKey: KEYS[provider], images: options.images ?? [TEST_PICTURE_B64], calls }, MODELS[provider]);
+  const visionFetch = fakeVisionProviderFetch({ provider, apiKey: KEYS[provider], texts: options.judge ?? [], calls: visionCalls }, MODELS[provider]);
+  const store = new ImageJobStore({
+    modelFactory: (p, key) => createImageModel({ provider: p, apiKey: key, model: MODELS[p], fetchImpl: imageFetch }),
+    ...(options.judge === undefined
+      ? {}
+      : { visionFactory: (p: Provider, key: string) => createVisionModel({ provider: p, apiKey: key, model: MODELS[p], fetchImpl: visionFetch }) }),
+    logSink: () => undefined,
+  });
+  const out = store.submit('alice', request(provider, over), KEYS[provider]);
+  assert.equal(out.kind, 'accepted');
+  const id = out.kind === 'accepted' ? out.jobId : '';
+  for (let i = 0; i < 200; i += 1) {
+    const view = store.get('alice', id);
+    if (view?.status === 'done' || view?.status === 'failed') return { job: view, calls, visionCalls };
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error('job did not finish');
+}
+
+const wire = (call: FakeImageCall | undefined): { prompt: string; images: string[]; body: any } => {
+  const body = JSON.parse(call?.body ?? '{}');
+  if (call?.provider === 'gemini') {
+    return {
+      prompt: body.input.find((i: any) => i.type === 'text').text,
+      images: body.input.filter((i: any) => i.type === 'image').map((i: any) => i.data),
+      body,
+    };
+  }
+  const urls: string[] = (body.images ?? []).map((i: any) => i.image_url ?? i.url);
+  return { prompt: body.prompt, images: urls.map((u) => u.slice(u.indexOf(',') + 1)), body };
+};
+
+test('xAI job: six uploaded photos send five, and the prompt names exactly those five', async () => {
+  const photos = Array.from({ length: 6 }, () => asset(TEST_PICTURE));
+  const { job, calls } = await runJob('xai', { photos });
+  assert.equal(job.status, 'done', JSON.stringify(job.error));
+  const sent = wire(calls[0]);
+  assert.equal(sent.images.length, 5);
+  assert.ok(sent.prompt.includes('<IMAGE_4> is product photo 5 of 5'), sent.prompt);
+  assert.ok(!sent.prompt.includes('<IMAGE_5>') && !sent.prompt.includes('of 6'));
+  // Negative control: the same request on OpenAI keeps all six.
+  const openai = await runJob('openai', { photos });
+  assert.equal(wire(openai.calls[0]).images.length, 6);
+});
+
+test('xAI revision: five photos plus the previous picture send five inputs, previous first', async () => {
+  const photos = [PIC_B, PIC_C, PIC_B, PIC_C, PIC_B].map(asset);
+  const { job, calls } = await runJob('xai', { photos, previous: previousVersion(), comment: 'make the light warmer' });
+  assert.equal(job.status, 'done', JSON.stringify(job.error));
+  const sent = wire(calls[0]);
+  assert.equal(sent.images.length, 5);
+  assert.equal(sent.images[0], b64(PIC_A), 'the previous picture keeps the first slot');
+  assert.ok(sent.prompt.includes('<IMAGE_0> is the previous picture.') && sent.prompt.includes('<IMAGE_4> is product photo 4 of 4.'), sent.prompt);
+  assert.ok(!sent.prompt.includes('<IMAGE_5>'));
+});
+
+test('Gemini: a complex scene (three or more inputs) asks for high thinking, an ordinary one does not', async () => {
+  const many = await runJob('gemini', { photos: [asset(PIC_B), asset(PIC_C), asset(PIC_B)] });
+  assert.deepEqual(wire(many.calls[0]).body.generation_config, { thinking_level: 'high' });
+  const few = await runJob('gemini', { photos: [asset(PIC_B)] });
+  assert.equal(wire(few.calls[0]).body.generation_config, undefined);
+});
+
+test('OpenAI jobs: a fresh picture has high complexity and an edit has low', async () => {
+  const fresh = await runJob('openai', { photos: [asset(PIC_B)] });
+  assert.equal(wire(fresh.calls[0]).body.complexity, 'high');
+  assert.equal(wire(fresh.calls[0]).body.quality, 'high');
+  const edit = await runJob('openai', { photos: [asset(PIC_B)], previous: previousVersion(), comment: 'make the light warmer' });
+  assert.equal(wire(edit.calls[0]).body.complexity, 'low');
+});
+
+test('variants: OpenAI and xAI send n and keep every output; Gemini makes independent calls', async () => {
+  const images = [b64(PIC_A), b64(PIC_B), b64(PIC_C)];
+  for (const provider of ['openai', 'xai'] as const) {
+    const calls: FakeImageCall[] = [];
+    const many = createImageVariantsModel({
+      provider,
+      apiKey: KEYS[provider],
+      model: MODELS[provider],
+      fetchImpl: fakeImageProviderFetch({ provider, apiKey: KEYS[provider], images, calls }, MODELS[provider]),
+    });
+    const pictures = await many({ prompt: 'p', references: [{ mime_type: 'image/png', data: TEST_PICTURE }], aspect: '9:16', variants: 3 });
+    assert.equal(calls.length, 1, provider);
+    assert.equal(JSON.parse(calls[0]?.body ?? '{}').n, 3);
+    assert.deepEqual(pictures.map((p) => b64(p.data)), images, provider);
+  }
+  const calls: FakeImageCall[] = [];
+  const gemini = createImageVariantsModel({
+    provider: 'gemini',
+    apiKey: KEYS.gemini,
+    model: MODELS.gemini,
+    fetchImpl: fakeImageProviderFetch({ provider: 'gemini', apiKey: KEYS.gemini, images, calls }, MODELS.gemini),
+  });
+  const pictures = await gemini({ prompt: 'p', references: [{ mime_type: 'image/png', data: TEST_PICTURE }], aspect: '9:16', variants: 3 });
+  assert.equal(calls.length, 3);
+  assert.equal(pictures.length, 3);
+  assert.equal(new Set(pictures.map((p) => b64(p.data))).size, 3, 'three different outputs');
+  for (const c of calls) {
+    const body = JSON.parse(c.body);
+    assert.equal(body.response_format.aspect_ratio, '9:16');
+    assert.equal(body.response_format.image_size, '2K');
+    assert.equal(body.n, undefined);
+  }
+  // A single-image job keeps its contract: one call, n = 1, one picture.
+  const single = await runJob('openai', {});
+  assert.equal(JSON.parse(single.calls[0]?.body ?? '{}').n, 1);
+  const bad = createImageVariantsModel({ provider: 'openai', apiKey: 'k', model: 'm', fetchImpl: async () => new Response('{}') });
+  await assert.rejects(bad({ prompt: 'p', references: [], aspect: '4:5', variants: 11 }), (e) => e instanceof PosterError && e.code === 'invalid_request');
+});
+
+// --- edits: one change per provider edit ---------------------------------------
+
+test('a picture comment splits into its changes; more than the limit fold into the last', () => {
+  assert.deepEqual(splitChanges('make the light warmer', 3), ['make the light warmer']);
+  assert.deepEqual(splitChanges('make the light warmer; move the product left', 3), ['make the light warmer', 'move the product left']);
+  assert.deepEqual(splitChanges('1. warmer light\n2) product to the left', 3), ['warmer light', 'product to the left']);
+  assert.deepEqual(splitChanges('Make the light warmer. Move the cup left.', 3), ['Make the light warmer', 'Move the cup left.'].map((s, i) => (i === 0 ? 'Make the light warmer.' : s)));
+  assert.deepEqual(splitChanges('make the cup 1.5 times larger', 3), ['make the cup 1.5 times larger'], 'a decimal is not a sentence end');
+  assert.deepEqual(splitChanges('a; b; c; d; e', 3), ['a', 'b', 'c d e']);
+  // Negative control: the splitter does not return one item for two lines.
+  assert.notEqual(splitChanges('a\nb', 3).length, 1);
+});
+
+test('a comment with two changes runs two edits, each on the picture the one before drew', async () => {
+  for (const provider of PROVIDERS) {
+    const { job, calls } = await runJob(
+      provider,
+      { photos: [asset(PIC_B)], previous: previousVersion(), comment: 'make the light warmer; move the cup left' },
+      { images: [b64(PIC_B), b64(PIC_C)] },
+    );
+    assert.equal(job.status, 'done', JSON.stringify(job.error));
+    assert.equal(calls.length, 2, provider);
+    const [one, two] = [wire(calls[0]), wire(calls[1])];
+    assert.ok(one.prompt.includes('make the light warmer') && !one.prompt.includes('move the cup left'), `${provider}: ${one.prompt}`);
+    assert.ok(two.prompt.includes('move the cup left') && !two.prompt.includes('make the light warmer'), provider);
+    assert.equal(one.images[0], b64(PIC_A));
+    assert.equal(two.images[0], b64(PIC_B), `${provider}: the second edit starts from the first edit's picture`);
+    assert.equal(job.result.picture.data, b64(PIC_C));
+    // The preserve list is stated once per edit.
+    for (const text of [one.prompt, two.prompt]) for (const item of PICTURE_GUIDE.edit.keep) assert.ok(text.includes(item), `${provider} keep ${item}`);
+  }
+  // One change stays one call.
+  const single = await runJob('xai', { previous: previousVersion(), comment: 'make the light warmer' });
+  assert.equal(single.calls.length, 1);
+});
+
+test('the xAI edit leads with the change and has one keep sentence; OpenAI says change only and restates', () => {
+  const xai = prompt('xai', { hasPrevious: true, photoCount: 1, comment: 'make the light warmer' });
+  assert.ok(xai.startsWith('Change only this: make the light warmer.'));
+  assert.equal((xai.match(/\bKeep\b/g) ?? []).length, 1);
+  assert.ok(!/^keep everything/i.test(xai));
+  const openai = prompt('openai', { hasPrevious: true, photoCount: 1, comment: 'make the light warmer' });
+  assert.ok(openai.includes('Change only this: make the light warmer.') && openai.includes('Do not change anything else.'));
+  assert.ok(openai.includes(PICTURE_GUIDE.references.preserve_openai), 'the constraint is restated in the edit');
+  const gemini = prompt('gemini', { hasPrevious: true, photoCount: 1, comment: 'make the light warmer' });
+  assert.ok(gemini.includes('keep everything the same, but change: make the light warmer.'));
+});
+
+test('a region that must stay pixel-identical is composited from the original, byte for byte', () => {
+  const regions = [[0, 0, 0.5, 0.25]] as const;
+  const poster = (picture: Buffer, fixed?: Buffer) =>
+    decodeRaster(
+      renderPoster({
+        picture: { data: picture, mime_type: 'image/png' },
+        copy: TEST_DRAFT,
+        text_mode: 'model',
+        format: FMT,
+        template: TPL,
+        ...(fixed === undefined ? {} : { fixed: { original: { data: fixed, mime_type: 'image/png' }, regions } }),
+      }).png,
+      'image/png',
+    );
+  const original = poster(PIC_A);
+  const edited = poster(PIC_B);
+  const merged = poster(PIC_B, PIC_A);
+  const { width, height } = merged;
+  const at = (r: { pixels: Uint8Array }, x: number, y: number): string => [...r.pixels.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)].join(',');
+  const rw = Math.round(0.5 * width);
+  const rh = Math.round(0.25 * height);
+  for (const [x, y] of [[0, 0], [rw - 1, 0], [0, rh - 1], [rw - 1, rh - 1], [10, 10]] as const) {
+    assert.equal(at(merged, x, y), at(original, x, y), `inside (${x},${y}) is the original`);
+  }
+  for (const [x, y] of [[rw, 0], [0, rh], [rw, rh], [width - 1, height - 1]] as const) {
+    assert.equal(at(merged, x, y), at(edited, x, y), `outside (${x},${y}) is the edit`);
+  }
+  // Negative control: the original and the edit differ at a fixed pixel, so the equality can fail.
+  assert.notEqual(at(original, 10, 10), at(edited, 10, 10));
 });
 
 // --- one scene, three renderings ----------------------------------------------
@@ -127,73 +441,215 @@ test('the same scene reaches each provider in its own form', () => {
   const openai = prompt('openai', photos);
   const gemini = prompt('gemini', photos);
   const xai = prompt('xai', photos);
-  // OpenAI: labelled sections and numbered image roles.
-  for (const section of ['Use:', 'Images:', 'Scene:', 'Composition:', 'Text area:', 'Light:', 'Look:', 'Constraints:']) {
+  for (const section of ['Result:', 'Use:', 'Images:', 'Scene:', 'Subject:', 'Composition:', 'Text area:', 'Light:', 'Colour:', 'Look:', 'Constraints:']) {
     assert.ok(openai.includes(`\n${section}`) || openai.startsWith(section), `openai ${section}`);
   }
   assert.ok(openai.includes('Image 1 is product photo 1 of 2.') && openai.includes('Image 2 is product photo 2 of 2.'));
-  // Gemini: a narrative paragraph that opens with a verb and names the attached images.
   assert.ok(gemini.startsWith('Create a photorealistic'));
   assert.ok(gemini.includes('Using the attached images') && gemini.includes('Attached image 1 is product photo 1 of 2.'));
   assert.ok(!/^(Scene|Constraints|Composition):/m.test(gemini));
-  // xAI: <IMAGE_n> tokens from zero, no section labels.
-  assert.ok(xai.includes('<IMAGE_0> is product photo 1 of 2.') && xai.includes('<IMAGE_1> is product photo 2 of 2.'));
+  assert.ok(xai.includes('<IMAGE_0> is product photo 1 of 2') && xai.includes('<IMAGE_1> is product photo 2 of 2'));
   assert.ok(!/^(Scene|Constraints|Composition):/m.test(xai));
-  // The shared facts are in all three.
   for (const text of [openai, gemini, xai]) {
     assert.ok(text.includes(TPL.picture.subject));
     assert.ok(text.includes('4:5 frame'));
   }
 });
 
-test('xAI fresh prompt: four to six sentences in fixed order, positive phrasing only', () => {
-  const text = prompt('xai');
-  const prose = text.split("The member's brief:")[0] ?? '';
-  const sentences = prose.split(/(?<=\.)\s+/).filter((s) => s.trim() !== '');
-  assert.ok(sentences.length >= 4 && sentences.length <= 6, `${sentences.length}: ${prose}`);
-  const at = (needle: string): number => prose.indexOf(needle);
-  assert.ok(at('The photograph shows') < at('Photorealistic') && at('Photorealistic') < at('Light:') && at('Light:') < at('frame:'));
-  // The one paired exclusion is the plain-surface sentence; everything else is positive.
-  assert.ok(prose.includes(PICTURE_GUIDE.marks.positive_surfaces));
-  assert.doesNotMatch(prose.replace(PICTURE_GUIDE.marks.positive_surfaces, ''), /\b(No|no|Not|not|without|avoid|Avoid)\b/, prose);
-  // Negative control: the check catches a seeded negative.
-  assert.match('No shiny surfaces.', /\b(No|no|Not|not|without|avoid|Avoid)\b/);
+const paired = { photoCount: 2, photoRoles: [{ product: TART.name, contents: TART.contents, description: 'a glazed ceramic dish in a kraft box' }, { description: 'a matte grey cup' }] };
+
+test('OpenAI: the result comes first, then labelled sections, with the actual subject and product preservation', () => {
+  const text = prompt('openai', paired);
+  const lines = text.split('\n');
+  assert.ok((lines[0] ?? '').startsWith('Result: one 4:5 real photograph of Harbor Tart'), lines[0]);
+  for (const part of ['40 percent of the frame height', 'upper part', 'lower 42 percent', 'left empty for type']) assert.ok((lines[0] ?? '').includes(part), part);
+  const at = (needle: string): number => text.indexOf(needle);
+  const order = ['Result:', 'Use:', 'Images:', 'Scene:', 'Subject:', 'Details:', 'Composition:', 'Text area:', 'Light:', 'Colour:', 'Look:', 'Constraints:'];
+  for (let i = 1; i < order.length; i += 1) assert.ok(at(`\n${order[i]}`) > at(order[i - 1] ?? ''), `${order[i]} after ${order[i - 1]}`);
+  assert.ok(text.includes('Details: Harbor tart: a glazed ceramic dish in a kraft box.') || text.includes('Details: Harbor Tart: a glazed ceramic dish in a kraft box.'), text);
+  assert.ok(text.includes(PICTURE_GUIDE.references.preserve_openai));
+  assert.ok(text.includes('Subject: ') && text.includes('Product photo 2: a matte grey cup.'));
+  // Without photos there is nothing to preserve.
+  assert.ok(!prompt('openai').includes(PICTURE_GUIDE.references.preserve_openai));
+  // Without a paired product the subject is the first sentence of the brief.
+  assert.ok(prompt('openai').startsWith('Result: one 4:5 real photograph of a ceramic cup on a table,'));
 });
 
-test('Gemini prompt: positive framing with one short closing exclusion and the official empty-space wording', () => {
-  const text = prompt('gemini');
-  assert.ok(text.includes('a vast, empty, calm, evenly toned backdrop, leaving room for overlaid text'));
-  assert.equal((text.match(/Nothing else: no /g) ?? []).length, 1);
-  assert.ok(!text.includes('Avoid '));
+test('Gemini: one imperative paragraph of subject, action, setting, composition and style, with product fidelity', () => {
+  const text = prompt('gemini', paired);
+  const paragraph = text.split('\n')[0] ?? '';
+  assert.ok(paragraph.startsWith('Create a photorealistic 4:5 photograph of Harbor Tart'));
+  const at = (needle: string): number => paragraph.indexOf(needle);
+  assert.ok(at('The photograph shows') > 0 && at('Warm kitchen, steam rising') > at('The photograph shows'));
+  assert.ok(at('Warm kitchen, steam rising') < at('4:5 frame') && at('4:5 frame') < at('Light:') && at('Light:') < at('Photorealistic, a real photograph'));
+  assert.ok(paragraph.includes('Harbor tart: a glazed ceramic dish in a kraft box.') || paragraph.includes('Harbor Tart: a glazed ceramic dish in a kraft box.'));
+  assert.ok(paragraph.includes(PICTURE_GUIDE.references.preserve_gemini), 'critical reference detail stays exactly unchanged');
+  assert.equal((paragraph.match(/85mm lens at f\/2\.8/g) ?? []).length, 1, 'one camera appearance cue');
+  assert.ok(paragraph.includes('these words cue the look only'));
+  assert.ok(paragraph.includes(PICTURE_GUIDE.realism.backdrop_context.charAt(0).toUpperCase() + PICTURE_GUIDE.realism.backdrop_context.slice(1)));
+  assert.ok(paragraph.includes(PICTURE_GUIDE.realism.surface_cues));
+  assert.ok(paragraph.includes('a vast, empty, calm, evenly toned backdrop, leaving room for overlaid text'));
+  assert.equal((paragraph.match(/Nothing else: /g) ?? []).length, 1);
+  // No camera words without the cue (OpenAI and xAI never carry them).
+  for (const provider of ['openai', 'xai'] as const) assert.ok(!/\b\d+\s?mm\b|f\/\d/.test(prompt(provider, paired)), provider);
 });
 
-test('OpenAI prompt: explicit negatives, the realism avoid list and the QR rule', () => {
-  const text = prompt('openai');
-  assert.ok(text.includes('no QR code') && text.includes('no watermark') && text.includes('no logo'));
-  for (const word of ['a plastic look', 'a glass or crystal look', 'over-bright highlights', 'over-smooth, artificial AI-plastic surfaces']) {
-    assert.ok(text.includes(word), word);
+const sentencesOf = (text: string): string[] => {
+  const prose = text.split("\nThe member's brief:")[0] ?? '';
+  return prose.split(/(?<=[.!?])\s+/).filter((s) => s.trim() !== '');
+};
+
+test('xAI: four to six short sentences in fixed order, with the colour sentence before the composition', () => {
+  const cases: Partial<ImagePromptInput>[] = [
+    { photoCount: 0 },
+    { photoCount: 2 },
+    { photoCount: 5 },
+    { photoCount: 5, textMode: 'model' },
+    { photoCount: 2, textMode: 'model' },
+  ];
+  for (const over of cases) {
+    const text = prompt('xai', over);
+    const sentences = sentencesOf(text);
+    const where = `${over.photoCount} ${over.textMode ?? 'compose'}`;
+    assert.ok(sentences.length >= 4 && sentences.length <= 6, `${where}: ${sentences.length}\n${sentences.join('\n')}`);
+    const at = (needle: string): number => text.indexOf(needle);
+    assert.ok(at('A real photograph of') === 0, where);
+    if ((over.photoCount ?? 0) > 0) assert.ok(at('A real photograph of') < at('<IMAGE_0>') && at('<IMAGE_0>') < at('Photorealistic'), where);
+    assert.ok(at('Photorealistic') < at('Lit by') && at('Lit by') < at('lean on the main colour') && at('lean on the main colour') < at('4:5 frame:'), where);
+    // Tokens match the photos sent, from zero.
+    const count = over.photoCount ?? 0;
+    for (let i = 0; i < count; i += 1) assert.ok(text.includes(`<IMAGE_${i}>`), `${where} <IMAGE_${i}>`);
+    assert.ok(!text.includes(`<IMAGE_${count}>`), where);
+    // Positive phrasing: no negation in the prose at all, one grain cue on the product surface.
+    const prose = text.split("\nThe member's brief:")[0] ?? '';
+    assert.equal((prose.match(negation) ?? []).length, 0, `${where}: ${prose}`);
+    assert.equal((prose.match(/grain/g) ?? []).length, 1);
+    assert.ok(prose.includes('fine natural grain, unretouched, on the product surface'));
+    assert.ok(prose.includes(PICTURE_GUIDE.realism.backdrop_context), 'a contextual backdrop');
   }
-  assert.ok(text.includes('not stock photography') || text.includes('Not stock photography'));
+  // A paired product keeps its fixed role line and its one paired exclusion at most.
+  const withPair = prompt('xai', paired);
+  assert.ok(withPair.includes(`<IMAGE_0> is ${TART.name}. It contains exactly: ${TART.contents.join('; ')}. Show only these items, in these proportions; add nothing else.`));
+  assert.ok(((withPair.split("\nThe member's brief:")[0] ?? '').match(negation) ?? []).length <= 1);
+  assert.ok(withPair.includes('a glazed ceramic dish in a kraft box'), 'material and packaging from the photo description');
+  // Negative control: the negation counter catches a seeded avoid list.
+  assert.equal(('No shiny surfaces and not plastic.'.match(negation) ?? []).length, 2);
+});
+
+test('the brand colours reach every provider through the scene; the main colour first, one accent', () => {
+  for (const provider of PROVIDERS) {
+    const text = prompt(provider);
+    assert.ok(text.includes(COLOURS[0] ?? '') && text.includes(COLOURS[1] ?? ''), provider);
+    assert.ok(text.indexOf(COLOURS[0] ?? '') < text.indexOf(COLOURS[1] ?? ''), provider);
+    assert.ok(text.includes('with its lighter and darker tints'), provider);
+  }
+  // A single colour has no accent; none at all has no colour line; three colours use two.
+  assert.ok(!prompt('openai', {}, { brand_profile: { colours: ['#112233'] } }).includes('one small accent'));
+  assert.ok(!prompt('openai', {}, { brand_profile: {} }).includes('lean on the main colour'));
+  assert.ok(!prompt('gemini', {}, { brand_profile: { colours: ['#112233', '#223344', '#334455'] } }).includes('#334455'));
+  // The colour sentence sits before the composition in the xAI order.
+  assert.ok(prompt('xai').indexOf('lean on the main colour') < prompt('xai').indexOf('4:5 frame:'));
+});
+
+// --- text, label, QR and language semantics ---------------------------------------
+
+test('one consistent exception for the product label; QR stays absent with room for the original', () => {
+  for (const provider of PROVIDERS) {
+    const withPhoto = prompt(provider, { photoCount: 1 });
+    assert.doesNotMatch(withPhoto, /no letters or numbers anywhere/i, `${provider}: the generic ban contradicts the label`);
+    const exception = provider === 'openai' ? PICTURE_GUIDE.marks.product_label : PICTURE_GUIDE.marks.product_label_positive;
+    assert.equal(withPhoto.split(exception).length - 1, 1, `${provider}: the exception is stated once`);
+    const without = prompt(provider);
+    assert.ok(!without.includes(exception), provider);
+    const qr = provider === 'openai' ? PICTURE_GUIDE.marks.qr_blank : provider === 'gemini' ? PICTURE_GUIDE.marks.qr_blank_positive : 'any area reserved for a scan code stays plain and blank';
+    assert.ok(withPhoto.includes(qr) && without.includes(qr), `${provider}: QR room`);
+    assert.ok(!/redraw|draw a QR/i.test(withPhoto));
+  }
+  // xAI keeps its wording positive: it never names a QR code.
+  assert.ok(!(prompt('xai', { photoCount: 1 }).split("\nThe member's brief:")[0] ?? '').includes('QR'));
+  assert.ok(prompt('openai').includes('no QR code') && prompt('gemini').includes('no QR code'));
+});
+
+test('frozen language: no English unless the approved copy has English', () => {
+  assert.ok(prompt('openai').includes(PICTURE_GUIDE.marks.english_clause));
+  assert.ok(prompt('gemini').includes(PICTURE_GUIDE.marks.english_clause));
+  assert.ok(prompt('xai', { textMode: 'model' }).includes(PICTURE_GUIDE.marks.language_positive));
+});
+
+const ENGLISH_COPY = { ...TEST_DRAFT, headline: 'Chrysanthemum Tea', sub: 'XJ9-Pro Edition', cta: 'Order today' };
+
+test('model mode quotes the exact words in reading order and spells an unusual word letter by letter', () => {
+  for (const provider of PROVIDERS) {
+    const text = prompt(provider, { textMode: 'model' }, { copy: ENGLISH_COPY });
+    assert.ok(text.includes('Render exactly this text, character for character'), provider);
+    assert.ok(text.includes('Headline: "Chrysanthemum Tea"') && text.includes('Sub: "XJ9-Pro Edition"') && text.includes('Action line: "Order today"'), provider);
+    assert.ok(text.indexOf('Headline:') < text.indexOf('Sub:') && text.indexOf('Sub:') < text.indexOf('Action line:'), provider);
+    assert.ok(text.includes('Spell "Chrysanthemum" letter by letter: C-h-r-y-s-a-n-t-h-e-m-u-m.'), provider);
+    assert.ok(text.includes('Spell "XJ9-Pro" letter by letter: X-J-9---P-r-o.') || text.includes('Spell "XJ9-Pro"'), provider);
+    assert.ok(text.includes(PICTURE_GUIDE.text.model_mode) && text.includes(PICTURE_GUIDE.text.offer_hierarchy), provider);
+    assert.ok(text.includes('lower 42 percent') || text.includes('percent of the frame'), `${provider}: placement`);
+    // Compose mode only shows the words as context, unquoted.
+    const compose = prompt(provider, {}, { copy: ENGLISH_COPY });
+    assert.ok(!compose.includes('Headline: "') && !compose.includes('Spell "'), provider);
+  }
+});
+
+test('model mode checks the picture text against the approved copy and corrects once', async () => {
+  const targets = textTarget(request('xai').copy);
+  assert.ok(targets && targets.contents.includes(TEST_DRAFT.headline));
+  const judge = buildJudgePrompt(targets ? [targets] : [], 'model');
+  assert.ok(judge.includes('character for character') && judge.includes('poster text'));
+  assert.ok(!buildJudgePrompt(targets ? [targets] : [], 'compose').includes('character for character'));
+  const wrong = JSON.stringify({ products: [{ product: 'poster text', missing: [TEST_DRAFT.headline], extra: ['慢火手作的陶磁杯'], count_issues: [] }] });
+  const clean = JSON.stringify({ products: [{ product: 'poster text', missing: [], extra: [], count_issues: [] }] });
+  const photos = Array.from({ length: 5 }, () => asset(TEST_PICTURE));
+  const { job, calls, visionCalls } = await runJob('xai', { photos, text_mode: 'model' }, { judge: [wrong, clean], images: [b64(PIC_B), b64(PIC_C)] });
+  assert.equal(job.status, 'done', JSON.stringify(job.error));
+  assert.equal(calls.length, 2, 'the divergence triggers exactly one regeneration');
+  assert.equal(visionCalls.length, 2);
+  const [first, retry] = [wire(calls[0]), wire(calls[1])];
+  assert.equal(first.images.length, 5);
+  assert.equal(retry.images.length, 5, 'the previous picture takes a slot: four photos follow it');
+  assert.equal(retry.images[0], b64(PIC_B));
+  assert.ok(retry.prompt.includes(`it must read exactly "${TEST_DRAFT.headline}", character for character`), retry.prompt);
+  assert.deepEqual(job.result.check, { status: 'clean', corrected: true, findings: [] });
+  // Compose mode makes no text check.
+  const compose = await runJob('xai', {}, { judge: [wrong] });
+  assert.equal(compose.visionCalls.length, 0);
+});
+
+// --- placeholders -----------------------------------------------------------------
+
+test('a placeholder in member text never reaches a provider; genuine xAI tokens stay', () => {
+  const PLACEHOLDER = /\{[^}]*\}|\[[^\]]*\]/;
+  const draft = { ...TEST_DRAFT, headline: 'Cup [BRAND NAME]', cta: 'Order {argument}' };
+  const over = { copy: draft, brief: 'A ceramic cup on a table. [BRAND NAME] {argument}', brand_text: 'Studio [x] {y}' };
+  for (const provider of PROVIDERS) {
+    for (const textMode of ['compose', 'model'] as const) {
+      const fresh = prompt(provider, { textMode, photoCount: 2 }, over);
+      assert.ok(!PLACEHOLDER.test(fresh), `${provider} ${textMode}: ${PLACEHOLDER.exec(fresh)?.[0]}`);
+      const edit = prompt(provider, { textMode, photoCount: 1, hasPrevious: true, comment: 'make {argument} warmer [BRAND NAME]' }, over);
+      assert.ok(!PLACEHOLDER.test(edit), `${provider} ${textMode} edit`);
+      assert.ok(edit.includes('make warmer'), edit);
+      const redraw = prompt(provider, { textMode, comment: 'put it on [a table]' }, over);
+      assert.ok(!PLACEHOLDER.test(redraw), `${provider} ${textMode} redraw`);
+    }
+  }
+  assert.ok(prompt('xai', { photoCount: 2 }, over).includes('<IMAGE_1>'));
+  // Negative control: the check catches a seeded placeholder.
+  assert.ok(PLACEHOLDER.test('a photo of {product} for [BRAND NAME]'));
 });
 
 // --- ported rules (IM-10, IM-16) ------------------------------------------------
-
-test('the product label nuance applies with photos, in every provider, and not without', () => {
-  for (const provider of PROVIDERS) {
-    assert.ok(prompt(provider, { photoCount: 1 }).includes(PICTURE_GUIDE.marks.product_label), provider);
-    assert.ok(!prompt(provider).includes(PICTURE_GUIDE.marks.product_label), provider);
-  }
-});
 
 test('model text mode carries the text rules and the offer hierarchy; compose mode does not', () => {
   for (const provider of PROVIDERS) {
     const model = prompt(provider, { textMode: 'model' });
     assert.ok(model.includes(PICTURE_GUIDE.text.model_mode), provider);
     assert.ok(model.includes(PICTURE_GUIDE.text.offer_hierarchy), provider);
-    assert.ok(model.includes('Render EXACTLY this text'), provider);
     const compose = prompt(provider);
     assert.ok(!compose.includes(PICTURE_GUIDE.text.offer_hierarchy), provider);
-    assert.ok(!compose.includes('Render EXACTLY'), provider);
+    assert.ok(!compose.includes('Render exactly'), provider);
   }
 });
 
@@ -206,9 +662,7 @@ test('a revision keeps the list of what stays and never repeats the whole scene 
     assert.ok(!edit.includes(TPL.picture.subject), provider);
     assert.ok(edit.includes(`${refLabel(provider, 1)} is the previous picture.`));
   }
-  // xAI leads with the change and never opens with "keep everything".
   assert.ok(prompt('xai', { hasPrevious: true, comment: 'x' }).startsWith('Change only this: x'));
-  assert.ok(!/^keep everything/i.test(prompt('xai', { hasPrevious: true, comment: 'x' })));
 });
 
 test('a change asked for while the picture is drawn again is a request, not an edit of a missing picture', () => {
@@ -226,17 +680,31 @@ test('the clean-source and pixel-exact rules are recorded as guide data', () => 
   assert.match(PICTURE_GUIDE.marks.qr, /never drawn by the model/);
 });
 
-test('no prompt leaves a placeholder or names a lens, aperture or resolution word', () => {
+test('OpenAI prompt: explicit negatives and the realism avoid list; Gemini and xAI say the same positively', () => {
+  const text = prompt('openai');
+  assert.ok(text.includes('no QR code') && text.includes('no watermark') && text.includes('no logo'));
+  for (const word of ['a plastic look', 'a glass or crystal look', 'over-bright highlights', 'over-smooth, artificial AI-plastic surfaces']) {
+    assert.ok(text.includes(word), word);
+  }
+  assert.ok(text.includes('Not stock photography'));
+  for (const provider of ['gemini', 'xai'] as const) {
+    const positive = prompt(provider);
+    assert.ok(!positive.includes('a plastic look') && !positive.includes('Avoid '), provider);
+    assert.ok(positive.includes(PICTURE_GUIDE.realism.register_positive.replace(/\.$/, '')), provider);
+  }
+});
+
+test('no prompt leaves a placeholder; only Gemini names a lens, once, as an appearance cue', () => {
   const LENS = /\b\d+\s?mm\b|\bf\/\d|\b[48]K\b|\b8k\b/;
   const PLACEHOLDER = /\{[^}]*\}|\[[^\]]*\]/;
   for (const provider of PROVIDERS) for (const template of activeTemplates()) for (const textMode of ['compose', 'model'] as const) {
     for (const comment of [undefined, 'warmer']) {
       const text = prompt(provider, { template, textMode, photoCount: 2, hasPrevious: comment !== undefined, ...(comment === undefined ? {} : { comment }) });
-      assert.ok(!LENS.test(text), `${provider} ${template.id}: ${LENS.exec(text)?.[0]}`);
+      if (provider === 'gemini' && comment === undefined) assert.equal((text.match(/\b\d+\s?mm\b/g) ?? []).length, 1, `${template.id}`);
+      else assert.ok(!LENS.test(text), `${provider} ${template.id}: ${LENS.exec(text)?.[0]}`);
       assert.ok(!PLACEHOLDER.test(text), `${provider} ${template.id}: ${PLACEHOLDER.exec(text)?.[0]}`);
     }
   }
-  // Negative controls: both checks catch a seeded value.
   assert.ok(LENS.test('shot at 85mm, f/1.8'));
   assert.ok(PLACEHOLDER.test('a photo of {product} for [BRAND NAME]'));
 });

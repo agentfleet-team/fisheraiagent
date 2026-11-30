@@ -28,6 +28,13 @@ export interface PictureRequest {
   // The poster format's ratio. Each adapter maps it to the provider's own
   // size or aspect parameter.
   aspect: PosterAspect;
+  // A targeted edit of the previous picture (the first reference) rather than
+  // a fresh picture: OpenAI takes low complexity for it.
+  edit?: boolean;
+  // A scene with many references or many listed items: Gemini thinks harder.
+  complex?: boolean;
+  // How many pictures to draw from this one request (default 1).
+  variants?: number;
 }
 
 export type { PosterAspect };
@@ -46,6 +53,20 @@ export interface Picture {
 }
 
 export type ImageModel = (request: PictureRequest) => Promise<Picture>;
+// The same call for N variants: OpenAI and xAI send n=N and keep every output;
+// Gemini has no count parameter, so it makes N independent calls.
+export type ImageVariantsModel = (request: PictureRequest) => Promise<Picture[]>;
+
+export const MAX_VARIANTS = 10;
+
+// The images[] limit of each provider's edit call (the picture guide holds it).
+export const referenceLimit = (provider: Provider): number => PICTURE_GUIDE.providers[provider].max_references;
+
+// Whether the scene is complex enough to ask Gemini for the higher thinking
+// level: many inputs, or a long list of items the picture must hold.
+export function isComplexScene(references: number, items: number): boolean {
+  return references >= GEMINI.complex.min_references || items >= GEMINI.complex.min_items;
+}
 
 export interface ImageModelOptions {
   provider: Provider;
@@ -64,11 +85,14 @@ function field(value: unknown, key: string): unknown {
   return typeof value === 'object' && value !== null && key in value ? Reflect.get(value, key) : undefined;
 }
 
+// One output as the provider returned it: base64 bytes, or an image URL.
+type Found = { b64?: string; url?: string };
+
 interface Call {
   url: string;
   headers: Record<string, string>;
   body: unknown;
-  read: (body: unknown) => string | { b64?: string; url?: string };
+  read: (body: unknown) => Found[];
 }
 
 function geminiCall(options: ImageModelOptions, request: PictureRequest): Call {
@@ -76,29 +100,46 @@ function geminiCall(options: ImageModelOptions, request: PictureRequest): Call {
   for (const ref of request.references) {
     input.push({ type: 'image', mime_type: ref.mime_type, data: ref.data.toString('base64') });
   }
+  const body: Record<string, unknown> = {
+    model: options.model,
+    input,
+    // The ratio is always explicit: the output follows the first input image otherwise.
+    response_format: { type: 'image', mime_type: 'image/jpeg', aspect_ratio: GEMINI.aspect_ratio[request.aspect], image_size: GEMINI.image_size },
+  };
+  // Thinking is always on; the provider default applies to ordinary scenes.
+  if (request.complex === true) body.generation_config = { thinking_level: GEMINI.complex.thinking_level };
   return {
     url: 'https://generativelanguage.googleapis.com/v1beta/interactions',
     headers: { 'x-goog-api-key': options.apiKey, 'Api-Revision': '2026-05-20' },
-    body: {
-      model: options.model,
-      input,
-      response_format: { type: 'image', mime_type: 'image/jpeg', aspect_ratio: GEMINI.aspect_ratio[request.aspect], image_size: GEMINI.image_size },
-    },
-    read: (body) => {
-      const steps = field(body, 'steps');
-      if (!Array.isArray(steps)) return '';
+    body,
+    read: (reply) => {
+      const steps = field(reply, 'steps');
+      if (!Array.isArray(steps)) return [];
+      const found: Found[] = [];
       for (const step of steps) {
         if (field(step, 'type') !== 'model_output') continue;
         const content = field(step, 'content');
         if (!Array.isArray(content)) continue;
         for (const part of content) {
           const data = field(part, 'data');
-          if (field(part, 'type') === 'image' && typeof data === 'string' && data !== '') return data;
+          if (field(part, 'type') === 'image' && typeof data === 'string' && data !== '') found.push({ b64: data });
         }
       }
-      return '';
+      return found.slice(0, 1);
     },
   };
+}
+
+const variantsOf = (request: PictureRequest): number => request.variants ?? 1;
+
+function readData(reply: unknown): Found[] {
+  const data = field(reply, 'data');
+  if (!Array.isArray(data)) return [];
+  return data.map((item) => {
+    const b64 = field(item, 'b64_json');
+    const url = field(item, 'url');
+    return { b64: typeof b64 === 'string' ? b64 : undefined, url: typeof url === 'string' ? url : undefined };
+  });
 }
 
 function openaiCall(options: ImageModelOptions, request: PictureRequest): Call {
@@ -107,8 +148,10 @@ function openaiCall(options: ImageModelOptions, request: PictureRequest): Call {
     prompt: request.prompt,
     size: OPENAI.sizes[request.aspect],
     quality: OPENAI.quality,
+    // High for a fresh picture (layout decisions are open), low for a targeted edit.
+    complexity: request.edit === true ? OPENAI.complexity.edit : OPENAI.complexity.generate,
     output_format: 'png',
-    n: 1,
+    n: variantsOf(request),
   };
   if (request.references.length > 0) {
     body.images = request.references.map((ref) => ({ image_url: dataUrl(ref.mime_type, ref.data) }));
@@ -117,7 +160,7 @@ function openaiCall(options: ImageModelOptions, request: PictureRequest): Call {
     url: `https://api.openai.com/v1/images/${request.references.length > 0 ? 'edits' : 'generations'}`,
     headers: { authorization: `Bearer ${options.apiKey}` },
     body,
-    read: (body) => ({ b64: readB64(body) }),
+    read: readData,
   };
 }
 
@@ -125,7 +168,7 @@ function xaiCall(options: ImageModelOptions, request: PictureRequest): Call {
   const body: Record<string, unknown> = {
     model: options.model,
     prompt: request.prompt,
-    n: 1,
+    n: variantsOf(request),
     aspect_ratio: XAI.aspect_ratio[request.aspect],
     resolution: XAI.resolution,
     quality: XAI.quality,
@@ -138,21 +181,8 @@ function xaiCall(options: ImageModelOptions, request: PictureRequest): Call {
     url: `https://api.x.ai/v1/images/${request.references.length > 0 ? 'edits' : 'generations'}`,
     headers: { authorization: `Bearer ${options.apiKey}` },
     body,
-    read: (body) => {
-      const data = field(body, 'data');
-      const item = Array.isArray(data) ? data[0] : undefined;
-      const b64 = field(item, 'b64_json');
-      const url = field(item, 'url');
-      return { b64: typeof b64 === 'string' ? b64 : undefined, url: typeof url === 'string' ? url : undefined };
-    },
+    read: readData,
   };
-}
-
-function readB64(body: unknown): string | undefined {
-  const data = field(body, 'data');
-  const item = Array.isArray(data) ? data[0] : undefined;
-  const b64 = field(item, 'b64_json');
-  return typeof b64 === 'string' ? b64 : undefined;
 }
 
 const CALLS: Record<Provider, (o: ImageModelOptions, r: PictureRequest) => Call> = {
@@ -161,7 +191,7 @@ const CALLS: Record<Provider, (o: ImageModelOptions, r: PictureRequest) => Call>
   xai: xaiCall,
 };
 
-export function createImageModel(options: ImageModelOptions): ImageModel {
+export function createImageVariantsModel(options: ImageModelOptions): ImageVariantsModel {
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeout = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const post = async (call: Call): Promise<unknown> => {
@@ -184,15 +214,11 @@ export function createImageModel(options: ImageModelOptions): ImageModel {
       throw new PosterError('bad_model_output');
     }
   };
-  return async (request) => {
-    const call = CALLS[options.provider](options, request);
-    const parsed = await post(call);
-    const found = call.read(parsed);
-    const b64 = typeof found === 'string' ? found : (found.b64 ?? '');
+  const decode = async (found: Found): Promise<Picture> => {
     let bytes: Buffer | undefined;
-    if (b64 !== '') {
-      bytes = Buffer.from(b64, 'base64');
-    } else if (typeof found !== 'string' && found.url !== undefined) {
+    if (found.b64 !== undefined && found.b64 !== '') {
+      bytes = Buffer.from(found.b64, 'base64');
+    } else if (found.url !== undefined) {
       // xAI may return an image URL even when asked for b64_json; fetch it.
       let res: Response;
       try {
@@ -207,5 +233,31 @@ export function createImageModel(options: ImageModelOptions): ImageModel {
     const mime = sniffMime(bytes);
     if (mime === undefined) throw new PosterError('bad_model_output');
     return { data: bytes, mime_type: mime };
+  };
+  const one = async (request: PictureRequest): Promise<Picture[]> => {
+    // The provider limit is enforced before dispatch; a caller that sends more
+    // has a bug, so the call never leaves.
+    if (request.references.length > referenceLimit(options.provider)) throw new PosterError('invalid_request');
+    const call = CALLS[options.provider](options, request);
+    const found = call.read(await post(call));
+    if (found.length === 0) throw new PosterError('bad_model_output');
+    return Promise.all(found.slice(0, variantsOf(request)).map(decode));
+  };
+  return async (request) => {
+    const wanted = request.variants ?? 1;
+    if (!Number.isInteger(wanted) || wanted < 1 || wanted > MAX_VARIANTS) throw new PosterError('invalid_request');
+    if (options.provider !== 'gemini') return one(request);
+    // Gemini has no reliable count parameter: N independent calls.
+    const pictures = await Promise.all(Array.from({ length: wanted }, () => one({ ...request, variants: 1 })));
+    return pictures.flat();
+  };
+}
+
+export function createImageModel(options: ImageModelOptions): ImageModel {
+  const many = createImageVariantsModel(options);
+  return async (request) => {
+    const [first] = await many({ ...request, variants: 1 });
+    if (first === undefined) throw new PosterError('bad_model_output');
+    return first;
   };
 }

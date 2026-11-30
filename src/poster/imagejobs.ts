@@ -13,13 +13,16 @@ import type {
 import { errorView, PosterError, posterCodeOf, type PosterErrorView } from './errors.js';
 import { DEFAULT_FORMAT_ID, FORMATS, type PosterFormat } from './formats.js';
 import { resolveJobLayout, type Template } from './templates.js';
-import type { ImageModel, Picture } from './imagemodels.js';
+import { splitChanges } from './changes.js';
+import { isComplexScene, referenceLimit, type ImageModel, type Picture } from './imagemodels.js';
+import { PICTURE_GUIDE } from './pictureguide.js';
 import { logLine, type PosterLogSink } from './log.js';
 import { buildImagePrompt, PICTURE_PROMPT_VERSION } from './imageprompt.js';
 import {
   buildJudgePrompt,
   checkTargets,
   correctionComment,
+  textTarget,
   JUDGE_SYSTEM,
   mismatchCount,
   parseJudgement,
@@ -196,30 +199,49 @@ export class ImageJobStore {
         // The same picture, so its recorded check still holds.
         check = request.previous.check;
       } else {
-        const refs = decodeRefs(request);
-        const roles = photoRoles(request);
-        // A picture revision puts the previous picture first on the edit
-        // route; a fresh job gets only the brand references.
-        const references = request.previous === undefined || !sourcePrevious ? refs : [decodeAsset(request.previous.picture), ...refs];
-        const prompt = buildImagePrompt({
-          request,
-          provider: request.provider,
-          format,
-          template,
-          textMode,
-          hasPrevious: sourcePrevious,
-          photoCount: refs.length,
-          photoRoles: roles,
-          ...(request.comment === undefined ? {} : { comment: request.comment }),
-        });
-        // picture: the model draws only the picture; the copy text enters the
-        // prompt only in text_mode 'model'.
+        // The provider takes a fixed number of input images (xAI five, a
+        // previous picture included): the previous picture keeps its slot and
+        // the member's first photos fill the rest. The prompt names exactly
+        // the photos that are sent, in the same order.
+        const slots = referenceLimit(request.provider) - (sourcePrevious ? 1 : 0);
+        const refs = decodeRefs(request).slice(0, slots);
+        const roles = photoRoles(request).slice(0, slots);
+        const complex = isComplexScene(
+          refs.length + (sourcePrevious ? 1 : 0),
+          roles.reduce((n, r) => n + (r.contents?.length ?? 0), 0),
+        );
+        const promptFor = (hasPrevious: boolean, comment: string | undefined): string =>
+          buildImagePrompt({
+            request,
+            provider: request.provider,
+            format,
+            template,
+            textMode,
+            hasPrevious,
+            photoCount: refs.length,
+            photoRoles: roles,
+            ...(comment === undefined ? {} : { comment }),
+          });
         promptVersion = { ...PICTURE_PROMPT_VERSION };
         const picture = node('picture');
         picture.start(promptVersion.id);
         try {
           const model = this.deps.modelFactory(request.provider, apiKey);
-          generated = await model({ prompt, references, aspect: format.picture.aspect });
+          const aspect = format.picture.aspect;
+          if (request.previous !== undefined && sourcePrevious) {
+            // A picture revision is one edit per change: each change draws on
+            // the picture the one before it produced; the photos follow.
+            let current: Picture = decodeAsset(request.previous.picture);
+            const changes = splitChanges(request.comment ?? '', PICTURE_GUIDE.edit.max_changes);
+            for (const change of changes) {
+              current = await model({ prompt: promptFor(true, change), references: [current, ...refs], aspect, edit: true, complex });
+            }
+            generated = current;
+          } else {
+            // A fresh job gets only the brand references; a template switch
+            // draws again with the member's comment as a requested change.
+            generated = await model({ prompt: promptFor(false, request.comment), references: refs, aspect, complex });
+          }
           picture.end();
         } catch (err) {
           picture.fail(err);
@@ -227,7 +249,8 @@ export class ImageJobStore {
         }
         // check: compare the picture with the contents descriptions of the
         // paired products; one self-correction at most, then stop.
-        const targets = checkTargets(roles);
+        const typed = textMode === 'model' ? textTarget(request.copy) : undefined;
+        const targets = [...checkTargets(roles), ...(typed === undefined ? [] : [typed])];
         if (targets.length > 0 && this.deps.visionFactory !== undefined) {
           const outcome = await this.checkAndCorrect(
             { request, format, template, textMode, refs, roles, targets, picture: generated, apiKey },
@@ -302,7 +325,7 @@ export class ImageJobStore {
       if (vision === undefined) throw new PosterError('internal_error');
       const text = await vision({
         system: JUDGE_SYSTEM,
-        prompt: buildJudgePrompt(input.targets),
+        prompt: buildJudgePrompt(input.targets, input.textMode),
         images: [picture],
       });
       const findings = parseJudgement(text, input.targets);
@@ -326,6 +349,8 @@ export class ImageJobStore {
     if (first === undefined) return { picture: input.picture, check: { status: 'unchecked', corrected: false, findings: [] } };
     if (first.length === 0) return { picture: input.picture, check: { status: 'clean', corrected: false, findings: [] } };
     const mismatch: PictureCheck = { status: 'mismatch', corrected: false, findings: first };
+    // The first picture takes one input slot: keep within the provider limit.
+    const retryRefs = input.refs.slice(0, referenceLimit(input.request.provider) - 1);
     // The one regeneration: the first picture goes in as the previous picture
     // (first image input), the photos follow, and the comment names the fix.
     const prompt = buildImagePrompt({
@@ -335,8 +360,8 @@ export class ImageJobStore {
       template: input.template,
       textMode: input.textMode,
       hasPrevious: true,
-      photoCount: input.refs.length,
-      photoRoles: input.roles,
+      photoCount: retryRefs.length,
+      photoRoles: input.roles.slice(0, retryRefs.length),
       comment: correctionComment(first),
     });
     const retry = node('picture', 1);
@@ -346,8 +371,13 @@ export class ImageJobStore {
       const model = this.deps.modelFactory(input.request.provider, input.apiKey);
       second = await model({
         prompt,
-        references: [input.picture, ...input.refs],
+        references: [input.picture, ...retryRefs],
         aspect: input.format.picture.aspect,
+        edit: true,
+        complex: isComplexScene(
+          retryRefs.length + 1,
+          input.roles.slice(0, retryRefs.length).reduce((n, r) => n + (r.contents?.length ?? 0), 0),
+        ),
       });
       retry.end();
     } catch (err) {

@@ -119,7 +119,7 @@ test('the picture prompt gives each paired photo the fixed contents role line', 
       provider,
     );
     // The unpaired photo keeps the generic line.
-    assert.ok(prompt.includes(`${refLabel(provider, 2)} is product photo 2 of 2.`), provider);
+    assert.ok(prompt.includes(`${refLabel(provider, 2)} is product photo 2 of 2`), provider);
     // With a previous picture the numbering shifts.
     const revised = buildImagePrompt({
       request: baseRequest(),
@@ -174,7 +174,9 @@ test('the picture prompt names the no-marks risk in both text modes (#168)', () 
         const named =
           provider === 'openai'
             ? /letters, numbers, stamps, embossing, engraving, labels or brand marks on any object, including food and packaging/i
-            : /plain, unmarked surfaces, with no lettering, stamp or engraving anywhere/i;
+            : provider === 'gemini'
+              ? /plain, unmarked surfaces, with no lettering, stamp or engraving anywhere/i
+              : /plain, unmarked surfaces/i;
         assert.match(prompt, named, `${template.id} ${textMode} ${provider}`);
       }
     }

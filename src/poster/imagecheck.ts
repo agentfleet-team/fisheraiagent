@@ -1,4 +1,4 @@
-import { checkFindingSchema, type CheckFinding, type ImageJobRequest } from './contract.js';
+import { checkFindingSchema, type CheckFinding, type CopyDraft, type ImageJobRequest } from './contract.js';
 
 // The check node's pure parts (intent rule 32, #159): which product photo is
 // paired with which contents description, the question the vision model is
@@ -13,6 +13,8 @@ import { checkFindingSchema, type CheckFinding, type ImageJobRequest } from './c
 export interface PhotoRole {
   product?: string;
   contents?: string[];
+  // What the photo shows, in the member's words (material, packaging, setting).
+  description?: string;
 }
 
 export interface CheckTarget {
@@ -30,11 +32,22 @@ export function photoRoles(request: ImageJobRequest): PhotoRole[] {
   const products = request.brand_profile?.products ?? [];
   return (request.photos ?? []).map((photo) => {
     const name = 'product' in photo && typeof photo.product === 'string' ? photo.product : undefined;
-    if (name === undefined) return {};
+    const description = 'description' in photo && typeof photo.description === 'string' ? { description: photo.description } : {};
+    if (name === undefined) return description;
     const product = products.find((p) => same(p.name, name));
-    if (product === undefined || product.contents.length === 0) return {};
-    return { product: product.name, contents: product.contents };
+    if (product === undefined || product.contents.length === 0) return description;
+    return { product: product.name, contents: product.contents, ...description };
   });
+}
+
+// In model text mode the picture carries the approved words, so the same
+// check reads them back: the exact lines are one more target. A line that is
+// missing or spelled differently is "missing", other visible text is "extra".
+export const POSTER_TEXT = 'poster text';
+
+export function textTarget(copy: CopyDraft): CheckTarget | undefined {
+  const contents = [copy.headline, copy.sub, copy.body, ...copy.selling_points, copy.cta].map((l) => l.trim()).filter((l) => l !== '');
+  return contents.length === 0 ? undefined : { product: POSTER_TEXT, contents };
 }
 
 // The products the check compares the picture with: each paired product once.
@@ -56,12 +69,18 @@ export const MARK_PREFIX = 'visible text or mark';
 export const JUDGE_SYSTEM =
   'You compare one picture with written contents descriptions and report differences. You answer with one JSON object and nothing else.';
 
-export function buildJudgePrompt(targets: readonly CheckTarget[]): string {
+export function buildJudgePrompt(targets: readonly CheckTarget[], textMode: 'compose' | 'model' = 'compose'): string {
+  const typed = textMode === 'model' && targets.some((t) => t.product === POSTER_TEXT);
   const lines = [
     'Look at the attached picture. For each product below, the contents description lists exactly what the product holds or shows.',
     'Report, per product: "missing" (listed items that are not visible), "extra" (visible items that are on or in the product but are not listed), "count_issues" (an item shown with a different number than listed).',
     'Judge only the listed products. Ignore the background, the surface and props that are not part of a product. Use empty lists when nothing differs. Each entry is a short plain phrase.',
-    `Also report any visible letters, numbers, stamps, embossing, labels, logos or brand marks on any object in the picture, including food and packaging. Add each as an "extra" entry of the product it is on, or of the first product when it is on no listed product, written "${MARK_PREFIX}: <what and where>". This rule overrides the limit above: it covers every object, the background and props too.`,
+    `Also report any visible letters, numbers, stamps, embossing, labels, logos or brand marks on any object in the picture, including food and packaging. Add each as an "extra" entry of the product it is on, or of the first product when it is on no listed product, written "${MARK_PREFIX}: <what and where>". This rule overrides the limit above: it covers every object, the background and props too.${typed ? ` The one exception is the type of the product named "${POSTER_TEXT}": those lines are meant to be in the picture.` : ''}`,
+    ...(typed
+      ? [
+          `The product named "${POSTER_TEXT}" lists lines of type the picture must show exactly, character for character. A listed line that is absent, or shown with any different spelling, goes in "missing" (write the listed line). Any other visible type, including the wrong spelling you saw, goes in "extra".`,
+        ]
+      : []),
     'Answer as JSON: {"products":[{"product":"<name>","missing":[],"extra":[],"count_issues":[]}]}',
     '<products>',
   ];
@@ -132,6 +151,13 @@ const markDetail = (entry: string): string => entry.slice(MARK_PREFIX.length).re
 export function correctionComment(findings: readonly CheckFinding[]): string {
   const parts: string[] = [];
   for (const f of withIssues(findings)) {
+    if (f.product === POSTER_TEXT) {
+      const wrong = f.extra.filter((e) => !isMark(e));
+      parts.push(
+        `the type of the previous picture was wrong${wrong.length > 0 ? ` (it showed ${wrong.join(', ')})` : ''}; ${f.missing.length > 0 ? `it must read exactly ${f.missing.map((m) => `"${m}"`).join(', ')}, character for character` : 'remove every other line of type'}`,
+      );
+      continue;
+    }
     const bits: string[] = [];
     const marks = f.extra.filter(isMark);
     const extra = f.extra.filter((e) => !isMark(e));
