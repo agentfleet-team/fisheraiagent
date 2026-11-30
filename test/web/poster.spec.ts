@@ -332,6 +332,7 @@ test('the drawer edits the brand profile; jobs carry it and a photo links to its
   await segment.locator('input').nth(2).fill('怕踩雷');
   await page.fill('#position-word', '麻辣');
   await page.fill('#position-category', '火鍋店');
+  await page.fill('#position-ladder', 'seeded comparison');
   await page.fill('#position-proof', '店內使用自熬牛油\n \n開業十年');
   await page.fill('#position-rejected', '便宜，隨便');
   await page.click('#colour-add');
@@ -341,6 +342,11 @@ test('the drawer edits the brand profile; jobs carry it and a photo links to its
   await page.click('#save-settings');
   // The "what we know" view shows the one word in plain words.
   await waitText(page, '#know-counts', /Your one word.*麻辣/s);
+  const summary = await page.textContent('#know-counts') ?? '';
+  for (const value of ['麻辣', '火鍋店', 'seeded comparison', '店內使用自熬牛油', '便宜']) {
+    assert.ok(summary.includes(value), 'Missing saved position detail: ' + value);
+  }
+
   // The link lives on the stored photo.
   const stored = (await readProfileRecord(page)).photos;
   assert.equal(stored[0]?.product, '招牌麻辣鍋');
@@ -356,7 +362,7 @@ test('the drawer edits the brand profile; jobs carry it and a photo links to its
   assert.deepEqual(body.brand_profile.products, [{ name: '招牌麻辣鍋', contents: ['牛油', '花椒'] }]);
   assert.deepEqual(body.brand_profile.audience, [{ name: '上班族', cares: '快速方便', pain: '怕踩雷' }]);
   assert.deepEqual(body.brand_profile.colours, ['#0b2d50']);
-  assert.deepEqual(body.brand_profile.position, { category: '火鍋店', word: '麻辣', proof: ['店內使用自熬牛油', '開業十年'], rejected: ['便宜', '隨便'] });
+  assert.deepEqual(body.brand_profile.position, { category: '火鍋店', ladder: 'seeded comparison', word: '麻辣', proof: ['店內使用自熬牛油', '開業十年'], rejected: ['便宜', '隨便'] });
   // A copy job carries no asset bytes; assets ride only on image jobs.
   assert.ok(!('logo' in body.brand_profile) && !('photos' in body.brand_profile));
   await page.waitForSelector('#result:not([hidden])');

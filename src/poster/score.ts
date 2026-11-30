@@ -139,7 +139,9 @@ const FENCE = /^```(?:json)?\s*([\s\S]*?)\s*```$/;
 
 // One score per version, or the class of the parse failure when the reply is
 // not the typed object for exactly these versions.
-export function parseScoresOrFault(raw: string, count: number, purpose: Purpose): VersionScore[] | ReplyFault {
+// With `requirePosition`, a score without the position row is a wrong shape:
+// the scorer was asked to judge the member's word and did not.
+export function parseScoresOrFault(raw: string, count: number, purpose: Purpose, requirePosition = false): VersionScore[] | ReplyFault {
   const trimmed = raw.trim();
   let json: unknown;
   try {
@@ -152,6 +154,7 @@ export function parseScoresOrFault(raw: string, count: number, purpose: Purpose)
   if (envelope.data.scores.length !== count) return 'wrong_count';
   const parsed = z.strictObject({ scores: z.array(scoreSchema(purpose)) }).safeParse(json);
   if (!parsed.success) return 'wrong_shape';
+  if (requirePosition && parsed.data.scores.some((s) => s.position === undefined)) return 'wrong_shape';
   return parsed.data.scores.map((s) => {
     const rows = [
       ...Object.entries(s.rows),
@@ -176,7 +179,7 @@ export function parseScores(raw: string, count: number, purpose: Purpose): Versi
 
 export async function scoreVersions(model: CopyModel, input: ScoreInput): Promise<VersionScore[]> {
   const raw = await model({ system: SCORE_SYSTEM_PROMPT, prompt: buildScorePrompt(input), thinking: 'low' });
-  const scores = parseScoresOrFault(raw, input.versions.length, input.purpose);
+  const scores = parseScoresOrFault(raw, input.versions.length, input.purpose, input.positionWord !== undefined);
   if (typeof scores === 'string') throw new UnreadableReplyError(scores);
   return scores;
 }

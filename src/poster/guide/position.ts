@@ -87,6 +87,12 @@ const RANK_SOURCE = [
   String.raw`(?<![a-z])the\s+first(?:\s+[a-z]+){0,3}\s+(?:in|on)(?![a-z])|(?<![a-z])the\s+first\s+(?:to|and\s+only|choice)(?![a-z])`,
   String.raw`(?<![a-z])(?:best|first)\s+in\s+(?:the\s+)?[a-z]+`,
   String.raw`(?<![a-z])world'?s\s+(?:best|first|only|leading)(?![a-z])`,
+  // A bare "best" and a superlative of size or age ("Second-largest tea shop")
+  // claim a rank too; "only" before a noun phrase and a place does.
+  String.raw`(?<![a-z])best(?![a-z])`,
+  String.raw`(?<![a-z])(?:(?:second|third|fourth|fifth)[-\s]+)?(?:largest|biggest|oldest|fastest|smallest|cheapest)(?![a-z])`,
+  String.raw`(?<![a-z])(?:second|third|fourth|fifth)[-\s]+(?:best|top)(?![a-z])`,
+  String.raw`(?<![a-z])only(?:\s+[a-z]+){1,3}\s+(?:in|on|of|around|near)\s+(?:the|our|this|town|[a-z]+\s+(?:town|city|street|area))(?![a-z])`,
 ];
 const rankPattern = (): RegExp => new RegExp(RANK_SOURCE.join('|'), 'giu');
 
@@ -95,35 +101,59 @@ const KEYS: readonly [RegExp, string][] = [
   [/唯一/u, '唯一'],
   [/最強|最棒|最佳|最優|最好|\bbest\b/iu, 'best'],
   [/最大/u, '最大'],
+  [/largest|biggest|oldest|fastest|smallest|cheapest/iu, 'largest'],
   [/no\.?\s?1|number\s+(?:one|1)|#1/iu, 'no1'],
   [/\bonly\b/iu, 'only'],
   [/\b(?:top|leading)\b/iu, 'top'],
   [/\bfirst\b/iu, 'first'],
 ];
 
+// The scope of a claim: the words around it that say what it is a rank OF
+// ("tea shop", "the street"). A proof backs a claim only when it holds the
+// claim's word and shares one of these words, so "we sold the first tin" does
+// not back "the first tea shop on the street". A claim written in Han
+// characters has no Latin scope words and is backed by its claim word alone.
+const STOP = new Set(['the', 'and', 'for', 'our', 'this', 'that', 'with', 'from', 'your', 'are', 'was', 'first', 'only', 'best', 'top', 'second', 'third', 'town', 'city', 'area', 'near', 'around']);
+const scopeTokens = (text: string, at: number, hit: string): Set<string> => {
+  const t = text.normalize('NFKC').toLowerCase();
+  const after = t.slice(at + hit.length).split(/[\n.!?。！？,，]/)[0] ?? '';
+  const out = new Set<string>();
+  for (const w of `${hit} ${after.split(/\s+/).slice(0, 5).join(' ')}`.match(/[a-z]{3,}/g) ?? []) {
+    const stem = w.replace(/s$/, '');
+    if (!STOP.has(w) && !STOP.has(stem)) out.add(stem);
+  }
+  return out;
+};
+
 // A hit reduced to the claim it makes, so a proof that says "first" backs
 // "the first".
 const keyOf = (hit: string): string => KEYS.find(([re]) => re.test(hit))?.[1] ?? hit.toLowerCase();
 
-const rankHits = (text: string): { hit: string; key: string }[] =>
-  [...text.normalize('NFKC').matchAll(rankPattern())].map((m) => ({ hit: m[0], key: keyOf(m[0]) }));
+const rankHits = (text: string): { hit: string; key: string; scope: Set<string> }[] => {
+  const norm = text.normalize('NFKC');
+  return [...norm.matchAll(rankPattern())].map((m) => ({ hit: m[0], key: keyOf(m[0]), scope: scopeTokens(norm, m.index ?? 0, m[0]) }));
+};
 
 // A proof item is a member's own sentence ("voted the first tea shop by ..."),
-// so it backs a claim when it holds the claim's word anywhere, not only in the
-// shape the claim check looks for.
-const proofBacks = (proof: string, key: string): boolean => {
+// so it backs a claim when it holds the claim's word anywhere and speaks of the
+// same thing (it shares a word of the claim's scope).
+const proofBacks = (proof: string, key: string, scope: ReadonlySet<string>): boolean => {
   const own = proof.normalize('NFKC');
-  return KEYS.some(([re, k]) => k === key && re.test(own));
+  if (!KEYS.some(([re, k]) => k === key && re.test(own))) return false;
+  if (scope.size === 0) return true;
+  const lower = own.toLowerCase();
+  const have = new Set((lower.match(/[a-z]{3,}/g) ?? []).map((w) => w.replace(/s$/, '')));
+  return [...scope].some((w) => have.has(w));
 };
 
 // The rank claims of `text` that no proof backs, each once.
 export function unprovenRankClaims(text: string, proof: readonly string[]): string[] {
-  const proofText = proof.join('\n');
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const { hit, key } of rankHits(text)) {
-    if (proofBacks(proofText, key) || seen.has(key)) continue;
-    seen.add(key);
+  for (const { hit, key, scope } of rankHits(text)) {
+    const id = `${key}:${[...scope].sort().join(',')}`;
+    if (proof.some((p) => proofBacks(p, key, scope)) || seen.has(id)) continue;
+    seen.add(id);
     out.push(hit);
   }
   return out;

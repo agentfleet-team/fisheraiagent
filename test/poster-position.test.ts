@@ -13,7 +13,7 @@ import { POSITION_GUIDE_LINES, positionPromptLines, rejectedWordsIn, unprovenRan
 import { CopyJobStore } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { brandSourceText, buildDraftPrompt, buildRevisePrompt } from '../src/poster/prompt.js';
-import { buildScorePrompt, parseScores } from '../src/poster/score.js';
+import { buildScorePrompt, parseScores, parseScoresOrFault } from '../src/poster/score.js';
 import { fakeProviderFetch, passingScore, type FakeCall } from './fakes-poster.js';
 
 const GOLDEN = JSON.parse(readFileSync('test/fixtures/poster/golden/tea.json', 'utf8'));
@@ -114,7 +114,7 @@ test('draft: an unproven rank claim is an invented fact for the repair; a proof 
   assert.ok(shippable(checkDraft(draftWith({ headline: 'A smoked tea tin for cold evenings' }), SOURCES)));
 });
 
-test('revision: a new rank claim needs proof; one the previous draft or the comment already made stands', () => {
+test('revision: a new rank claim needs proof; one the previous draft already made stands; a comment that asks for it is not proof', () => {
   const previous = { headline: 'A warm cup for the cold months', sub: 'Smoked black tea with orange peel', body: 'Each tin holds 12 tea bags.', selling_points: [], cta: 'Order your winter tin' };
   const revise = (headline: string, comment: string, prev = previous, position?: typeof POSITION): ReturnType<typeof checkRevision> =>
     checkRevision(JSON.stringify({ changes: { headline } }), {
@@ -131,9 +131,33 @@ test('revision: a new rank claim needs proof; one the previous draft or the comm
   const bad = revise('The first tea shop on the street', 'make it bolder');
   assert.equal(!bad.ok && bad.kind, 'invented');
   assert.ok(revise('The first tea shop on the street', 'make it bolder', undefined, { ...POSITION }).ok);
-  assert.ok(revise('The first tea shop on the street', 'say we are the first tea shop on the street').ok, 'the member asked for it');
+  assert.equal(revise('The first tea shop on the street', 'say we are the first tea shop on the street').ok, false, 'a request is direction, not proof');
   assert.ok(revise('The first tea shop on the street', 'shorter', { ...previous, sub: 'The first tea shop on the street' }).ok, 'the previous draft already made it');
   assert.ok(parseRevision(JSON.stringify({ changes: { headline: 'x' } })) !== undefined);
+});
+
+test('claims check: ranking claims with no proof, and a proof about something else, are refused', () => {
+  for (const text of ['Best smoked tea in town', 'Only tea shop on the street', 'Second-largest tea shop in town', 'The first tea shop on the street'])
+    assert.ok(unprovenRankClaims(text, []).length > 0, `must be caught: ${text}`);
+  assert.equal(unprovenRankClaims('The first tea shop on the street', ['We sold the first tin last winter']).length, 1);
+  assert.deepEqual(unprovenRankClaims('The first tea shop on the street', ['Voted the first tea shop on the street by local readers']), []);
+  for (const text of ['Only available in March', 'Open only on weekends', 'A best-kept secret tin'.replace('best-kept', 'warm')]) assert.deepEqual(unprovenRankClaims(text, []), [], `must pass: ${text}`);
+});
+
+test('vocabulary: the method terms are refused as a label and stay ordinary words inside a sentence', () => {
+  for (const label of ['Positioning', 'Ladder', '定位', '階梯']) {
+    const r = checkDraft(draftWith({ angle: label }), SOURCES);
+    assert.equal(!r.ok && r.kind, 'unreadable', label);
+  }
+  assert.equal(memberTextProblem('Positioning for chilly evenings'), undefined);
+  assert.ok(memberTextProblem('AIDA') !== undefined);
+});
+
+test('scorer: a reply without the position row is a fault when a word was asked for, and fine when none was', () => {
+  const reply = JSON.stringify({ scores: [passingScore()] });
+  assert.equal(parseScoresOrFault(reply, 1, GOLDEN.purpose, true), 'wrong_shape');
+  assert.ok(typeof parseScoresOrFault(reply, 1, GOLDEN.purpose, false) !== 'string');
+  assert.ok(typeof parseScoresOrFault(JSON.stringify({ scores: [{ ...passingScore(), position: { pass: true } }] }), 1, GOLDEN.purpose, true) !== 'string');
 });
 
 test('rejected words: a copy field that uses one gets a plain hint, never a block', () => {

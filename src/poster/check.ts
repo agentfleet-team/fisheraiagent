@@ -24,7 +24,7 @@ import { activeChecks, checklistFor, type CodeCheck } from './guide/copychecks.j
 import type { VersionScore } from './score.js';
 import { memberHint } from './guide/memberhints.js';
 import { rejectedWordsIn, unprovenRankClaims } from './guide/position.js';
-import { hardLabelPattern, internalTermPattern, optionLabelProblem } from './vocabulary.js';
+import { hardLabelPattern, internalTermPattern, methodLabelProblem, optionLabelProblem } from './vocabulary.js';
 
 // The check node: parse the model output into the agreed JSON object, then
 // look for facts the brief and the brand text do not hold. The fact check is
@@ -254,7 +254,7 @@ const norm = (s: string): string => s.normalize('NFKC');
 // member-visible string that holds one is refused.
 export function memberTextProblem(text: string): string | undefined {
   const match = internalTermPattern().exec(norm(text));
-  return match === null ? undefined : `"${match[0]}" is internal vocabulary — use plain words`;
+  return match === null ? methodLabelProblem(text) : `"${match[0]}" is internal vocabulary — use plain words`;
 }
 
 // Generated text (headline, sub, body, points, cta, the assumptions the page
@@ -268,7 +268,8 @@ export function copyTextProblem(text: string, memberSource: string): string | un
   for (const m of norm(text).matchAll(internalTermPattern('giu'))) {
     if (!own.includes(m[0].toLowerCase())) return `"${m[0]}" is internal vocabulary — use plain words`;
   }
-  return undefined;
+  const label = methodLabelProblem(text);
+  return label !== undefined && !own.includes(norm(text).trim().toLowerCase()) ? label : undefined;
 }
 
 export function numbers(text: string): string[] {
@@ -806,8 +807,8 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   const facts = factProblems(memberText, source, 'none of the brief, the brand text, the comment or the previous draft');
   const claimed = claimProblems(on('pack') ? sources.pack : undefined, `${memberText}`, source);
   facts.push(...claimed.unsupported);
-  // A claim the previous draft or the member's comment already made stands; a new rank claim needs a proof item.
-  facts.push(...rankProblems(memberText, [...(sources.position?.proof ?? []), sources.comment, previousText, ...Object.values(sources.replacements).flat()]));
+  // A claim the previous draft already made stands; a new rank claim needs a proof item (a comment that asks for it is direction, not proof).
+  facts.push(...rankProblems(memberText, [...(sources.position?.proof ?? []), previousText, ...Object.values(sources.replacements).flat()]));
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
   const lead = patch.life_forces?.[0];
