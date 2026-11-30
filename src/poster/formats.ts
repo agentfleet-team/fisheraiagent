@@ -15,20 +15,19 @@ const RATIO: Record<PosterAspect, [number, number]> = { '4:5': [4, 5], '9:16': [
 export const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 const formatEntrySchema = z
-  .object({
+  .strictObject({
     label: z.string().min(1).max(80),
-    canvas: z.object({ width: z.number().int().min(200).max(4096), height: z.number().int().min(200).max(4096) }).strict(),
+    canvas: z.strictObject({ width: z.number().int().min(200).max(4096), height: z.number().int().min(200).max(4096) }),
     aspect: aspectSchema,
     // Placement safe area as canvas fractions — Meta's own word is "roughly",
     // so the fractions are marked so and never stored as a pixel box (#183).
     safe_area: z
-      .object({
+      .strictObject({
         top: z.number().min(0).max(0.5),
         bottom: z.number().min(0).max(0.5),
         side: z.number().min(0).max(0.5),
         roughly: z.literal(true),
       })
-      .strict()
       .optional(),
     // 'crop' lets the canvas differ from the asked aspect: the compose node
     // covers the canvas and crops the overflow (a placement that is itself a
@@ -37,15 +36,13 @@ const formatEntrySchema = z
     // The placements row (section 2.27) this format is the canvas of. When the
     // row names a recommended size, the canvas must be that size.
     placement: z.string().min(1).max(80).optional(),
-  })
-  .strict();
+  });
 
 const dataSchema = z
-  .object({
+  .strictObject({
     default: z.string(),
     formats: z.record(z.string().regex(SLUG).max(40), formatEntrySchema),
-  })
-  .strict();
+  });
 
 export interface PosterFormat {
   id: string;
