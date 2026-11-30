@@ -16,10 +16,14 @@
   const DONE = {
     story: (p) => filled(p.story),
     products: (p) => (p.products ?? []).some((x) => filled(x.name) && (x.contents ?? []).length > 0),
-    photos: (p) => (p.photos ?? []).some((x) => filled(x.product)),
+    photos: (p) => {
+      const named = (p.products ?? []).filter((x) => filled(x.name));
+      const shown = new Set((p.photos ?? []).filter((x) => filled(x.product)).map((x) => x.product.trim().toLowerCase()));
+      return named.length > 0 && named.every((x) => shown.has(x.name.trim().toLowerCase()));
+    },
     descriptions: (p) => (p.photos ?? []).length > 0 && (p.photos ?? []).every((x) => filled(x.description)),
     logo: (p) => p.logo !== undefined,
-    audience: (p) => (p.audience ?? []).length > 0,
+    audience: (p) => (p.audience ?? []).some((x) => filled(x.cares) || filled(x.pain)),
     colours: (p) => (p.colours ?? []).length > 0,
   };
 

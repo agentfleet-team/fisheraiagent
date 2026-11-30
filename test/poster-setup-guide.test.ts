@@ -139,8 +139,22 @@ test('item rules: a product with no contents, an unlinked photo and one undescri
   assert.ok(open({ story: 'x', products: [{ name: 'Tea', contents: [] }] }).includes('products'));
   assert.ok(open({ story: 'x', photos: [png(1)] }).includes('photos'));
   assert.ok(open({ story: 'x', photos: [png(1, { product: 'Tea' })] }).includes('descriptions'));
-  const twoPhotos = open({ photos: [png(1, { product: 'Tea', description: 'a cup' }), png(2, { product: 'Tea' })] });
+  const twoPhotos = open({ products: [{ name: 'Tea', contents: ['leaf'] }], photos: [png(1, { product: 'Tea', description: 'a cup' }), png(2, { product: 'Tea' })] });
   assert.ok(twoPhotos.includes('descriptions') && !twoPhotos.includes('photos'));
+});
+
+test('item rules: a photo item needs a photo for every product, an audience item needs a stated interest', () => {
+  const wire: Wire = {
+    products: [{ name: 'Mug', contents: ['ceramic'] }, { name: 'Plate', contents: ['stoneware'] }],
+    photos: [png(1, { product: 'Mug', description: 'A blue mug' })],
+    audience: [{ name: 'Pottery buyers' }],
+  };
+  const progress = SG.evaluate(saved(wire), []);
+  const flags = Object.fromEntries(progress.items.map((i) => [i.id, i.done]));
+  assert.deepEqual({ done: progress.done, photos: flags.photos, audience: flags.audience }, { done: 2, photos: false, audience: false });
+  const full = SG.evaluate(saved({ ...wire, photos: [...wire.photos!, png(2, { product: 'plate ', description: 'A plate' })], audience: [{ name: 'Buyers', cares: 'handmade' }] }), []);
+  const done = Object.fromEntries(full.items.map((i) => [i.id, i.done]));
+  assert.ok(done.photos && done.audience);
 });
 
 test('the next step is the missing item that affects most of the last ten jobs', () => {

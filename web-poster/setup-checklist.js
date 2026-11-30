@@ -76,18 +76,20 @@
           en: [
             'Add a photo and say which product it shows. A good photo:',
             'is at least 1024 by 1024 pixels;',
+            'is saved in the standard sRGB colour setting (most phones and cameras use it already);',
             'shows one product only;',
             'has the same kind of light as your other photos;',
-            'is taken from the same angle as your other photos, for example all from the front or all from above;',
-            'has no logo, words or prices on it.',
+            'is taken from the same angle as your other photos: all at 45 degrees (slightly from above), or all straight from above;',
+            'has no logo, no words and no call to action, such as "buy now", a price offer or a QR code.',
           ],
           zh: [
             '加入照片，並選擇它是哪項產品。好照片的條件：',
             '至少 1024 × 1024 像素；',
+            '色彩設定存成標準的 sRGB（多數手機和相機本來就是這個設定）；',
             '一張只拍一項產品；',
             '光線和你的其他照片一致；',
-            '拍攝角度和其他照片一致，例如都從正面拍，或都從上方拍；',
-            '照片上沒有標誌、文字或價格。',
+            '拍攝角度和其他照片一致：全部用 45 度角（稍微從上往下拍），或全部從正上方拍；',
+            '照片上沒有標誌、沒有文字，也沒有行動呼籲，例如「立即購買」、優惠價格或 QR code。',
           ],
         },
       },
@@ -165,8 +167,8 @@
       {
         id: 'contact-code',
         text: {
-          en: 'The code or link people use to reach you (a QR code, a chat link). Keep it as a picture file ready for later.',
-          zh: '客人聯絡你的方式（QR 碼或聊天連結）。先存成圖檔備用。',
+          en: 'The code or link people use to reach you (a scan code, a chat link). Keep it as a picture file ready for later.',
+          zh: '客人聯絡你的方式（掃碼圖或聊天連結）。先存成圖檔備用。',
         },
       },
       {

@@ -297,10 +297,14 @@ const brandSetupGrows = async (pad: number) => {
   await page.click('#product-add');
   await page.locator('#products-list .profile-item').first().locator('input').fill('hotpot');
   await page.click('#save-settings');
-  await waitText(page, '#know-next', /photo of hotpot/);
+  await waitText(page, '#guide-next h4', /photo of hotpot/);
+  // One suggestion only: the guide shows it, and no second copy of the advice exists.
+  assert.equal(await page.locator('#guide-next h4:visible').count(), 1);
+  assert.equal(await page.locator('#know-next').count(), 0);
+  assert.equal(await page.getByText(/photo of hotpot/i).and(page.locator(':visible')).count(), 1);
   await page.selectOption('#photos-preview .photo-cell select >> nth=0', 'hotpot');
   await page.click('#save-settings');
-  await page.waitForSelector('#know-next', { state: 'hidden' });
+  await page.waitForFunction(() => !/photo of hotpot/i.test(document.querySelector('#guide-next')?.textContent ?? ''));
   await context.close();
 };
 

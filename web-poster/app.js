@@ -73,7 +73,6 @@
       knowPhotoTag: 'for {p}',
       knowPhotoUnlinked: 'no product linked',
       knowNoDescription: 'no description',
-      knowNext: 'Next addition: add a photo of {p}. Your recent briefs name it and it has none.',
       knowHistory: 'Version history',
       knowChangeStart: 'first save',
       knowChangeNone: 'no count change',
@@ -252,7 +251,6 @@
       knowPhotoTag: '產品：{p}',
       knowPhotoUnlinked: '未連結產品',
       knowNoDescription: '沒有說明',
-      knowNext: '下一步：為「{p}」加一張照片。最近的企劃提到它，但還沒有照片。',
       knowHistory: '版本紀錄',
       knowChangeStart: '第一次儲存',
       knowChangeNone: '數量沒有變化',
@@ -961,7 +959,13 @@
       head.textContent = fmt('guideNextPhoto', { p: g.next.product });
       const why = document.createElement('p');
       why.textContent = fmt('guideNextPhotoWhy', { p: g.next.product });
-      nextBox.append(head, why);
+      const how = document.createElement('ul');
+      for (const line of pick(itemOf('photos').how)) {
+        const li = document.createElement('li');
+        li.textContent = line;
+        how.append(li);
+      }
+      nextBox.append(head, why, how);
     } else {
       const item = itemOf(g.next.id);
       head.textContent = fmt('guideNextTitle', { t: pick(item.title) });
@@ -1001,12 +1005,10 @@
     const last = BV.latest(brandStore);
     const counts = $('know-counts');
     const grid = $('know-photos');
-    const next = $('know-next');
     const hist = $('know-history');
     counts.replaceChildren();
     grid.replaceChildren();
     hist.replaceChildren();
-    next.hidden = true;
     $('know-history-title').hidden = last === null;
     if (last === null) {
       $('know-version').textContent = t('knowEmpty');
@@ -1035,11 +1037,6 @@
       cap.textContent = `${ph.product ? fmt('knowPhotoTag', { p: ph.product }) : t('knowPhotoUnlinked')} · ${ph.description ?? t('knowNoDescription')}`;
       cell.append(img, cap);
       grid.append(cell);
-    }
-    const hint = BV.suggest(brandStore, jobLog);
-    if (hint) {
-      next.textContent = fmt('knowNext', { p: hint.product });
-      next.hidden = false;
     }
     for (const h of BV.history(brandStore)) {
       const li = document.createElement('li');
