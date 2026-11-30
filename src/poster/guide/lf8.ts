@@ -8,7 +8,7 @@
 
 export type Confidence = 'HIGH' | 'LOW' | 'UNVERIFIED';
 
-export const LF8_VERSION = 'lf8-v1';
+export const LF8_VERSION = 'lf8-v2';
 
 export interface LifeForce {
   id: number;
@@ -96,8 +96,8 @@ export const LF8_SELECTION_RULES: readonly string[] = [
   'Decide it yourself when the sentence can only be one of the three. When two fit, pick the one the brief and the brand text support more directly.',
   'A discount does not add a ninth desire. A product detail is the proof for the desire, not a second desire.',
   'The feature is the fact, the advantage is what the fact does, the benefit is the desire it serves.',
-  'The headline leads with the chosen desire, not with a second one. The first number in "life_forces" is the lead desire.',
-  'A brand profile may set default desires; with none set, choose from the brief.',
+  'Check (S20): the lead number is one of the three you weighed, and the headline leads with that desire rather than with a second one. Send the three in "considered" and the lead in "headline_leads"; the first number in "life_forces" is the lead desire.',
+  'A brand profile may set the usual three desires for its category (lf_defaults, for example a food brand: 2, 7, 8). They are the starting shortlist; the brief can still change it. When the profile sets none, choose the three from the brief.',
 ];
 
 export interface LearnedWant {
@@ -108,7 +108,7 @@ export interface LearnedWant {
 }
 
 export const LEARNED_WANTS_NOTE =
-  'The list is unconfirmed (LOW). A discount sentence or an easy-to-book sentence may be a learned want rather than a life force. Do not invent a tenth desire as if it were on the confirmed list.';
+  'The list is unconfirmed (LOW). A discount sentence or an easy-to-book sentence may be a learned want rather than a life force. Do not invent a ninth desire as if it were on the confirmed list of eight. Example: "booking takes one message" is convenience, and only when the member confirms the booking path is that simple.';
 
 // Whitman's secondary wants, the owner's term for them is the "bonus" drivers.
 // Secondary appeals only; never shown to a member.

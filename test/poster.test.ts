@@ -197,6 +197,8 @@ test('check: full-width digits in the source match the same number in the draft'
     angle,
     feeling: 'calm',
     life_forces: [5],
+    considered: [5, 2, 7],
+    headline_leads: 5,
   });
   const out = {
     purpose: { value: 'conversion', given: false },
@@ -211,7 +213,7 @@ test('check: full-width digits in the source match the same number in the draft'
 // --- revision check: scoped patch merged onto the previous version -----------
 
 const GOOD_VERSION = JSON.parse(GOOD).versions[0];
-const { life_forces: _GOOD_LF, angle: PREV_ANGLE, feeling: PREV_FEELING, ...PREVIOUS } = GOOD_VERSION;
+const { life_forces: _GOOD_LF, considered: _GC, headline_leads: _GH, angle: PREV_ANGLE, feeling: PREV_FEELING, ...PREVIOUS } = GOOD_VERSION;
 const PREV_ASSUMPTIONS = (() => {
   const o = JSON.parse(GOOD);
   return { purpose: o.purpose, audience: o.audience, platform: o.platform };
@@ -592,7 +594,7 @@ test('copy job: bad bodies are invalid_request', async () => {
 // --- revisions through the job API -------------------------------------------
 
 const PREV_VERSION = JSON.parse(GOOD).versions[0];
-const { life_forces: _PV_LF, angle: PREV_ANGLE_JOB, feeling: PREV_FEELING_JOB, ...PREV_DRAFT } = PREV_VERSION;
+const { life_forces: _PV_LF, considered: _PVC, headline_leads: _PVH, angle: PREV_ANGLE_JOB, feeling: PREV_FEELING_JOB, ...PREV_DRAFT } = PREV_VERSION;
 const reviseBody = (over: Record<string, unknown> = {}) => ({
   brief: BRIEF,
   brand_text: BRAND,

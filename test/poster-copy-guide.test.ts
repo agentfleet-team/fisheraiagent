@@ -1,14 +1,24 @@
 // Copy guide v1a (agentfleet-team/fisheraiagent#179): the ported marketing
 // knowledge is shared versioned data and the copy prompt carries it.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { memberTextProblem } from '../src/poster/check.js';
+import { checkDraft, checkRevision, driverProblems, memberTextProblem } from '../src/poster/check.js';
 import { COPY_GUIDE_BLOCK, COPY_PROMPT_VERSION, GUIDE_DATA_VERSIONS } from '../src/poster/copyprompt.js';
 import { BLIND_SPOTS } from '../src/poster/guide/blindspots.js';
 import { FRAME_LIBRARY } from '../src/poster/guide/frames.js';
 import { LEARNED_WANTS, LF8_SELECTION_RULES, LIFE_FORCE_8 } from '../src/poster/guide/lf8.js';
-import { SOURCES } from '../src/poster/guide/sources.js';
+import { SOURCE_LEDGER, SOURCES, UNVERIFIED_CLAIMS } from '../src/poster/guide/sources.js';
 import { SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE } from '../src/poster/prompt.js';
+
+const GOLDEN = JSON.parse(readFileSync('test/fixtures/poster/golden/tea.json', 'utf8'));
+const ORIGINAL = GOLDEN.model_output.versions[0];
+const DRAFT_SOURCES = { brief: GOLDEN.brief, brandText: GOLDEN.brand_text, givenPurpose: GOLDEN.purpose };
+const draftWith = (patch: Record<string, unknown>): string =>
+  JSON.stringify({
+    ...GOLDEN.model_output,
+    versions: [{ ...ORIGINAL, ...patch }, ...GOLDEN.model_output.versions.slice(1)],
+  });
 
 const sourceIds = new Set(SOURCES.map((s) => s.id));
 
@@ -24,8 +34,9 @@ test('guide: Life Force 8 holds eight rows with a use and an avoid line, all in 
 });
 
 test('guide: the headline leads with the chosen desire, a discount is no ninth desire, never all eight', () => {
-  assert.match(COPY_GUIDE_BLOCK, /headline leads with the chosen desire, not with a second one/);
+  assert.match(COPY_GUIDE_BLOCK, /the headline leads with that desire rather than with a second one/);
   assert.match(COPY_GUIDE_BLOCK, /first number in "life_forces" is the lead desire/);
+  assert.match(COPY_GUIDE_BLOCK, /lf_defaults/);
   assert.match(COPY_GUIDE_BLOCK, /A discount does not add a ninth desire/);
   assert.match(COPY_GUIDE_BLOCK, /Never write toward all eight/);
 });
@@ -38,6 +49,12 @@ test('guide: nine learned wants are secondary, marked LOW, and in the prompt', (
   }
   assert.match(COPY_GUIDE_BLOCK, /Secondary appeals \(internal, optional, supporting only, never the lead\)/);
   assert.match(COPY_GUIDE_BLOCK, /unconfirmed \(LOW\)/);
+  // Nine learned wants stay apart from the confirmed eight: no ninth desire.
+  for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) {
+    assert.match(system, /Do not invent a ninth desire as if it were on the confirmed list of eight/);
+    assert.match(system, /only when the member confirms the booking path is that simple/);
+  }
+  assert.doesNotMatch(COPY_GUIDE_BLOCK, /tenth desire/);
 });
 
 test('guide: every frame has definition, use and guardrail, and the prompt carries them', () => {
@@ -49,6 +66,41 @@ test('guide: every frame has definition, use and guardrail, and the prompt carri
   }
 });
 
+test('guide: frame variants and qualifiers from the source are kept, by identifier', () => {
+  const byId = new Map(FRAME_LIBRARY.map((f) => [f.id, f]));
+  const mustHave: [string, RegExp][] = [
+    ['AISAS', /DECAX \(Discovery, Engage, Check, Action, eXperience\)/],
+    ['Awareness', /simple claim, enlarge the claim, unique mechanism, enlarge the mechanism, identification/],
+    ['Funnel', /TOFU .*MOFU .*BOFU/],
+    ['Unity', /unity principle/],
+  ];
+  for (const [id, re] of mustHave) assert.match(JSON.stringify(byId.get(id)), re, id);
+  const notes: [string, RegExp][] = [
+    ['Unity', /HIGH for unity only.*scarcity are LOW/],
+    ['JTBD', /HIGH for the abstract only/],
+    ['Flywheel', /consent rule is unverified/],
+    ['4U', /expansion .* unverified/],
+    ['AISAS', /both LOW/],
+  ];
+  for (const [id, re] of notes) {
+    assert.match(byId.get(id)?.confidence_note ?? '', re, id);
+    const line = COPY_GUIDE_BLOCK.split('\n').find((l) => l.startsWith(`- ${id}: `)) ?? '';
+    assert.match(line, re, `${id} reaches the prompt`);
+    assert.ok(line.includes('Confidence: '), id);
+  }
+});
+
+test('guide: each ported frame is defined once; the purpose lines only map fields', () => {
+  for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) {
+    for (const f of FRAME_LIBRARY) {
+      const count = system.split(f.definition).length - 1;
+      assert.equal(count, 1, `${f.id} is defined ${count} times`);
+    }
+    assert.doesNotMatch(system, /Before \(the reader/);
+    assert.doesNotMatch(system, /Attention \(the headline\)/);
+  }
+});
+
 test('guide: copy blind spots reach the prompt, image and setup rules stay out of it', () => {
   for (const b of BLIND_SPOTS) {
     assert.equal(COPY_GUIDE_BLOCK.includes(b.rule), b.applies_to.includes('copy'), b.id);
@@ -57,11 +109,27 @@ test('guide: copy blind spots reach the prompt, image and setup rules stay out o
   assert.ok(BLIND_SPOTS.some((b) => b.applies_to.includes('setup')));
 });
 
+test('guide: blind-spot scope and qualifications follow the source rows', () => {
+  const byId = new Map(BLIND_SPOTS.map((b) => [b.id, b]));
+  assert.deepEqual(
+    [...byId.keys()],
+    ['B1', 'B2', 'B3', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B12', 'B13', 'B14', 'B15'],
+  );
+  assert.match(byId.get('B1')?.rule ?? '', /Google Business Profile photo/);
+  assert.equal(byId.get('B3')?.confidence_note, 'HIGH only in part');
+  assert.match(COPY_GUIDE_BLOCK, /confirms the rights\..*\(Confidence: HIGH only in part\.\)/);
+  assert.match(byId.get('B5')?.rule ?? '', /decide there is no festival and tell the member/);
+  assert.match(COPY_GUIDE_BLOCK, /decide there is no festival and tell the member/);
+});
+
 test('guide: the member never sees a framework name, a code or a rubric term', () => {
   for (const f of FRAME_LIBRARY.filter((x) => ['AIDA', 'AIDCA', 'AIDMA', 'AISAS', 'BAB', '4U', 'StoryBrand', 'JTBD'].includes(x.id))) {
     assert.ok(memberTextProblem(`A line about ${f.id} for you`) !== undefined, f.id);
   }
   assert.ok(memberTextProblem('Funnel: tofu stage') !== undefined);
+  for (const term of ['pas approach', 'vpc step', 'decax', 'rfm cell', 'fab link', 'messy middle', 'learned wants']) {
+    assert.ok(memberTextProblem(term) !== undefined, term);
+  }
   assert.equal(memberTextProblem('Dinner with friends, booked in one message'), undefined);
   // The prompt tells the model to keep the names internal.
   assert.match(COPY_GUIDE_BLOCK, /never name or number them to the member/);
@@ -82,6 +150,8 @@ test('guide: every data row names a source in the ledger, and the ledger is gene
 });
 
 test('guide: no repository link or price in the guide data or the prompt', () => {
+  // The three public research repositories are ledger references; the
+  // ledger is checked below, every other file and the prompt must be clean.
   const text = JSON.stringify([LIFE_FORCE_8, LEARNED_WANTS, FRAME_LIBRARY, BLIND_SPOTS, SOURCES]) + COPY_GUIDE_BLOCK;
   // The leak check proves it can fail first: seeded values are caught.
   const probe = /github\.com|NT\$|\$\d/iu;
@@ -105,4 +175,137 @@ test('guide: the output contract still asks for exactly the same keys', () => {
     assert.ok(SYSTEM_PROMPT.includes(`"${key}"`), key);
   }
   assert.match(SYSTEM_PROMPT, /exactly 3 objects/);
+});
+
+// The source ledger (port map CP-09): fixed counts and URLs from the pinned
+// original, asserted by value and not by array length alone.
+const LEDGER_HIGH_URLS = [
+  'phoneburner.com/blog/how-to-apply-the-life-force-8-for-better-selling',
+  'cialdini.com/principles/unity',
+  'hubspot.com/flywheel',
+  'hbs.edu/faculty/Pages/item.aspx?num=51553',
+  'business.google.com/aunz/think/consumer-insights/navigating-purchase-behavior-and-decision-making/',
+  'law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=L0040001&flno=28',
+  'law.moj.gov.tw/LawClass/LawAll.aspx?pcode=L0040140',
+  'law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=L0040001&flno=45',
+  'law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=J0150002&flno=21',
+  'developers.line.biz/en/docs/messaging-api/using-rich-menus/',
+  'developers.line.biz/en/reference/messaging-api/',
+  'developers.openai.com/api/docs/guides/image-prompting.md',
+  'en-gb.facebook.com/business/ads-guide/update/image',
+  'en-gb.facebook.com/business/ads-guide/update/image/instagram-feed',
+  'en-gb.facebook.com/business/ads-guide/update/image/instagram-story',
+  'en-gb.facebook.com/business/ads-guide/update/image/instagram-reels',
+  'support.google.com/business/answer/6103862?hl=en',
+  'github.com/EvoLinkAI/awesome-gpt-image-2-API-and-Prompts',
+  'github.com/robonuggets/fantastic-posters',
+  'github.com/youart-open-source/awesome-gpt-image-2-5-prompts',
+];
+const LEDGER_LOW_URLS = [
+  'dentsu-ho.com/articles/3100',
+  'storybrand.com/downloads/your-brand-is-not-the-hero.pdf',
+  'strategyzer.com',
+  'en-gb.facebook.com/business/help/388369961318508',
+  'en-gb.facebook.com/business/help/469767027114079',
+  'openai.com/academy/image-generation/',
+];
+
+test('guide: the ledger holds every pinned HIGH, no-body, LOW and UNVERIFIED entry', () => {
+  const refs = (g: string) => SOURCE_LEDGER.filter((e) => e.group === g);
+  assert.equal(refs('opened').length, 20);
+  assert.equal(refs('no_body').length, 2);
+  assert.equal(refs('search_only').length, 19);
+  for (const url of LEDGER_HIGH_URLS) {
+    assert.ok(refs('opened').some((e) => e.ref.includes(url) && e.confidence === 'HIGH'), url);
+  }
+  for (const url of LEDGER_LOW_URLS) {
+    assert.ok(refs('search_only').some((e) => e.ref.includes(url) && e.confidence === 'LOW'), url);
+  }
+  assert.ok(refs('no_body').some((e) => e.ref.includes('privacy-violations-personal-attributes')));
+  assert.ok(refs('no_body').some((e) => e.ref.includes('foundational-human-desires')));
+  assert.equal(UNVERIFIED_CLAIMS.length, 48);
+  for (const claim of ['Google review-solicitation rules', 'LINE rich-menu file caps', 'DECAX 2015', 'Food-styling rules']) {
+    assert.ok(UNVERIFIED_CLAIMS.some((c) => c.includes(claim)), claim);
+  }
+  const allowedRepos = /github\.com\/(EvoLinkAI|robonuggets|youart-open-source)\//;
+  const repoLinks = SOURCE_LEDGER.filter((e) => /github\.com/.test(e.ref + e.note));
+  assert.equal(repoLinks.length, 3);
+  for (const e of repoLinks) assert.match(e.ref, allowedRepos);
+});
+
+// S20: the lead driver is one of the three considered, and the headline
+// leads with it. Controls prove the check can fail before it can pass.
+test('S20: a considered, aligned lead passes; an out-of-shortlist or secondary lead fails', () => {
+  const ok = (patch: Record<string, unknown>) => checkDraft(draftWith(patch), DRAFT_SOURCES).ok;
+  assert.equal(ok({}), true);
+  assert.equal(ok({ life_forces: [4, 5], considered: [5, 2, 7], headline_leads: 4 }), false, 'digit outside the three');
+  assert.equal(ok({ life_forces: [5, 2], considered: [5, 2, 7], headline_leads: 2 }), false, 'headline leads with the second');
+  assert.equal(ok({ life_forces: [5, 2], considered: [5, 2, 7], headline_leads: 5 }), true);
+  assert.equal(ok({ considered: [5, 5, 7] }), false, 'the three must differ');
+  assert.equal(ok({ considered: undefined }), false, 'the shortlist is required');
+  assert.deepEqual(driverProblems({ life_forces: [4], considered: [1, 2, 3], headline_leads: 4 }).length, 1);
+  assert.deepEqual(driverProblems({ life_forces: [1], considered: [1, 2, 3], headline_leads: 1 }), []);
+});
+
+test('S20: a revision that names drivers is held to the same check', () => {
+  const { angle, feeling, life_forces: _l, considered: _c, headline_leads: _h, ...previous } = ORIGINAL;
+  const revise = (patch: Record<string, unknown>) =>
+    checkRevision(JSON.stringify({ changes: { cta: 'Order a tin today' }, ...patch }), {
+      ...DRAFT_SOURCES,
+      previous,
+      angle,
+      feeling,
+      assumptions: ['purpose', 'audience', 'platform'].reduce(
+        (a, k) => ({ ...a, [k]: GOLDEN.model_output[k] }),
+        {} as never,
+      ),
+      comment: 'Change the call to action',
+      questions: GOLDEN.model_output.questions,
+      lockedFields: new Set(),
+      replacements: {},
+    }).ok;
+  assert.equal(revise({}), true);
+  assert.equal(revise({ life_forces: [5], considered: [5, 2, 7], headline_leads: 5 }), true);
+  assert.equal(revise({ life_forces: [4], considered: [5, 2, 7], headline_leads: 4 }), false);
+  assert.equal(revise({ life_forces: [5, 2], considered: [5, 2, 7], headline_leads: 2 }), false);
+});
+
+// Member-visible copy: internal vocabulary is refused in every field, unless
+// the member wrote the term themselves.
+test('member output: internal terms in generated copy are refused, the member\'s own words are kept', () => {
+  const ok = (patch: Record<string, unknown>) => checkDraft(draftWith(patch), DRAFT_SOURCES).ok;
+  assert.equal(ok({}), true, 'ordinary copy passes');
+  for (const [field, value] of [
+    ['angle', 'pas approach'],
+    ['feeling', 'vpc step'],
+    ['headline', 'Aida for everyone'],
+    ['body', 'Use rubric wording'],
+    ['cta', 'Try the funnel'.replace('funnel', 'bofu')],
+  ] as const) {
+    assert.equal(ok({ [field]: value }), false, field);
+  }
+  const own = checkDraft(draftWith({ headline: 'Aida for everyone' }), {
+    ...DRAFT_SOURCES,
+    brief: `${GOLDEN.brief} Our shop is called Aida.`,
+  });
+  assert.equal(own.ok, true, 'a term the member wrote in the brief stays');
+  const { angle, feeling, life_forces: _l, considered: _c, headline_leads: _h, ...previous } = ORIGINAL;
+  const revise = (changes: Record<string, string>, replacements = {}) =>
+    checkRevision(JSON.stringify({ changes }), {
+      ...DRAFT_SOURCES,
+      previous,
+      angle,
+      feeling,
+      assumptions: ['purpose', 'audience', 'platform'].reduce(
+        (a, k) => ({ ...a, [k]: GOLDEN.model_output[k] }),
+        {} as never,
+      ),
+      comment: 'Write a shorter headline',
+      questions: GOLDEN.model_output.questions,
+      lockedFields: new Set(),
+      replacements,
+    }).ok;
+  assert.equal(revise({ headline: 'A warm tin for winter' }), true);
+  assert.equal(revise({ headline: 'Aida for everyone' }), false);
+  assert.equal(revise({ headline: 'A warm tin for winter' }, { cta: 'Aida night out' }), true, 'literal member edit');
 });

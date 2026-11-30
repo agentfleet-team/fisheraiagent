@@ -7,7 +7,7 @@
 
 import type { Confidence } from './lf8.js';
 
-export const FRAMES_VERSION = 'frames-v1';
+export const FRAMES_VERSION = 'frames-v2';
 
 export interface Frame {
   id: string;
@@ -16,6 +16,9 @@ export interface Frame {
   guardrail: string;
   source: string;
   confidence: Confidence;
+  // The source's own qualification of the label, when one part of the row
+  // differs from the rest (rendered into the prompt as it stands).
+  confidence_note?: string;
 }
 
 export const FRAME_LIBRARY: readonly Frame[] = [
@@ -45,11 +48,12 @@ export const FRAME_LIBRARY: readonly Frame[] = [
   },
   {
     id: 'AISAS',
-    definition: 'Attention, Interest, Search, Action, Share',
+    definition: 'Attention, Interest, Search, Action, Share; DECAX (Discovery, Engage, Check, Action, eXperience) is the same class of note',
     use_when: 'the reader will search the brand name before they act',
-    guardrail: 'the poster must leave a searchable name, not only a mood',
+    guardrail: 'the poster must leave a searchable name, not only a mood; do not state the origin of AISAS or DECAX as fact',
     source: 'src-frames-aida',
     confidence: 'LOW',
+    confidence_note: 'AISAS and DECAX are both LOW: secondary notes, pages not opened',
   },
   {
     id: 'PAS',
@@ -74,6 +78,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'urgent only if the deadline is real; specific only with facts the member supplied',
     source: 'src-frames-pas',
     confidence: 'UNVERIFIED',
+    confidence_note: 'the expansion of the letters is unverified',
   },
   {
     id: 'FAB',
@@ -98,6 +103,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'do not write for "awareness" with no circumstance',
     source: 'src-frames-jtbd',
     confidence: 'HIGH',
+    confidence_note: 'HIGH for the abstract only',
   },
   {
     id: 'VPC',
@@ -109,16 +115,17 @@ export const FRAME_LIBRARY: readonly Frame[] = [
   },
   {
     id: 'Unity',
-    definition: 'a shared identity ("we"), distinct from liking',
+    definition: 'Cialdini\'s unity principle: a shared identity ("we"), distinct from liking',
     use_when: 'brand identity lines',
     guardrail:
       'social proof only with a real review; scarcity only with a real seat or time limit; reciprocity only with a real gift. Fake scarcity is a legal problem, not a tactic',
     source: 'src-frames-unity',
     confidence: 'HIGH',
+    confidence_note: 'HIGH for unity only; reciprocity, commitment, social proof, authority, liking and scarcity are LOW (search snippets)',
   },
   {
     id: 'Awareness',
-    definition: 'reader awareness: most aware, product aware, solution aware, problem aware, unaware; plus sophistication levels',
+    definition: 'reader awareness: most aware, product aware, solution aware, problem aware, unaware; market sophistication: simple claim, enlarge the claim, unique mechanism, enlarge the mechanism, identification',
     use_when: 'hot readers: say the offer. Cold strangers: name the problem before the offer',
     guardrail: 'a bare "best" claim is a late-stage sophistication error and also a legal risk',
     source: 'src-frames-awareness',
@@ -126,7 +133,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
   },
   {
     id: 'Funnel',
-    definition: 'top, middle and bottom of the funnel labels',
+    definition: 'TOFU (top, awareness), MOFU (middle, consideration) and BOFU (bottom, conversion) labels; the labels themselves are LOW',
     use_when: 'use the labels as a filing system for the poster purpose',
     guardrail: 'do not tell the member that people move down a funnel in order',
     source: 'src-frames-funnel',
@@ -139,6 +146,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'consent rules are unverified; reduce friction: one tap, one map',
     source: 'src-frames-flywheel',
     confidence: 'HIGH',
+    confidence_note: 'HIGH for the flywheel; the consent rule is unverified',
   },
   {
     id: 'MessyMiddle',

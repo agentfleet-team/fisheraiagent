@@ -51,21 +51,21 @@ export interface PurposeGuide {
 export const PURPOSE_GUIDE: Readonly<Record<Purpose, PurposeGuide>> = {
   conversion: {
     frame: '4Ps',
-    frame_hint: 'Promise (the headline), Picture (the sub and the body let the reader see it), Proof (the selling_points, only what the sources support), Push (the cta is one action)',
+    frame_hint: 'the headline is the Promise, the sub and the body are the Picture, the selling_points are the Proof (only what the sources support), the cta is the Push (one action)',
     cta_verbs: ['order', 'book', 'buy', 'visit', 'reserve', 'call', 'claim', 'try'],
     bands: { headline: 60, sub: 120, body: 400, cta: 40 },
     identity_line: false,
   },
   social: {
     frame: 'BAB',
-    frame_hint: 'Before (the reader\'s current state), After (the better state), Bridge (how this gets them there)',
+    frame_hint: 'the sub holds the Before, the headline the After, the body the Bridge',
     cta_verbs: ['share', 'tag', 'comment', 'save', 'follow', 'join'],
     bands: { headline: 50, sub: 90, body: 240, cta: 30 },
     identity_line: false,
   },
   brand: {
     frame: 'AIDA',
-    frame_hint: 'Attention (the headline), Interest (the sub), Desire (the body and the selling_points), Action (the cta)',
+    frame_hint: 'the headline is the Attention, the sub the Interest, the body and the selling_points the Desire, the cta the Action',
     cta_verbs: ['discover', 'see', 'visit', 'meet', 'learn', 'explore'],
     bands: { headline: 60, sub: 120, body: 320, cta: 40 },
     identity_line: true,
@@ -83,7 +83,7 @@ export const FRAME_OF: Readonly<Record<Purpose, FrameId>> = Object.freeze({
 const purposeLines: readonly string[] = PURPOSES.map((id) => {
   const g = PURPOSE_GUIDE[id];
   const identity = g.identity_line ? ' Add one line in the body that says who the brand is.' : '';
-  return `- ${id}: write on ${g.frame} — ${g.frame_hint}.${identity} CTA verbs that fit: ${g.cta_verbs.join(', ')}. Length guide in characters, roughly: headline ${g.bands.headline}, sub ${g.bands.sub}, body ${g.bands.body}, cta ${g.bands.cta}.`;
+  return `- ${id}: write on ${g.frame}; the frame's definition is in the library below. Field map: ${g.frame_hint}.${identity} CTA verbs that fit: ${g.cta_verbs.join(', ')}. Length guide in characters, roughly: headline ${g.bands.headline}, sub ${g.bands.sub}, body ${g.bands.body}, cta ${g.bands.cta}.`;
 });
 
 const lifeForceLines: readonly string[] = LIFE_FORCE_8.map(
@@ -95,11 +95,12 @@ const learnedLines: readonly string[] = [
 ];
 
 const frameLines: readonly string[] = FRAME_LIBRARY.map(
-  (f) => `- ${f.id}: ${f.definition}. Use when ${f.use_when}. Guardrail: ${f.guardrail}.`,
+  (f) =>
+    `- ${f.id}: ${f.definition}. Use when ${f.use_when}. Guardrail: ${f.guardrail}.${f.confidence_note === undefined ? '' : ` Confidence: ${f.confidence_note}.`}`,
 );
 
 const blindSpotLines: readonly string[] = BLIND_SPOTS.filter((b) => b.applies_to.includes('copy')).map(
-  (b) => `- ${b.rule}`,
+  (b) => `- ${b.rule}${b.confidence_note === undefined ? '' : ` (Confidence: ${b.confidence_note}.)`}`,
 );
 
 export const COPY_GUIDE_LINES: readonly string[] = [

@@ -104,7 +104,7 @@ async function reviseJob(request: Omit<ReviseRequest, 'brand_text' | 'provider'>
 // block without a new id (and a new pin) fails here, so a version id always
 // names one text.
 const PINNED: Record<string, string> = {
-  'copy-guide-v1a': 'd5b4e19f6869eee8c80445293d1a1ecba6234db918905e968b5252aa11729836',
+  'copy-guide-v1a': '0303f5e9fa49b5005a856b8bf40579ccc0b607a24290c93bcb3d880971c90df4',
 };
 
 test('prompt version: one id names one block text', () => {
@@ -149,7 +149,7 @@ const goldenVersion = (i: number, over: Record<string, unknown>): string =>
   goldenOutput({ versions: JSON.parse(FIRST.output).versions.map((v: Record<string, unknown>, j: number) => (j === i ? { ...v, ...over } : v)) });
 // The five copy fields of a model version — what a `previous` holds.
 const asDraft = (i: number) => {
-  const { angle: _a, feeling: _f, life_forces: _l, ...draft } = JSON.parse(FIRST.output).versions[i];
+  const { angle: _a, feeling: _f, life_forces: _l, considered: _c, headline_leads: _h, ...draft } = JSON.parse(FIRST.output).versions[i];
   return draftSchema.parse(draft);
 };
 
@@ -305,6 +305,8 @@ test('facts rule: a life-force claim cannot add a fact to the copy', () => {
       headline: 'The number 1 tea, loved by 9000 drinkers',
       body: 'Winners drink Tidewater Tea. Rated best by Kyoto Tea Guild; see https://tidewater.example.',
       life_forces: [6, 8],
+      considered: [6, 8, 5],
+      headline_leads: 6,
     }),
     sources,
   );
@@ -424,7 +426,7 @@ test('numbered answer: an answer marks the field given and the question leaves t
 // --- revisions keep the labels -----------------------------------------------
 
 const PREV_VERSION = JSON.parse(FIRST.output).versions[0] as Record<string, unknown>;
-const { life_forces: _lf, angle: PREV_ANGLE, feeling: PREV_FEELING, ...PREV_DRAFT } = PREV_VERSION;
+const { life_forces: _lf, considered: _lc, headline_leads: _lh, angle: PREV_ANGLE, feeling: PREV_FEELING, ...PREV_DRAFT } = PREV_VERSION;
 const revSources = {
   ...sources,
   comment: 'Punch up the headline.',

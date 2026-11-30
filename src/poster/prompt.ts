@@ -16,7 +16,7 @@ export const SYSTEM_PROMPT = [
   '"audience" ({"value": string, "given": boolean}),',
   '"platform" ({"value": string, "given": boolean}),',
   '"questions" (array of {"field": "purpose"|"audience"|"platform", "text": string}; empty when every field is given),',
-  '"versions" (array of exactly 3 objects): each "headline" (string), "sub" (string), "body" (string), "selling_points" (array of 3 to 6 strings), "cta" (string), "angle" (string), "feeling" (string), "life_forces" (array of 1 or 2 driver numbers).',
+  '"versions" (array of exactly 3 objects): each "headline" (string), "sub" (string), "body" (string), "selling_points" (array of 3 to 6 strings), "cta" (string), "angle" (string), "feeling" (string), "life_forces" (array of 1 or 2 driver numbers), "considered" (array of the 3 driver numbers you weighed; every number in "life_forces" comes from it), "headline_leads" (the driver number the headline leads with; it equals the first number in "life_forces").',
 ].join('\n');
 
 export function buildDraftPrompt(request: Pick<CopyRequest, 'brief' | 'brand_text' | 'purpose'>): string {
@@ -62,7 +62,7 @@ export const SYSTEM_PROMPT_REVISE = [
   '"changes" (object, required): the fields the comment names, each with its complete new text. Valid fields: "headline" (string), "sub" (string), "body" (string), "selling_points" (array of 3 to 6 strings), "cta" (string). Name at least one.',
   '"angle" (string): a new plain-language label, only when the approach changed.',
   '"feeling" (string): a new plain phrase, only when it changed.',
-  '"life_forces" (array of 1 or 2 driver numbers): the drivers the revision leans on.',
+  '"life_forces" (array of 1 or 2 driver numbers): the drivers the revision leans on. With it, send "considered" (the 3 driver numbers weighed; "life_forces" comes from them) and "headline_leads" (the first number in "life_forces").',
   '"assumptions" (object): corrected entries {"purpose"|"audience"|"platform": {"value", "given"}}, only when the comment gives or corrects one.',
   '"questions" (array): updated [{"field", "text"}] for fields still assumed; omit to keep the current ones.',
 ].join('\n');

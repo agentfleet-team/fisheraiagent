@@ -22,7 +22,9 @@
         "cta": "Share this with a commuter",
         "angle": "the commute saved",
         "feeling": "relief on a busy day",
-        "life_forces": [5]
+        "life_forces": [5],
+        "considered": [5, 2, 7],
+        "headline_leads": 5
       },
       {
         "headline": "Every bike gets the full check",
@@ -37,7 +39,9 @@
         "cta": "Save this for your next repair",
         "angle": "the thorough check",
         "feeling": "trust in steady work",
-        "life_forces": [3]
+        "life_forces": [3],
+        "considered": [3, 2, 5],
+        "headline_leads": 3
       },
       {
         "headline": "Know a rider with a squeaky chain?",
@@ -51,7 +55,9 @@
         "cta": "Tag the rider who needs us",
         "angle": "help a friend out",
         "feeling": "looking out for someone",
-        "life_forces": [8, 7]
+        "life_forces": [8, 7],
+        "considered": [8, 7, 2],
+        "headline_leads": 8
       }
     ]
   }

@@ -464,7 +464,7 @@ test('revisions: brief -> literal + model revisions -> approve v4 byte for byte;
   assert.match((await card5.locator('.v-label').textContent()) ?? '', /a quicker ask/);
 
   // v4 = v1's draft with only the headline changed; byte-identical elsewhere.
-  const { angle, feeling, life_forces, ...v1Draft } = JSON.parse(GOOD).versions[0];
+  const { angle, feeling, life_forces, considered, headline_leads, ...v1Draft } = JSON.parse(GOOD).versions[0];
   const v4: Draft = { ...v1Draft, headline: 'Autumn mugs, thrown slowly' };
   const expected = md(v4);
 

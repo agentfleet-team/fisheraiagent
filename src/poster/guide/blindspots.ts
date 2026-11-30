@@ -3,11 +3,13 @@
 // never asked about these and never sees the ids. `applies_to` says which
 // part of the engine reads the rule: copy rules go into the copy guide
 // block, image rules into the picture guide, setup rules into the setup
-// checklist. The id numbering follows the source; the source has no row B4.
+// checklist. The id numbering follows the source. Port map section 2.6 omits B4 on
+// purpose (it is a messaging-channel example size, not a generic rule), so
+// the ids skip B4.
 
 import type { Confidence } from './lf8.js';
 
-export const BLIND_SPOTS_VERSION = 'blindspots-v1';
+export const BLIND_SPOTS_VERSION = 'blindspots-v2';
 
 export type BlindSpotZone = 'copy' | 'image' | 'setup';
 
@@ -18,12 +20,14 @@ export interface BlindSpot {
   source: string;
   // Absent when the source gives no label for the row.
   confidence?: Confidence;
+  // The source's qualification of the label, shown with the rule.
+  confidence_note?: string;
 }
 
 export const BLIND_SPOTS: readonly BlindSpot[] = [
   {
     id: 'B1',
-    rule: 'A business-profile photo is JPG or PNG, 10 KB to 5 MB, recommended 720x720, minimum 250x250, in focus, well lit, with no significant alterations and no excessive filters. The photo should represent reality. Do not claim 1200x900 is the official post size.',
+    rule: 'A Google Business Profile photo is JPG or PNG, 10 KB to 5 MB, recommended 720x720, minimum 250x250, in focus, well lit, with no significant alterations and no excessive filters. The photo should represent reality. Do not claim 1200x900 is the official post size.',
     applies_to: ['image', 'setup'],
     source: 'src-gbp-photo',
     confidence: 'HIGH',
@@ -41,10 +45,11 @@ export const BLIND_SPOTS: readonly BlindSpot[] = [
     applies_to: ['copy'],
     source: 'src-reviews',
     confidence: 'HIGH',
+    confidence_note: 'HIGH only in part',
   },
   {
     id: 'B5',
-    rule: 'Never print a festival name on a date calculated from memory. Ask the member for the date, or read the official holiday calendar. If the sentence has no date, decide there is no festival.',
+    rule: 'Never print a festival name on a date calculated from memory. Ask the member for the date, or read the official holiday calendar. If the sentence has no date, decide there is no festival and tell the member that is what you decided.',
     applies_to: ['copy'],
     source: 'src-festival-dates',
   },
