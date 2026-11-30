@@ -106,6 +106,7 @@ async function reviseJob(request: Omit<ReviseRequest, 'brand_text' | 'provider'>
 // names one text.
 const PINNED: Record<string, string> = {
   'copy-guide-v1c': '798845ff5af5eb69f70c128a3dbcfe8458ed595fe334699609024037f31872d3',
+  'copy-guide-v1d': 'f3b3b9dced502af90268aa83ccaa72d34a296bc48c4209872bbef91fe3d683bf',
 };
 
 test('prompt version: one id names one block text', () => {

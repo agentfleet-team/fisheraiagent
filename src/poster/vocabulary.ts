@@ -2,9 +2,9 @@ import { FRAME_IDS } from './copyprompt.js';
 import { BLIND_SPOTS } from './guide/blindspots.js';
 import { RUBRIC_ROW_IDS } from './guide/checks.js';
 import { COPY_CHECKLIST } from './guide/copychecks.js';
-import { HOOKS, VARIANT_FORMULAS } from './guide/expert.js';
+import { expertSection, HOOKS, VARIANT_FORMULAS } from './guide/expert.js';
 import { FRAME_LIBRARY } from './guide/frames.js';
-import { LIFE_FORCE_8 } from './guide/lf8.js';
+import { LEARNED_WANTS, LIFE_FORCE_8 } from './guide/lf8.js';
 import { RAW_MENU_CODES } from './guide/menulabels.js';
 import { PURPOSES } from './contract.js';
 
@@ -63,7 +63,30 @@ const escape = (t: string): string =>
 
 // Words and codes written as digits (LF8, LF-3, "life force 8") are patterns,
 // not rows: the numbers are an internal record.
+const ASCII_BOUND = (source: string): string => `(?<![A-Za-z0-9])${source}(?![A-Za-z0-9])`;
 const CODE_PATTERNS = ['lf\\s*-?\\s*\\d', 'life\\s*force\\s*-?\\s*(?:\\d|eight)'];
+
+// The owner names of the eight and of the nine learned wants (求生存, 享受美食 ...)
+// are ordinary phrases a member may read, so only their use as a label is
+// refused (see LABEL_SOURCE). The owner's labels for the groups are never
+// ordinary copy: they are read from the owner section (the two-character
+// qualifier before 原力, "生命" and "加分"), plus 八大, and are refused in any
+// text, the member's own words included. So is a numbered label ("第3原力",
+// "原力3"), also beside CJK text. A bare 原力 is refused unless the member wrote it.
+const GROUP_QUALIFIERS: readonly string[] = [
+  ...new Set([...expertSection('section-2-33.md').matchAll(/(\p{Script=Han}{2})原力/gu)].map((m) => m[1] ?? '').filter((q) => q !== '')),
+];
+if (!GROUP_QUALIFIERS.includes('生命') || !GROUP_QUALIFIERS.includes('加分')) throw new Error('vocabulary: the owner section no longer names the group labels');
+const NUMBER = '[0-9０-９一二三四五六七八九十]+';
+const HARD_LABEL_PATTERNS = [
+  ...[...GROUP_QUALIFIERS, '八大'].map((q) => `${q}原力`),
+  `第\\s*${NUMBER}\\s*(?:項|个|個|大)?\\s*原力`,
+  `原力\\s*[-#]?\\s*${NUMBER}`,
+  // The English numbered labels are strategy labels too, never member copy.
+  ...CODE_PATTERNS.map(ASCII_BOUND),
+];
+export const HARD_LABEL_SOURCE = HARD_LABEL_PATTERNS.join('|');
+export const hardLabelPattern = (flags = 'iu'): RegExp => new RegExp(HARD_LABEL_SOURCE, flags);
 
 // A term is a whole word at its edges. A Latin or digit edge is bounded by
 // Latin letters and digits only, so a code written beside CJK text
@@ -76,14 +99,13 @@ const after = (term: string): string => (edgeIsAscii(term.at(-1)) ? '(?![A-Za-z0
 // labels are the framework names; the codes come from the data. A plain word
 // that equals a code ("Curiosity") is not a label.
 const LABEL_WORDS = ['hook', 'frame', 'formula', 'aida', 'lf8', 'life\\s*force'];
-const labelCodes = [...HOOKS, ...VARIANT_FORMULAS, ...FRAME_IDS, ...FRAME_LIBRARY.map((f) => f.id), ...LIFE_FORCE_8.map((f) => f.name)]
+const labelCodes = [...HOOKS, ...VARIANT_FORMULAS, ...FRAME_IDS, ...FRAME_LIBRARY.map((f) => f.id), ...LIFE_FORCE_8.map((f) => f.name), ...LIFE_FORCE_8.map((f) => f.owner.owner_name), ...LEARNED_WANTS.map((w) => w.owner.owner_name)]
   .map((c) => c.toLowerCase().trim())
   .filter((c) => c !== '')
   .sort((a, b) => b.length - a.length);
 export const LABEL_SOURCE = `(?<![A-Za-z0-9])(?:${LABEL_WORDS.join('|')})\\s*[:：=\\-–]\\s*(?:${labelCodes.map((c) => `${escape(c)}${after(c)}`).join('|')})`;
 
 const termSource = (t: string): string => `${before(t)}${escape(t)}${after(t)}`;
-const ASCII_BOUND = (source: string): string => `(?<![A-Za-z0-9])${source}(?![A-Za-z0-9])`;
 
 // A frame's plain-word codes (`codes` on a library row: the audience
 // temperature levels) are refused only written as a code — a bracketed tag
@@ -92,7 +114,7 @@ const ASCII_BOUND = (source: string): string => `(?<![A-Za-z0-9])${source}(?![A-
 const TAG_CODES = [...new Set(FRAME_LIBRARY.flatMap((f) => f.codes ?? []))];
 const TAGGED_CODE = TAG_CODES.length === 0 ? '' : `[(\\[（【]\\s*(?:${TAG_CODES.map(escape).join('|')})\\s*[)\\]）】]`;
 
-export const INTERNAL_TERM_SOURCE = `${[...INTERNAL_TERMS.map(termSource), ...CODE_PATTERNS.map(ASCII_BOUND), ...(TAGGED_CODE === '' ? [] : [TAGGED_CODE])].join('|')}|${LABEL_SOURCE}`;
+export const INTERNAL_TERM_SOURCE = `${[...INTERNAL_TERMS.map(termSource), ...CODE_PATTERNS.map(ASCII_BOUND), HARD_LABEL_SOURCE, '原力', ...(TAGGED_CODE === '' ? [] : [TAGGED_CODE])].join('|')}|${LABEL_SOURCE}`;
 export const internalTermPattern = (flags = 'iu'): RegExp => new RegExp(INTERNAL_TERM_SOURCE, flags);
 
 // A menu option or a purpose code is internal vocabulary when a member reads it

@@ -3,16 +3,22 @@
 // rows. The member never sees a name, a number or a label from this file.
 //
 // Confidence labels are the source's own: HIGH = the page was opened,
-// LOW = a search snippet only, UNVERIFIED = not read. They travel with the
+// LOW = a search snippet only, UNVERIFIED = not read, OWNER = the owner
+// confirmed it (port map CP-22). They travel with the
 // data. `source` points at a row id in sources.ts.
 
-export type Confidence = 'HIGH' | 'LOW' | 'UNVERIFIED';
+import { OWNER_LEARNED_WANTS, OWNER_LF8, type OwnerLearnedWant, type OwnerLifeForce } from './expert.js';
 
-export const LF8_VERSION = 'lf8-v2';
+export type Confidence = 'HIGH' | 'LOW' | 'UNVERIFIED' | 'OWNER';
+
+export const LF8_VERSION = 'lf8-v3';
 
 export interface LifeForce {
   id: number;
   name: string;
+  // The owner's zh-TW name and guide detail (section 2.33, CP-22), read from
+  // the generated guide file; the member never sees any of it.
+  owner: OwnerLifeForce;
   use_when: string;
   avoid_when: string;
   source: string;
@@ -21,7 +27,13 @@ export interface LifeForce {
 
 export const LF8_DEFINITION = 'Eight biological desires a message can lead with.';
 
-export const LIFE_FORCE_8: readonly LifeForce[] = [
+const ownerLf = (id: number): OwnerLifeForce => {
+  const row = OWNER_LF8.find((r) => r.id === id);
+  if (row === undefined) throw new Error(`guides/expert: no owner row for Life Force ${id}`);
+  return row;
+};
+
+const LF8_ENGLISH: readonly Omit<LifeForce, 'owner'>[] = [
   {
     id: 1,
     name: 'survival, enjoyment of life, life extension',
@@ -100,26 +112,40 @@ export const LF8_SELECTION_RULES: readonly string[] = [
   'A brand profile may set the usual three desires for its category (lf_defaults, for example a food brand: 2, 7, 8). They are the starting shortlist; the brief can still change it. When the profile sets none, choose the three from the brief.',
 ];
 
+export const LIFE_FORCE_8: readonly LifeForce[] = LF8_ENGLISH.map((f) => ({ ...f, owner: ownerLf(f.id) }));
+
 export interface LearnedWant {
   id: string;
   name: string;
+  // Owner name, brief cue, how to add it and the Life Forces it pairs with
+  // (section 2.33, CP-22).
+  owner: OwnerLearnedWant;
   source: string;
   confidence: Confidence;
 }
 
 export const LEARNED_WANTS_NOTE =
-  'The list is unconfirmed (LOW). A discount sentence or an easy-to-book sentence may be a learned want rather than a life force. Do not invent a ninth desire as if it were on the confirmed list of eight. Example: "booking takes one message" is convenience, and only when the member confirms the booking path is that simple.';
+  'The owner confirmed the list of nine (OWNER). A discount sentence or an easy-to-book sentence is a learned want, not a life force. Do not invent a ninth desire as if it were on the list of eight. Example: "booking takes one message" is convenience, and only when the member confirms the booking path is that simple.';
 
 // Whitman's secondary wants, the owner's term for them is the "bonus" drivers.
 // Secondary appeals only; never shown to a member.
-export const LEARNED_WANTS: readonly LearnedWant[] = [
-  { id: 'informed', name: 'to be informed', source: 'src-learned-wants', confidence: 'LOW' },
-  { id: 'curiosity', name: 'curiosity', source: 'src-learned-wants', confidence: 'LOW' },
-  { id: 'cleanliness', name: 'cleanliness of body and surroundings', source: 'src-learned-wants', confidence: 'LOW' },
-  { id: 'efficiency', name: 'efficiency', source: 'src-learned-wants', confidence: 'LOW' },
-  { id: 'convenience', name: 'convenience', source: 'src-learned-wants', confidence: 'LOW' },
-  { id: 'dependability', name: 'dependability and quality', source: 'src-learned-wants', confidence: 'LOW' },
-  { id: 'beauty', name: 'expression of beauty and style', source: 'src-learned-wants', confidence: 'LOW' },
-  { id: 'economy', name: 'economy and profit', source: 'src-learned-wants', confidence: 'LOW' },
-  { id: 'bargains', name: 'bargains', source: 'src-learned-wants', confidence: 'LOW' },
+const LEARNED_ENGLISH: readonly Omit<LearnedWant, 'owner'>[] = [
+  { id: 'informed', name: 'to be informed', source: 'src-learned-wants', confidence: 'OWNER' },
+  { id: 'curiosity', name: 'curiosity', source: 'src-learned-wants', confidence: 'OWNER' },
+  { id: 'cleanliness', name: 'cleanliness of body and surroundings', source: 'src-learned-wants', confidence: 'OWNER' },
+  { id: 'efficiency', name: 'efficiency', source: 'src-learned-wants', confidence: 'OWNER' },
+  { id: 'convenience', name: 'convenience', source: 'src-learned-wants', confidence: 'OWNER' },
+  { id: 'dependability', name: 'dependability and quality', source: 'src-learned-wants', confidence: 'OWNER' },
+  { id: 'beauty', name: 'expression of beauty and style', source: 'src-learned-wants', confidence: 'OWNER' },
+  { id: 'economy', name: 'economy and profit', source: 'src-learned-wants', confidence: 'OWNER' },
+  { id: 'bargains', name: 'bargains', source: 'src-learned-wants', confidence: 'OWNER' },
 ];
+
+if (OWNER_LEARNED_WANTS.length !== LEARNED_ENGLISH.length) throw new Error('guides/expert: the learned wants and the owner rows differ in number');
+
+// Each row pairs with its owner row by the want text (section 2.33).
+export const LEARNED_WANTS: readonly LearnedWant[] = LEARNED_ENGLISH.map((w) => {
+  const owner = OWNER_LEARNED_WANTS.find((r) => r.want === w.name);
+  if (owner === undefined) throw new Error(`guides/expert: no owner row for the learned want "${w.name}"`);
+  return { ...w, owner };
+});

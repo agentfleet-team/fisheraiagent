@@ -22,7 +22,7 @@ import { AUDIENCE_OPTIONS, MAX_QUESTIONS, claimHits, normalizeQuestions, withMen
 import { activeChecks, checklistFor, type CodeCheck } from './guide/copychecks.js';
 import type { VersionScore } from './score.js';
 import { memberHint } from './guide/memberhints.js';
-import { internalTermPattern, optionLabelProblem } from './vocabulary.js';
+import { hardLabelPattern, internalTermPattern, optionLabelProblem } from './vocabulary.js';
 
 // The check node: parse the model output into the agreed JSON object, then
 // look for facts the brief and the brand text do not hold. The fact check is
@@ -44,6 +44,8 @@ export interface InternalStrategy {
   // The hook and the variant formula the version took from the guide menus.
   hook?: string;
   formula?: string;
+  // The one learned want (1 to 9) the version added, when it added one.
+  learned_want?: number;
 }
 
 // The brief the engine froze before writing (guide: brief fields): each entry
@@ -158,6 +160,8 @@ const versionInputSchema = draftSchema
     life_forces: lifeForcesSchema,
     considered: consideredSchema,
     headline_leads: driverSchema,
+    // The one learned want the version adds, 1 to 9 (guide section 2.33); internal record only.
+    learned_want: z.number().int().min(1).max(9).optional(),
     // The optional note of the output template (guide: template field order).
     note: z.string().trim().min(1).max(MAX_NOTE_CHARS).optional(),
   })
@@ -200,6 +204,8 @@ const modelReviseSchema = z
     life_forces: lifeForcesSchema.optional(),
     considered: consideredSchema.optional(),
     headline_leads: driverSchema.optional(),
+    // The same internal field as a draft's: the guide block tells both writers to send it.
+    learned_want: z.number().int().min(1).max(9).optional(),
     assumptions: z
       .strictObject({
         purpose: purposeInputSchema.optional(),
@@ -254,6 +260,8 @@ export function memberTextProblem(text: string): string | undefined {
 // the brief, the brand text, the comment or a literal replacement is the
 // member's own word and stays.
 export function copyTextProblem(text: string, memberSource: string): string | undefined {
+  const hard = hardLabelPattern().exec(norm(text));
+  if (hard !== null) return `"${hard[0]}" is internal vocabulary — use plain words`;
   const own = norm(memberSource).toLowerCase();
   for (const m of norm(text).matchAll(internalTermPattern('giu'))) {
     if (!own.includes(m[0].toLowerCase())) return `"${m[0]}" is internal vocabulary — use plain words`;
@@ -602,7 +610,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
   const versions: CopyVersion[] = drafts.map(
-    ({ life_forces: _life, considered: _considered, headline_leads: _leads, hook: _hook, formula: _formula, ...v }, i) => {
+    ({ life_forces: _life, considered: _considered, headline_leads: _leads, learned_want: _learned, hook: _hook, formula: _formula, ...v }, i) => {
       const hints = versionHints(sources.scores?.[i], quality[i] ?? [], [...(codeHints[i] ?? []), ...(propositionAdvice.length > 0 ? [PROPOSITION_HINT] : [])], languageOf(sources.brief));
       return hints.length === 0 ? v : { ...v, hints };
     },
@@ -612,6 +620,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     life_forces: v.life_forces,
     hook: v.hook,
     formula: v.formula,
+    ...(v.learned_want === undefined ? {} : { learned_want: v.learned_want }),
   }));
   const unsupported = (sources.scores ?? []).flatMap((s, i) => (s.unsupported ? [i] : []));
   const unsupportedClaims: Record<number, string[]> = {};
@@ -785,7 +794,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
     versions: [hints.length === 0 ? version : { ...version, hints }],
     assumptions,
     questions: withMenuOptions(questions, purpose, memberLanguage(sources.brief)),
-    strategies: [{ frame: FRAME_OF[purpose], life_forces: patch.life_forces ?? [] }],
+    strategies: [{ frame: FRAME_OF[purpose], life_forces: patch.life_forces ?? [], ...(patch.learned_want === undefined ? {} : { learned_want: patch.learned_want }) }],
     unsupported,
     unsupportedClaims: named.length === 0 ? {} : { 0: named },
     rows: ranRows(purpose, sources.score !== undefined),

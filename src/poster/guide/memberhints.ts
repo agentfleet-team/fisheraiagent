@@ -13,6 +13,9 @@ import type { MemberLanguage } from './menulabels.js';
 
 type Hint = Readonly<Record<MemberLanguage, string>>;
 
+// The scorer's answer on the avoid rule of the version's lead appeal (CP-22).
+export const AVOID_ROW_KEY = 'lf:avoid';
+
 const ACT_IN_BODY: Hint = {
   zh: '正文已經在請人採取行動；正文可以只寫情境和好處，邀請放在行動按鈕。',
   en: 'The body already asks people to act; you can keep it to the scene and the benefit.',
@@ -49,6 +52,10 @@ const HINTS: Readonly<Record<string, Hint>> = {
   'pack:note': { zh: '備註裡的訂位、地圖或電話可以對照你提供的資料再確認。', en: 'You can check the booking, map or phone detail in the note against what you gave us.' },
   'pack:feeling': HEALTH,
   'pack:selling_points': GROUNDING,
+  [AVOID_ROW_KEY]: {
+    zh: '文字裡有些說法可能說得比你實際能做到的更多；可以對照你提供的資料，改成實際提供的內容。',
+    en: 'Some wording may promise more than you can show; you can check it against what you actually offer.',
+  },
   S2: { zh: '貼文的目的和文字的寫法有點不一致；可以確認目的是否正確。', en: 'The goal of the post and the way it is written do not quite match; you can check the goal.' },
   S3: { zh: '對象可以更具體，寫出是誰、什麼時候來。', en: 'You can make the audience more specific: who comes and when.' },
   S7: PROOF,
@@ -70,6 +77,7 @@ export const packRowKey = (field: string): string => `pack:${field}`;
 const rowKeys = (): string[] => [
   ...RUBRIC_ROW_IDS,
   ...PACK_FIELDS.map(packRowKey),
+  AVOID_ROW_KEY,
   ...PURPOSES.flatMap((p) => scorerRowsFor(p).map((r) => r.id)),
 ];
 

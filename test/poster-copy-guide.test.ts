@@ -47,17 +47,18 @@ test('guide: the headline leads with the chosen desire, a discount is no ninth d
   assert.match(COPY_GUIDE_BLOCK, /Never write toward all eight/);
 });
 
-test('guide: nine learned wants are secondary, marked LOW, and in the prompt', () => {
+test('guide: nine learned wants are secondary, owner confirmed, and in the prompt', () => {
   assert.equal(LEARNED_WANTS.length, 9);
   for (const w of LEARNED_WANTS) {
-    assert.equal(w.confidence, 'LOW', w.id);
+    assert.equal(w.confidence, 'OWNER', w.id);
     assert.ok(COPY_GUIDE_BLOCK.includes(w.name), w.name);
+    assert.ok(COPY_GUIDE_BLOCK.includes(w.owner.owner_name), w.owner.owner_name);
   }
   assert.match(COPY_GUIDE_BLOCK, /Secondary appeals \(internal, optional, supporting only, never the lead\)/);
-  assert.match(COPY_GUIDE_BLOCK, /unconfirmed \(LOW\)/);
+  assert.match(COPY_GUIDE_BLOCK, /owner confirmed the list of nine \(OWNER\)/);
   // Nine learned wants stay apart from the confirmed eight: no ninth desire.
   for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) {
-    assert.match(system, /Do not invent a ninth desire as if it were on the confirmed list of eight/);
+    assert.match(system, /Do not invent a ninth desire as if it were on the list of eight/);
     assert.match(system, /only when the member confirms the booking path is that simple/);
   }
   assert.doesNotMatch(COPY_GUIDE_BLOCK, /tenth desire/);
@@ -171,7 +172,7 @@ test('guide: the draft and revise prompts carry the ported content, and the vers
   for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) {
     assert.ok(system.includes(COPY_GUIDE_BLOCK));
   }
-  assert.equal(COPY_PROMPT_VERSION, 'copy-guide-v1c');
+  assert.equal(COPY_PROMPT_VERSION, 'copy-guide-v1d');
   assert.deepEqual(Object.keys(GUIDE_DATA_VERSIONS).sort(), ['blindspots', 'checklist', 'checks', 'expert', 'frames', 'latin', 'lf8']);
   for (const v of Object.values(GUIDE_DATA_VERSIONS)) assert.match(v, /-v\d/);
 });
