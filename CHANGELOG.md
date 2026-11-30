@@ -66,6 +66,16 @@ git tags on `main`.
   product, framing and text area. Each image version and the picture node
   log carry `picture_prompt_version`. `formats/poster.json` gains a
   `picture` block (`aspect`, `text_area`) per format.
+- Poster page UI zone T1 (agentfleet-team/fisheraiagent#151): the page
+  layout follows the workflow stage (`data-stage` on `<main>`). Empty
+  centres the input box, Google-home style; copy lifts the input and fills
+  the versions and the selected draft below; image and adopted move the
+  input below the poster under review, and adopted gives that poster the
+  final coral edge. Stage changes glide the surviving sections (FLIP) and
+  new sections rise once; `prefers-reduced-motion` skips all motion. The
+  shell now paints with the HTML — the brief input is visible before
+  `/v1/config` resolves — and every input (text, password, textarea,
+  select, file) shares one control style.
 
 ## [0.2.0] - 2026-11-30
 

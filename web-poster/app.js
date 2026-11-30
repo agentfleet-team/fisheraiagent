@@ -261,6 +261,34 @@
   let iselected = -1;
   let adopted = -1;
 
+  const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // The layout follows the stage (data-stage on <main>): sections that
+  // stay visible glide to their new place (FLIP), sections that appear
+  // enter through the CSS animation. Reduced-motion users get the jump.
+  function setStage(name) {
+    if (stageBox.dataset.stage === name) return;
+    if (reducedMotion()) {
+      stageBox.dataset.stage = name;
+      return;
+    }
+    const before = new Map(
+      [...workspace.children]
+        .filter((el) => !el.hidden)
+        .map((el) => [el, el.getBoundingClientRect().top]),
+    );
+    stageBox.dataset.stage = name;
+    for (const [el, top] of before) {
+      if (el.hidden) continue;
+      const dy = top - el.getBoundingClientRect().top;
+      if (Math.abs(dy) < 1) continue;
+      el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }], {
+        duration: 320,
+        easing: 'ease-out',
+      });
+    }
+  }
+
   let config = { providers: [], limits: { max_brand_text_chars: 50000, max_comment_chars: 1000 } };
   let versions = []; // [{draft, comment, from}] — comment and the 1-based parent version, null for a fresh draft
   let selected = -1;
@@ -361,6 +389,8 @@
     backdrop.hidden = true;
     for (const id of PROVIDER_IDS) $(`key-${id}`).value = '';
   }
+  // The drawer holds only this browser's own storage — no auth needed.
+  settingsBtn.hidden = false;
   settingsBtn.addEventListener('click', openDrawer);
   $('close-drawer').addEventListener('click', closeDrawer);
   backdrop.addEventListener('click', closeDrawer);
@@ -507,19 +537,18 @@
     imageVersions = loadImageVersions();
     adopted = loadAdopted();
     renderFinal();
+    form.dataset.ready = 'true';
+    submitBtn.disabled = false;
     if (imageVersions.length > 0) {
       iselected = imageVersions.length - 1;
       renderIVersions();
       showImageVersion(iselected);
-      stageBox.dataset.stage = adopted >= 0 ? 'adopted' : 'image';
+      setStage(adopted >= 0 ? 'adopted' : 'image');
     } else if (approved >= 0) {
-      stageBox.dataset.stage = 'approved';
+      setStage('approved');
     } else if (versions.length > 0) {
-      stageBox.dataset.stage = 'copy';
+      setStage('copy');
     }
-    gate.hidden = true;
-    workspace.hidden = false;
-    settingsBtn.hidden = false;
   }
   providerSelect.addEventListener('change', () => localStorage.setItem(LS_PROVIDER, providerSelect.value));
   textModeSelect.addEventListener('change', () => localStorage.setItem(LS_TEXT_MODE, textModeSelect.value));
@@ -560,7 +589,7 @@
     resultBox.hidden = true;
     finalBox.hidden = true;
     clearPoster();
-    stageBox.dataset.stage = 'empty';
+    setStage('empty');
     $('versions').replaceChildren();
     $('revise-target').textContent = '';
   }
@@ -704,7 +733,7 @@
       const job = await submitJob({ brief, brand_text: brandText(), provider: auth.provider }, auth);
       if (job.status === 'done' && job.result) {
         addVersion(job.result, null, null);
-        stageBox.dataset.stage = 'copy';
+        setStage('copy');
         hideStatus();
       } else {
         showStatus(codeMessage(job?.error?.code), { error: true });
@@ -742,7 +771,7 @@
       if (job.status === 'done' && job.result) {
         addVersion(job.result, comment, from);
         commentInput.value = '';
-        stageBox.dataset.stage = 'copy';
+        setStage('copy');
         hideStatus();
       } else {
         showStatus(codeMessage(job?.error?.code), { error: true });
@@ -761,7 +790,7 @@
     localStorage.setItem(LS_APPROVED, String(approved + 1));
     renderVersions();
     renderFinal();
-    stageBox.dataset.stage = 'approved';
+    setStage('approved');
     hideStatus();
   });
 
@@ -1021,7 +1050,7 @@
           comment: null,
           parent: null,
         });
-        stageBox.dataset.stage = 'image';
+        setStage('image');
         hideStatus();
       } else {
         showStatus(codeMessage(job?.error?.code), { error: true });
@@ -1069,7 +1098,7 @@
       const job = await submitImageJob(payload, null);
       if (job.status === 'done' && job.result) {
         addImageVersion(job.result, { copy, approved_hash, text_mode: v.text_mode, comment: null, parent });
-        stageBox.dataset.stage = 'image';
+        setStage('image');
         hideStatus();
       } else {
         showStatus(codeMessage(job?.error?.code), { error: true });
@@ -1121,7 +1150,7 @@
           parent,
         });
         picComment.value = '';
-        stageBox.dataset.stage = 'image';
+        setStage('image');
         hideStatus();
       } else {
         showStatus(codeMessage(job?.error?.code), { error: true });
@@ -1146,7 +1175,7 @@
     a.href = posterUrl;
     a.download = `poster-v${adopted + 1}-${v.format}.png`;
     a.click();
-    stageBox.dataset.stage = 'adopted';
+    setStage('adopted');
     hideStatus();
   });
 
