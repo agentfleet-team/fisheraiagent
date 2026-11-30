@@ -17,6 +17,11 @@ import {
   MAX_LOGO_BYTES,
   MAX_PHOTO_BYTES,
   MAX_PHOTOS,
+  MAX_PRODUCTS,
+  MAX_PRODUCT_CONTENTS,
+  MAX_AUDIENCE_SEGMENTS,
+  MAX_AUDIENCE_CHARS,
+  MAX_COLOURS,
   type Provider,
 } from './contract.js';
 import { errorView, type PosterErrorCode } from './errors.js';
@@ -221,13 +226,20 @@ export function createPosterService(options: PosterServiceOptions): Server {
       sendError(res, 400, 'unapproved_copy');
       return;
     }
+    // The job's own asset fields win over the profile's: when the request
+    // does not name a logo or photos, the brand profile's are the job's.
+    const effective = {
+      ...request,
+      logo: request.logo ?? request.brand_profile?.logo,
+      photos: request.photos ?? request.brand_profile?.photos,
+    };
     // Assets decode and sniff at the boundary: oversized, undecodable or
     // mime-mismatched bytes are refused before a job exists. The previous
     // version's picture is checked like an upload.
-    const assets = [...(request.logo === undefined ? [] : [request.logo]), ...(request.photos ?? [])];
+    const assets = [...(effective.logo === undefined ? [] : [effective.logo]), ...(effective.photos ?? [])];
     for (const asset of assets) {
       const data = Buffer.from(asset.data, 'base64');
-      const cap = asset === request.logo ? MAX_LOGO_BYTES : MAX_PHOTO_BYTES;
+      const cap = asset === effective.logo ? MAX_LOGO_BYTES : MAX_PHOTO_BYTES;
       if (data.length === 0 || data.length > cap || sniffMime(data) !== asset.mime_type) {
         failValidate('invalid_request', request.provider);
         sendError(res, 400, 'invalid_request');
@@ -279,7 +291,7 @@ export function createPosterService(options: PosterServiceOptions): Server {
       return;
     }
     logLine(sink, 'node_end', { node: 'validate', provider: request.provider });
-    const outcome = imageJobs.submit(owner, request, apiKey);
+    const outcome = imageJobs.submit(owner, effective, apiKey);
     if (outcome.kind === 'too_many_jobs') {
       sendError(res, 429, 'too_many_jobs');
       return;
@@ -333,6 +345,11 @@ export function createPosterService(options: PosterServiceOptions): Server {
           max_logo_bytes: MAX_LOGO_BYTES,
           max_photo_bytes: MAX_PHOTO_BYTES,
           max_photos: MAX_PHOTOS,
+          max_products: MAX_PRODUCTS,
+          max_product_contents: MAX_PRODUCT_CONTENTS,
+          max_audience_segments: MAX_AUDIENCE_SEGMENTS,
+          max_audience_chars: MAX_AUDIENCE_CHARS,
+          max_colours: MAX_COLOURS,
         },
         commit: options.commit ?? 'unknown',
       });

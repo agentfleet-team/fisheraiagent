@@ -9,6 +9,22 @@ git tags on `main`.
 
 ### Added
 
+- Poster brand profile (agentfleet-team/fisheraiagent#157): both job
+  contracts gain an optional, strict `brand_profile` — the member's tenant
+  data as structured fields (`story`, `products` with `contents`,
+  `audience` segments with `cares`/`pain`, up to three `#rrggbb`
+  `colours`, `logo` and `photos`, a photo optionally naming the product it
+  shows). Every field is optional and no engine reads them yet: the
+  service validates shape and size and passes the object through to the
+  prompt builders' input, so a `brand_text`-only client is unchanged. On
+  an image job the profile's `logo`/`photos` are the job's when the job
+  does not name its own; the job's own fields win. The new caps ride
+  `/v1/config`. The Settings drawer edits the fields, keeps them in
+  `localStorage`, links each photo to a product, and exports or imports
+  the whole profile as one JSON file in the contract shape. The stored
+  image version record also keeps `picture_prompt_version`, and a
+  recompose echoes it back.
+
 - Poster copy strategy (agentfleet-team/fisheraiagent#150): each draft and
   revision is written on AIDA and one or two Life Force 8 drivers, and the
   job result gains `strategy` (`framework`, `life_forces`, `rationale`) and

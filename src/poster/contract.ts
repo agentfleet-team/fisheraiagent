@@ -25,11 +25,90 @@ export const MAX_BRIEF_CHARS = 4000;
 export const MAX_BRAND_TEXT_CHARS = 50_000;
 export const MAX_COMMENT_CHARS = 1000;
 
+// Uploaded assets travel in the job body as base64 (stage 2 has no server
+// storage; sizes are decoded-byte caps).
+export const MAX_LOGO_BYTES = 1_000_000;
+export const MAX_PHOTO_BYTES = 4_000_000;
+export const MAX_PHOTOS = 6;
+export type ImageMime = 'image/png' | 'image/jpeg' | 'image/webp';
+export const IMAGE_MIMES: readonly ImageMime[] = ['image/png', 'image/jpeg', 'image/webp'];
+
+export const assetSchema = z
+  .object({
+    mime_type: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+    // Base64 of the image bytes; the decoded-size cap is checked at validate.
+    data: z
+      .string()
+      .min(1)
+      .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'asset data must be base64'),
+  })
+  .strict();
+export type ImageAsset = z.infer<typeof assetSchema>;
+
+// The structured brand profile (intent rules 29-31, #157): the member's
+// tenant data as named fields, sent with every job as one additive object.
+// Every field is optional; a member fills what it has. The story is the
+// same text brand_text carries; logo and photos are the same uploads, each
+// photo optionally linked to a product by name. No engine reads these
+// fields yet — the copy and image zones each take them in a later ticket.
+export const MAX_PRODUCTS = 20;
+export const MAX_PRODUCT_CONTENTS = 20;
+export const MAX_NAME_CHARS = 120;
+export const MAX_CONTENT_CHARS = 200;
+export const MAX_AUDIENCE_SEGMENTS = 10;
+export const MAX_AUDIENCE_CHARS = 300;
+export const MAX_COLOURS = 3;
+
+export const brandProductSchema = z
+  .object({
+    name: z.string().trim().min(1).max(MAX_NAME_CHARS),
+    // What is in or on the product, one line each.
+    contents: z.array(z.string().trim().min(1).max(MAX_CONTENT_CHARS)).max(MAX_PRODUCT_CONTENTS),
+  })
+  .strict();
+export type BrandProduct = z.infer<typeof brandProductSchema>;
+
+export const audienceSegmentSchema = z
+  .object({
+    name: z.string().trim().min(1).max(MAX_NAME_CHARS),
+    // What they care about, and their pain or fear (owner 08 #26).
+    cares: z.string().trim().min(1).max(MAX_AUDIENCE_CHARS).optional(),
+    pain: z.string().trim().min(1).max(MAX_AUDIENCE_CHARS).optional(),
+  })
+  .strict();
+export type AudienceSegment = z.infer<typeof audienceSegmentSchema>;
+
+// One main colour per poster plus tints and one accent (owner 09-10 #59):
+// up to three brand colours as #rrggbb codes.
+const colourSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'a #rrggbb colour code');
+
+export const brandPhotoSchema = assetSchema
+  .extend({
+    // Which product this photo shows — a products[] name. Not enforced
+    // against products[]: a dangling link is member data, never a blocker.
+    product: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
+  })
+  .strict();
+export type BrandPhoto = z.infer<typeof brandPhotoSchema>;
+
+export const brandProfileSchema = z
+  .object({
+    story: z.string().max(MAX_BRAND_TEXT_CHARS).optional(),
+    products: z.array(brandProductSchema).max(MAX_PRODUCTS).optional(),
+    audience: z.array(audienceSegmentSchema).max(MAX_AUDIENCE_SEGMENTS).optional(),
+    colours: z.array(colourSchema).max(MAX_COLOURS).optional(),
+    logo: assetSchema.optional(),
+    photos: z.array(brandPhotoSchema).max(MAX_PHOTOS).optional(),
+  })
+  .strict();
+export type BrandProfile = z.infer<typeof brandProfileSchema>;
+
 export const copyRequestSchema = z
   .object({
     brief: z.string().trim().min(1).max(MAX_BRIEF_CHARS),
     brand_text: z.string().max(MAX_BRAND_TEXT_CHARS),
     provider: z.enum(['gemini', 'openai', 'xai']),
+    brand_profile: brandProfileSchema.optional(),
   })
   .strict();
 
@@ -100,26 +179,6 @@ export function approvedCopyHash(d: CopyDraft): string {
 export type TextMode = 'compose' | 'model';
 export const TEXT_MODES: readonly TextMode[] = ['compose', 'model'];
 
-// Uploaded assets travel in the job body as base64 (stage 2 has no server
-// storage; sizes are decoded-byte caps).
-export const MAX_LOGO_BYTES = 1_000_000;
-export const MAX_PHOTO_BYTES = 4_000_000;
-export const MAX_PHOTOS = 6;
-export type ImageMime = 'image/png' | 'image/jpeg' | 'image/webp';
-export const IMAGE_MIMES: readonly ImageMime[] = ['image/png', 'image/jpeg', 'image/webp'];
-
-export const assetSchema = z
-  .object({
-    mime_type: z.enum(['image/png', 'image/jpeg', 'image/webp']),
-    // Base64 of the image bytes; the decoded-size cap is checked at validate.
-    data: z
-      .string()
-      .min(1)
-      .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'asset data must be base64'),
-  })
-  .strict();
-export type ImageAsset = z.infer<typeof assetSchema>;
-
 const hashSchema = z.string().regex(/^[0-9a-f]{64}$/, 'a sha256 hex of the approved copy');
 
 // One poster version as the page holds it (the version chain lives in the
@@ -169,6 +228,10 @@ export const imageJobRequestSchema = z
       .optional(),
     logo: assetSchema.optional(),
     photos: z.array(assetSchema).max(MAX_PHOTOS).optional(),
+    // The structured brand profile; when the job does not name a logo or
+    // photos itself, the profile's assets are the job's (see the validate
+    // node). The job's own fields win over the profile's.
+    brand_profile: brandProfileSchema.optional(),
     // Stage 2b revisions: `previous` alone recomposes with zero model
     // calls (the member changed copy or format); `previous` + `comment`
     // sends the previous picture to the provider's edit route.

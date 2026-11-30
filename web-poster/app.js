@@ -27,6 +27,25 @@
       assetsSaved: 'Stored in this browser: ',
       assetsNone: 'No logo or photos stored.',
       assetsTooBig: 'A file was too large and was not kept.',
+      productsTitle: 'Products',
+      productName: 'Product name',
+      productContents: 'What is in or on it — one line each',
+      productAdd: 'Add a product',
+      audienceTitle: 'Audience',
+      audienceName: 'Segment name',
+      audienceCares: 'What they care about',
+      audiencePain: 'Their pain or fear',
+      audienceAdd: 'Add a segment',
+      coloursTitle: 'Brand colours',
+      coloursHint: 'Up to three: one main colour plus tints and one accent.',
+      colourAdd: 'Add a colour',
+      photoLinkLabel: 'Which product this photo shows',
+      photoNoProduct: 'not linked',
+      remove: 'Remove',
+      exportProfile: 'Export profile',
+      importProfile: 'Import profile',
+      importDone: 'Profile imported.',
+      importBad: 'That file is not a brand profile JSON.',
       keysTitle: 'API keys',
       keysState: 'Keys stored in this browser: ',
       keysNone: 'none',
@@ -118,6 +137,25 @@
       assetsSaved: '已儲存在此瀏覽器：',
       assetsNone: '尚未儲存 Logo 或照片。',
       assetsTooBig: '有檔案太大，未保存。',
+      productsTitle: '產品',
+      productName: '產品名稱',
+      productContents: '內容物或配料，每行一項',
+      productAdd: '新增產品',
+      audienceTitle: '客群',
+      audienceName: '客群名稱',
+      audienceCares: '他們在意什麼',
+      audiencePain: '他們的痛點或擔憂',
+      audienceAdd: '新增客群',
+      coloursTitle: '品牌色',
+      coloursHint: '至多三色：一個主色加淺色與一個強調色。',
+      colourAdd: '新增顏色',
+      photoLinkLabel: '這張照片是哪個產品',
+      photoNoProduct: '未連結',
+      remove: '移除',
+      exportProfile: '匯出品牌檔',
+      importProfile: '匯入品牌檔',
+      importDone: '品牌檔已匯入。',
+      importBad: '這個檔案不是品牌檔 JSON。',
       keysTitle: 'API 金鑰',
       keysState: '已儲存在此瀏覽器的金鑰：',
       keysNone: '無',
@@ -223,6 +261,9 @@
   const LS_FORMAT = 'poster.format';
   const LS_IVERSIONS = 'poster.imageVersions';
   const LS_ADOPTED = 'poster.adopted';
+  const LS_PRODUCTS = 'poster.products';
+  const LS_AUDIENCE = 'poster.audience';
+  const LS_COLOURS = 'poster.colours';
   const lsKey = (id) => `poster.key.${id}`;
   const POLL_MS = 1500;
 
@@ -332,6 +373,148 @@
   let logo = loadJson(LS_LOGO, null);
   if (!isAsset(logo)) logo = null;
   let photos = (loadJson(LS_PHOTOS, []) || []).filter(isAsset).slice(0, 6);
+  // The structured brand profile: the member's tenant data the engines read
+  // later — products with contents, audience segments, colour codes — kept
+  // browser-side like the assets and sent inside brand_profile on each job.
+  const limitsOf = () => config?.limits ?? {};
+  const maxProducts = () => limitsOf().max_products ?? 20;
+  const maxProductContents = () => limitsOf().max_product_contents ?? 20;
+  const maxAudience = () => limitsOf().max_audience_segments ?? 10;
+  const maxColours = () => limitsOf().max_colours ?? 3;
+  const isColour = (c) => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c);
+  const cleanProducts = (raw) => (Array.isArray(raw) ? raw : [])
+    .filter((p) => p && typeof p.name === 'string' && p.name.trim() !== '')
+    .map((p) => ({
+      name: p.name.trim().slice(0, 120),
+      contents: (Array.isArray(p.contents) ? p.contents : [])
+        .filter((c) => typeof c === 'string' && c.trim() !== '')
+        .map((c) => c.trim().slice(0, 200))
+        .slice(0, maxProductContents()),
+    }))
+    .slice(0, maxProducts());
+  const cleanAudience = (raw) => (Array.isArray(raw) ? raw : [])
+    .filter((a) => a && typeof a.name === 'string' && a.name.trim() !== '')
+    .map((a) => ({
+      name: a.name.trim().slice(0, 120),
+      ...(typeof a.cares === 'string' && a.cares.trim() !== '' ? { cares: a.cares.trim().slice(0, 300) } : {}),
+      ...(typeof a.pain === 'string' && a.pain.trim() !== '' ? { pain: a.pain.trim().slice(0, 300) } : {}),
+    }))
+    .slice(0, maxAudience());
+  const cleanColours = (raw) => (Array.isArray(raw) ? raw : []).filter(isColour).slice(0, maxColours());
+  let products = cleanProducts(loadJson(LS_PRODUCTS, []));
+  let audience = cleanAudience(loadJson(LS_AUDIENCE, []));
+  let colours = cleanColours(loadJson(LS_COLOURS, []));
+  const persistProfile = () => {
+    try {
+      localStorage.setItem(LS_PRODUCTS, JSON.stringify(products));
+      localStorage.setItem(LS_AUDIENCE, JSON.stringify(audience));
+      localStorage.setItem(LS_COLOURS, JSON.stringify(colours));
+    } catch {
+      // Quota exceeded: the profile still works for this session.
+    }
+  };
+  const removeButton = (onRemove) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'item-remove';
+    b.textContent = t('remove');
+    b.addEventListener('click', onRemove);
+    return b;
+  };
+  const renderProducts = () => {
+    const list = $('products-list');
+    list.replaceChildren();
+    products.forEach((p, i) => {
+      const item = document.createElement('div');
+      item.className = 'profile-item';
+      const name = document.createElement('input');
+      name.type = 'text';
+      name.maxLength = 120;
+      name.placeholder = t('productName');
+      name.value = p.name;
+      name.addEventListener('input', () => { p.name = name.value; persistProfile(); });
+      name.addEventListener('change', () => { p.name = name.value.trim(); persistProfile(); renderAssets(); });
+      const contents = document.createElement('textarea');
+      contents.rows = 3;
+      contents.placeholder = t('productContents');
+      contents.value = p.contents.join('\n');
+      contents.addEventListener('input', () => {
+        p.contents = contents.value.split('\n').map((s) => s.trim()).filter(Boolean).slice(0, maxProductContents());
+        persistProfile();
+      });
+      item.append(name, contents, removeButton(() => { products.splice(i, 1); persistProfile(); renderProducts(); renderAssets(); }));
+      list.append(item);
+    });
+    $('product-add').hidden = products.length >= maxProducts();
+  };
+  const renderAudience = () => {
+    const list = $('audience-list');
+    list.replaceChildren();
+    audience.forEach((a, i) => {
+      const item = document.createElement('div');
+      item.className = 'profile-item';
+      const name = document.createElement('input');
+      name.type = 'text';
+      name.maxLength = 120;
+      name.placeholder = t('audienceName');
+      name.value = a.name;
+      name.addEventListener('input', () => { a.name = name.value; persistProfile(); });
+      name.addEventListener('change', () => { a.name = name.value.trim(); persistProfile(); });
+      const cares = document.createElement('input');
+      cares.type = 'text';
+      cares.maxLength = 300;
+      cares.placeholder = t('audienceCares');
+      cares.value = a.cares ?? '';
+      cares.addEventListener('input', () => { a.cares = cares.value.trim() || undefined; persistProfile(); });
+      const pain = document.createElement('input');
+      pain.type = 'text';
+      pain.maxLength = 300;
+      pain.placeholder = t('audiencePain');
+      pain.value = a.pain ?? '';
+      pain.addEventListener('input', () => { a.pain = pain.value.trim() || undefined; persistProfile(); });
+      item.append(name, cares, pain, removeButton(() => { audience.splice(i, 1); persistProfile(); renderAudience(); }));
+      list.append(item);
+    });
+    $('audience-add').hidden = audience.length >= maxAudience();
+  };
+  const renderColours = () => {
+    const list = $('colours-list');
+    list.replaceChildren();
+    colours.forEach((c, i) => {
+      const row = document.createElement('div');
+      row.className = 'colour-item';
+      const input = document.createElement('input');
+      input.type = 'color';
+      input.value = c;
+      input.addEventListener('input', () => { colours[i] = input.value; persistProfile(); });
+      row.append(input, removeButton(() => { colours.splice(i, 1); persistProfile(); renderColours(); }));
+      list.append(row);
+    });
+    $('colour-add').hidden = colours.length >= maxColours();
+  };
+  const renderProfile = () => { renderProducts(); renderAudience(); renderColours(); };
+  $('product-add').addEventListener('click', () => { products.push({ name: '', contents: [] }); renderProducts(); });
+  $('audience-add').addEventListener('click', () => { audience.push({ name: '' }); renderAudience(); });
+  $('colour-add').addEventListener('click', () => { colours.push('#0b2d50'); persistProfile(); renderColours(); });
+  // The wire object. Assets ride only on image jobs (a photo's product link
+  // lives on the photo); copy jobs carry the text fields. Top-level logo and
+  // photos stay unset — the profile is the carrier and wins nothing a job
+  // already named.
+  const brandProfile = (withAssets) => {
+    const p = {};
+    const story = brandText();
+    if (story) p.story = story;
+    const ps = cleanProducts(products);
+    if (ps.length) p.products = ps;
+    const as = cleanAudience(audience);
+    if (as.length) p.audience = as;
+    if (colours.length) p.colours = [...colours];
+    if (withAssets) {
+      if (logo) p.logo = logo;
+      if (photos.length) p.photos = photos;
+    }
+    return Object.keys(p).length ? p : undefined;
+  };
   const persistAssets = () => {
     try {
       if (logo) localStorage.setItem(LS_LOGO, JSON.stringify(logo));
@@ -349,10 +532,40 @@
     pp.hidden = photos.length === 0;
     pp.replaceChildren();
     for (const p of photos) {
+      const cell = document.createElement('div');
+      cell.className = 'photo-cell';
       const img = document.createElement('img');
       img.src = assetToDataUrl(p);
       img.alt = '';
-      pp.append(img);
+      const sel = document.createElement('select');
+      sel.setAttribute('aria-label', t('photoLinkLabel'));
+      const none = document.createElement('option');
+      none.value = '';
+      none.textContent = t('photoNoProduct');
+      sel.append(none);
+      for (const prod of cleanProducts(products)) {
+        const o = document.createElement('option');
+        o.value = prod.name;
+        o.textContent = prod.name;
+        sel.append(o);
+      }
+      sel.value = p.product ?? '';
+      if (p.product && sel.value === '') {
+        // The product was renamed or removed — keep the link visible; the
+        // service tolerates links that name no current product.
+        const o = document.createElement('option');
+        o.value = p.product;
+        o.textContent = p.product;
+        sel.append(o);
+        sel.value = p.product;
+      }
+      sel.addEventListener('change', () => {
+        if (sel.value) p.product = sel.value;
+        else delete p.product;
+        persistAssets();
+      });
+      cell.append(img, sel);
+      pp.append(cell);
     }
     const bits = [];
     if (logo) bits.push('logo');
@@ -382,6 +595,7 @@
     backdrop.hidden = false;
     refreshSettingsState();
     renderAssets();
+    renderProfile();
     brandInput.focus();
   }
   function closeDrawer() {
@@ -415,13 +629,70 @@
     localStorage.removeItem(LS_PHOTOS);
     localStorage.removeItem(LS_IVERSIONS);
     localStorage.removeItem(LS_ADOPTED);
+    localStorage.removeItem(LS_PRODUCTS);
+    localStorage.removeItem(LS_AUDIENCE);
+    localStorage.removeItem(LS_COLOURS);
     for (const id of PROVIDER_IDS) localStorage.removeItem(lsKey(id));
     logo = null;
     photos = [];
+    products = [];
+    audience = [];
+    colours = [];
     brandInput.value = '';
     refreshSettingsState();
     renderAssets();
+    renderProfile();
     resetSession();
+  });
+
+  $('export-profile').addEventListener('click', () => {
+    // One JSON file: the same shape the job contract carries.
+    const draft = brandInput.value.trim();
+    const profile = { ...brandProfile(true), ...(draft ? { story: draft } : {}) };
+    const blob = new Blob([JSON.stringify(profile, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'brand-profile.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+  $('import-profile-btn').addEventListener('click', () => $('import-profile').click());
+  $('import-profile').addEventListener('change', async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    let data;
+    try {
+      data = JSON.parse(await file.text());
+    } catch {
+      $('profile-state').textContent = t('importBad');
+      return;
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      $('profile-state').textContent = t('importBad');
+      return;
+    }
+    const story = typeof data.story === 'string' ? data.story.trim().slice(0, config.limits.max_brand_text_chars ?? 50000) : '';
+    if (story) {
+      localStorage.setItem(LS_BRAND, story);
+      brandInput.value = story;
+    }
+    products = cleanProducts(data.products);
+    audience = cleanAudience(data.audience);
+    colours = cleanColours(data.colours);
+    persistProfile();
+    if (isAsset(data.logo)) logo = data.logo;
+    if (Array.isArray(data.photos)) {
+      photos = data.photos.filter(isAsset).slice(0, 6)
+        .map((p) => (typeof p.product === 'string' && p.product.trim() !== ''
+          ? { mime_type: p.mime_type, data: p.data, product: p.product.trim().slice(0, 120) }
+          : { mime_type: p.mime_type, data: p.data }));
+    }
+    persistAssets();
+    refreshSettingsState();
+    renderAssets();
+    renderProfile();
+    $('profile-state').textContent = t('importDone');
   });
 
   $('logo-input').addEventListener('change', async (event) => {
@@ -729,8 +1000,12 @@
     const brief = briefInput.value.trim();
     setBusy(true);
     showStatus(t('queued'));
+    const profile = brandProfile(false);
     try {
-      const job = await submitJob({ brief, brand_text: brandText(), provider: auth.provider }, auth);
+      const job = await submitJob(
+        { brief, brand_text: brandText(), provider: auth.provider, ...(profile ? { brand_profile: profile } : {}) },
+        auth,
+      );
       if (job.status === 'done' && job.result) {
         addVersion(job.result, null, null);
         setStage('copy');
@@ -761,11 +1036,12 @@
     const previous = versions[selected].draft;
     const strategy = versions[selected].strategy;
     const from = selected + 1;
+    const profile = brandProfile(false);
     setBusy(true);
     showStatus(t('queued'));
     try {
       const job = await submitJob(
-        { brief, brand_text: brandText(), provider: auth.provider, previous, ...(strategy ? { strategy } : {}), comment },
+        { brief, brand_text: brandText(), provider: auth.provider, previous, ...(strategy ? { strategy } : {}), comment, ...(profile ? { brand_profile: profile } : {}) },
         auth,
       );
       if (job.status === 'done' && job.result) {
@@ -913,6 +1189,9 @@
     text_mode: v.text_mode,
     comment: v.comment,
     parent: v.parent,
+    // Which picture prompt drew this version's picture — the service echoes it
+    // back on a recompose and the next zone sets it on picture revisions.
+    ...(v.picture_prompt_version ? { picture_prompt_version: v.picture_prompt_version } : {}),
   });
 
   const EDIT_FIELDS = ['e-headline', 'e-sub', 'e-points', 'e-body', 'e-cta'];
@@ -996,6 +1275,7 @@
       text_mode: meta.text_mode,
       comment: meta.comment,
       parent: meta.parent,
+      ...(result.picture_prompt_version ? { picture_prompt_version: result.picture_prompt_version } : {}),
     });
     iselected = imageVersions.length - 1;
     saveImageVersions();
@@ -1026,6 +1306,7 @@
       showStatus(t('errInternal'), { error: true });
       return;
     }
+    const profile = brandProfile(true);
     const payload = {
       copy: draft,
       approved_hash,
@@ -1034,8 +1315,7 @@
       provider: auth.provider,
       text_mode: textModeSelect.value,
       format: formatSelect.value,
-      ...(logo ? { logo } : {}),
-      ...(photos.length ? { photos } : {}),
+      ...(profile ? { brand_profile: profile } : {}),
     };
     setBusy(true);
     setImageBusy(true);
@@ -1080,6 +1360,7 @@
       showStatus(t('errInternal'), { error: true });
       return;
     }
+    const profile = brandProfile(true);
     const payload = {
       copy,
       approved_hash,
@@ -1088,7 +1369,7 @@
       provider: providerSelect.value,
       format: eFormat.value,
       previous: versionForWire(v),
-      ...(logo ? { logo } : {}),
+      ...(profile ? { brand_profile: profile } : {}),
     };
     const parent = iselected + 1;
     setBusy(true);
@@ -1123,6 +1404,7 @@
     const auth = providerAuth();
     if (!auth) return;
     const v = imageVersions[iselected];
+    const profile = brandProfile(true);
     const payload = {
       copy: v.copy,
       approved_hash: v.approved_hash,
@@ -1132,8 +1414,7 @@
       format: v.format,
       previous: versionForWire(v),
       comment,
-      ...(logo ? { logo } : {}),
-      ...(photos.length ? { photos } : {}),
+      ...(profile ? { brand_profile: profile } : {}),
     };
     const parent = iselected + 1;
     setBusy(true);

@@ -36,6 +36,19 @@
     <input id="brand-file" type="file" accept=".txt,.md,text/plain,text/markdown">
     <p id="brand-state" class="hint"></p>
 
+    <h3 data-i18n="productsTitle">Products</h3>
+    <div id="products-list"></div>
+    <button id="product-add" type="button" data-i18n="productAdd">Add a product</button>
+
+    <h3 data-i18n="audienceTitle">Audience</h3>
+    <div id="audience-list"></div>
+    <button id="audience-add" type="button" data-i18n="audienceAdd">Add a segment</button>
+
+    <h3 data-i18n="coloursTitle">Brand colours</h3>
+    <p class="hint" data-i18n="coloursHint">Up to three: one main colour plus tints and one accent.</p>
+    <div id="colours-list"></div>
+    <button id="colour-add" type="button" data-i18n="colourAdd">Add a colour</button>
+
     <h3 data-i18n="assetsTitle">Logo and photos</h3>
     <label for="logo-input" data-i18n="logoLabel">Logo (PNG, JPEG or WebP)</label>
     <input id="logo-input" type="file" accept="image/png,image/jpeg,image/webp">
@@ -44,6 +57,13 @@
     <input id="photos-input" type="file" accept="image/png,image/jpeg,image/webp" multiple>
     <div id="photos-preview" class="asset-preview" hidden></div>
     <p id="assets-state" class="hint"></p>
+
+    <div class="drawer-actions">
+      <button id="export-profile" type="button" data-i18n="exportProfile">Export profile</button>
+      <button id="import-profile-btn" type="button" data-i18n="importProfile">Import profile</button>
+      <input id="import-profile" type="file" accept=".json,application/json" hidden>
+    </div>
+    <p id="profile-state" class="hint"></p>
 
     <h3 data-i18n="keysTitle">API keys</h3>
     <label for="key-gemini">Gemini</label>

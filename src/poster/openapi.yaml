@@ -207,6 +207,7 @@ components:
         format: { type: string, description: 'A format id from formats/poster.json (the page reads the list from /v1/config). A revision inherits the previous version’s format when absent.' }
         logo: { $ref: '#/components/schemas/ImageAsset' }
         photos: { type: array, maxItems: 6, items: { $ref: '#/components/schemas/ImageAsset' } }
+        brand_profile: { $ref: '#/components/schemas/BrandProfile', description: 'The structured brand profile; when the job does not name a logo or photos itself, the profile’s assets are the job’s.' }
         previous: { $ref: '#/components/schemas/ImageVersion' }
         comment: { type: string, minLength: 1, maxLength: 1000, description: 'A picture revision comment; requires previous.' }
     ImageJobResult:
@@ -241,6 +242,44 @@ components:
         provider: { $ref: '#/components/schemas/Provider' }
         result: { $ref: '#/components/schemas/ImageJobResult' }
         error: { $ref: '#/components/schemas/Error' }
+    BrandProfile:
+      type: object
+      additionalProperties: false
+      description: |
+        The member's tenant data as structured fields (one expert engine;
+        only this data differs per member). Every field is optional. The
+        story is the same text brand_text carries; logo and photos are the
+        same uploads, each photo optionally linked to a product by name.
+      properties:
+        story: { type: string, maxLength: 50000, description: 'The free brand text.' }
+        products: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/BrandProduct' } }
+        audience: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/AudienceSegment' } }
+        colours: { type: array, maxItems: 3, items: { type: string, pattern: '^#[0-9a-fA-F]{6}$' }, description: 'Up to three brand colours as #rrggbb codes: one main plus tints and one accent.' }
+        logo: { $ref: '#/components/schemas/ImageAsset' }
+        photos: { type: array, maxItems: 6, items: { $ref: '#/components/schemas/BrandPhoto' } }
+    BrandProduct:
+      type: object
+      additionalProperties: false
+      required: [name, contents]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        contents: { type: array, maxItems: 20, items: { type: string, minLength: 1, maxLength: 200 }, description: 'What is in or on the product, one line each.' }
+    AudienceSegment:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, description: 'The segment name.' }
+        cares: { type: string, minLength: 1, maxLength: 300, description: 'What they care about.' }
+        pain: { type: string, minLength: 1, maxLength: 300, description: 'Their pain or fear.' }
+    BrandPhoto:
+      type: object
+      additionalProperties: false
+      required: [mime_type, data]
+      properties:
+        mime_type: { type: string, enum: [image/png, image/jpeg, image/webp] }
+        data: { type: string, format: byte, description: 'Base64 of the image bytes.' }
+        product: { type: string, minLength: 1, maxLength: 120, description: 'Which product this photo shows — a products[] name.' }
     CopyRequest:
       type: object
       additionalProperties: false
@@ -249,6 +288,7 @@ components:
         brief: { type: string, minLength: 1, maxLength: 4000 }
         brand_text: { type: string, maxLength: 50000, description: 'May be empty.' }
         provider: { $ref: '#/components/schemas/Provider' }
+        brand_profile: { $ref: '#/components/schemas/BrandProfile' }
     ReviseRequest:
       description: |
         A revision: the draft request plus the version to revise and the

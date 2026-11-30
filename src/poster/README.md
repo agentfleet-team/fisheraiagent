@@ -37,7 +37,7 @@ The page lists every version; the member picks any version and approves it. Appr
 
 ## Image jobs
 
-- `POST /v1/image-jobs` with `{"copy", "approved_hash", "brand_text", "provider", "text_mode"?, "format"?, "brief"?, "logo"?, "photos"?, "previous"?, "comment"?}` returns `202 {"job_id"}`.
+- `POST /v1/image-jobs` with `{"copy", "approved_hash", "brand_text", "provider", "text_mode"?, "format"?, "brief"?, "logo"?, "photos"?, "brand_profile"?, "previous"?, "comment"?}` returns `202 {"job_id"}`.
 - `approved_hash` is the sha256 hex of the canonical Markdown of the approved version — the same bytes the `.md` download writes. A `copy` that does not hash to it is `400 unapproved_copy`: the only approval the service can check while approval stays browser-side.
 - Assets travel in the body as `{mime_type, data}` base64: one logo (decoded ≤ 1 MB) and up to 6 photos (decoded ≤ 4 MB each), png/jpeg/webp. The validate node decodes each asset and checks the magic bytes against the declared mime; oversized or mismatched bytes are `400 invalid_request` before a job exists. A missing logo or photos never blocks the job — the job result lists the gaps.
 - `format` is an id in `formats/poster.json` (default `ig-4x5`). The canvas, logo box, text zone, margins and font sizes live in that one data file; adding a format is a data change only. The picture is cover-cropped to the canvas by code, never regenerated for a format change. `GET /v1/config` lists the formats for the page's picker.
@@ -45,9 +45,15 @@ The page lists every version; the member picks any version and approves it. Appr
 - `GET /v1/image-jobs/<id>` returns `status`, `stage` (`image` when done), `provider`, and `result` — `{mime_type: "image/png", png` (base64), `picture` (the raw model picture, base64, for the version chain), `format`, `layout`, `width`, `height`, `gaps`} — or `error`. Two jobs per member may run at once; finished results live one hour, only in memory.
 - The logo and photos upload in Settings and are held in the browser only.
 
+## Brand profile (#157)
+
+- `brand_profile` is an optional structured object on both job requests — the member's tenant data as fields: `story` (the same text `brand_text` carries), `products` (each `{name, contents[]}`), `audience` segments (`{name, cares?, pain?}`), `colours` (up to 3 `#rrggbb` codes), `logo` and `photos` (a photo may name the product it shows). All fields optional, every object strict; the size caps sit next to the schema in `contract.ts` and ride `/v1/config`.
+- On an image job the job's own `logo`/`photos` win; when the job does not name them, the profile's are the job's. `brand_profile` never replaces `brand_text` — a brand-text-only client sends the same bytes it always did.
+- In this ticket no engine reads the new fields: the service validates the shape and passes them through to the prompt builders' input. The page's Settings drawer edits them, keeps them in `localStorage` like the other tenant data, and exports or imports the whole profile as one JSON file (the same shape the contract carries).
+
 ## Poster revisions and adopt (stage 2b)
 
-- The page holds a version chain like the copy versions: each record is `{picture, copy, approved_hash, format, layout, text_mode, comment, parent}`. A revision sends `previous` — the whole record — in the job body.
+- The page holds a version chain like the copy versions: each record is `{picture, copy, approved_hash, format, layout, text_mode, comment, parent}` plus `picture_prompt_version` when the result carried it (which picture prompt drew the picture; a recompose echoes it back). A revision sends `previous` — the whole record — in the job body.
 - `previous` alone recomposes: the member edited the copy fields or picked another format, and the compose node re-renders the same picture bytes. Zero model calls, so the request needs no key header. The picture comes back byte-identical (`result.picture` equals what was sent).
 - `previous` + `comment` is a picture revision: the comment and the previous picture (first reference) go to the provider's edit route — `images/edits` for OpenAI and xAI, the `interactions` image input for Gemini — and the compose node re-renders on the new picture with the same copy, logo and layout.
 - `comment` without `previous` is `invalid_request`. A revision keeps its version's `text_mode`; a different value is `invalid_request`. In `model` mode the text is baked into the picture, so a recompose may only change the format — a changed copy is `invalid_request` there.
