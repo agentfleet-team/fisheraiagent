@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createAuth, createOidcClient } from '../auth.js';
 import { loadPosterConfig } from './config.js';
+import { createImageModel } from './imagemodels.js';
 import { createCopyModel } from './models.js';
 import { consoleSink, logLine } from './log.js';
 import { createPosterService } from './service.js';
@@ -12,7 +13,10 @@ try {
     auth: createAuth({ client: createOidcClient(config.oidc), sessionSecret: config.oidc.sessionSecret }),
     invited: () => config.invitedEmails,
     models: config.models,
+    imageModels: config.imageModels,
     modelFactory: (provider, apiKey) => createCopyModel({ provider, apiKey, model: config.models[provider] }),
+    imageModelFactory: (provider, apiKey) =>
+      createImageModel({ provider, apiKey, model: config.imageModels[provider] }),
     commit: config.commit,
   });
   server.listen(config.port, () => {

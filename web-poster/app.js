@@ -21,6 +21,12 @@
       brandSaved: 'Brand text stored in this browser.',
       brandEmpty: 'No brand text stored. The draft will use the brief only.',
       brandTooLong: 'That text is too long and was cut to the limit.',
+      assetsTitle: 'Logo and photos',
+      logoLabel: 'Logo (PNG, JPEG or WebP)',
+      photosLabel: 'Product photos (up to 6)',
+      assetsSaved: 'Stored in this browser: ',
+      assetsNone: 'No logo or photos stored.',
+      assetsTooBig: 'A file was too large and was not kept.',
       keysTitle: 'API keys',
       keysState: 'Keys stored in this browser: ',
       keysNone: 'none',
@@ -38,6 +44,15 @@
       approvedTag: 'approved',
       finalTitle: 'Final copy',
       downloadMd: 'Download .md',
+      textModeLabel: 'Text',
+      textModeCompose: 'By code',
+      textModeModel: 'By the model',
+      generateImage: 'Generate poster',
+      drawing: 'Drawing the poster…',
+      posterTitle: 'Poster',
+      posterGaps: 'Missing inputs (the poster still renders): ',
+      downloadPng: 'Download PNG',
+      needApprove: 'Approve a copy version first.',
       needComment: 'Write what to change first.',
       needKey: 'Add the API key for the chosen model in Settings first.',
       queued: 'Job queued…',
@@ -56,6 +71,8 @@
       errUnauthorized: 'Your sign-in expired. Reload the page and sign in again.',
       errNotInvited: 'This account is not invited yet.',
       errNotFound: 'That job is gone (the service may have restarted). Please generate again.',
+      errUnapproved: 'Approve a copy version first, then generate the poster.',
+      errCompose: 'The poster could not be composed. Please try again.',
       errInternal: 'Something went wrong on the service. Please try again.',
     },
     zh: {
@@ -77,6 +94,12 @@
       brandSaved: '品牌文字已儲存在此瀏覽器。',
       brandEmpty: '尚未儲存品牌文字，草稿只會依據企劃內容。',
       brandTooLong: '文字太長，已截到上限。',
+      assetsTitle: 'Logo 與照片',
+      logoLabel: 'Logo（PNG、JPEG 或 WebP）',
+      photosLabel: '產品照片（至多 6 張）',
+      assetsSaved: '已儲存在此瀏覽器：',
+      assetsNone: '尚未儲存 Logo 或照片。',
+      assetsTooBig: '有檔案太大，未保存。',
       keysTitle: 'API 金鑰',
       keysState: '已儲存在此瀏覽器的金鑰：',
       keysNone: '無',
@@ -94,6 +117,15 @@
       approvedTag: '已定稿',
       finalTitle: '定稿文案',
       downloadMd: '下載 .md',
+      textModeLabel: '文字',
+      textModeCompose: '程式排版',
+      textModeModel: '模型繪字',
+      generateImage: '生圖',
+      drawing: '海報產生中……',
+      posterTitle: '海報',
+      posterGaps: '缺少的素材（海報仍會產生）：',
+      downloadPng: '下載 PNG',
+      needApprove: '請先定稿一份文案。',
       needComment: '請先寫下要修改的內容。',
       needKey: '請先在設定中輸入所選模型的 API 金鑰。',
       queued: '工作已排入佇列……',
@@ -112,6 +144,8 @@
       errUnauthorized: '登入已逾期，請重新整理頁面並再次登入。',
       errNotInvited: '這個帳號尚未受邀。',
       errNotFound: '該工作已不存在（服務可能重新啟動），請重新產生。',
+      errUnapproved: '請先定稿一份文案，再生圖。',
+      errCompose: '海報合成失敗，請再試一次。',
       errInternal: '服務發生錯誤，請再試一次。',
     },
   };
@@ -130,6 +164,8 @@
     unauthorized: 'errUnauthorized',
     not_invited: 'errNotInvited',
     not_found: 'errNotFound',
+    unapproved_copy: 'errUnapproved',
+    compose_failed: 'errCompose',
     internal_error: 'errInternal',
   };
 
@@ -145,6 +181,9 @@
   const LS_BRIEF = 'poster.brief';
   const LS_VERSIONS = 'poster.versions';
   const LS_APPROVED = 'poster.approved';
+  const LS_LOGO = 'poster.logo';
+  const LS_PHOTOS = 'poster.photos';
+  const LS_TEXT_MODE = 'poster.textMode';
   const lsKey = (id) => `poster.key.${id}`;
   const POLL_MS = 1500;
 
@@ -167,6 +206,12 @@
   const brandState = $('brand-state');
   const keysState = $('keys-state');
   const settingsBtn = $('settings-btn');
+  const posterBox = $('poster');
+  const posterImg = $('poster-img');
+  const posterGaps = $('poster-gaps');
+  const textModeSelect = $('text-mode-select');
+  const imageBtn = $('image-btn');
+  let posterUrl = '';
 
   let config = { providers: [], limits: { max_brand_text_chars: 50000, max_comment_chars: 1000 } };
   let versions = []; // [{draft, comment, from}] — comment and the 1-based parent version, null for a fresh draft
@@ -190,6 +235,66 @@
   const brandText = () => localStorage.getItem(LS_BRAND) || '';
   const keyFor = (id) => localStorage.getItem(lsKey(id)) || '';
 
+  // The logo and the product photos live in this browser as data URLs and
+  // ride the image job body; the service holds no storage. localStorage has
+  // a small quota: persist what fits, keep the rest in memory this session.
+  const IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/webp'];
+  const dataUrlToAsset = (dataUrl) => {
+    const m = /^data:(image\/[a-z0-9.+-]+);base64,(.*)$/i.exec(dataUrl || '');
+    if (!m || !IMAGE_MIMES.includes(m[1].toLowerCase())) return null;
+    return { mime_type: m[1].toLowerCase(), data: m[2] };
+  };
+  const assetToDataUrl = (a) => `data:${a.mime_type};base64,${a.data}`;
+  const loadJson = (key, fallback) => {
+    try {
+      return JSON.parse(localStorage.getItem(key) || 'null') ?? fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  const isAsset = (a) => a && IMAGE_MIMES.includes(a.mime_type) && typeof a.data === 'string';
+  let logo = loadJson(LS_LOGO, null);
+  if (!isAsset(logo)) logo = null;
+  let photos = (loadJson(LS_PHOTOS, []) || []).filter(isAsset).slice(0, 6);
+  const persistAssets = () => {
+    try {
+      if (logo) localStorage.setItem(LS_LOGO, JSON.stringify(logo));
+      else localStorage.removeItem(LS_LOGO);
+      localStorage.setItem(LS_PHOTOS, JSON.stringify(photos));
+    } catch {
+      // Quota exceeded: the assets still work for this session.
+    }
+  };
+  const renderAssets = () => {
+    const lp = $('logo-preview');
+    const pp = $('photos-preview');
+    lp.hidden = !logo;
+    if (logo) $('logo-thumb').src = assetToDataUrl(logo);
+    pp.hidden = photos.length === 0;
+    pp.replaceChildren();
+    for (const p of photos) {
+      const img = document.createElement('img');
+      img.src = assetToDataUrl(p);
+      img.alt = '';
+      pp.append(img);
+    }
+    const bits = [];
+    if (logo) bits.push('logo');
+    if (photos.length) bits.push(`${photos.length} photo${photos.length > 1 ? 's' : ''}`);
+    $('assets-state').textContent = bits.length ? t('assetsSaved') + bits.join(', ') : t('assetsNone');
+  };
+  const readFileAsset = (file, maxBytes) =>
+    new Promise((resolve) => {
+      if (!file || !IMAGE_MIMES.includes(file.type) || file.size > maxBytes) {
+        resolve(null);
+        return;
+      }
+      const r = new FileReader();
+      r.onload = () => resolve(dataUrlToAsset(r.result));
+      r.onerror = () => resolve(null);
+      r.readAsDataURL(file);
+    });
+
   function refreshSettingsState() {
     brandState.textContent = brandText() ? t('brandSaved') : t('brandEmpty');
     const stored = PROVIDER_IDS.filter((id) => keyFor(id) !== '');
@@ -200,6 +305,7 @@
     drawer.hidden = false;
     backdrop.hidden = false;
     refreshSettingsState();
+    renderAssets();
     brandInput.focus();
   }
   function closeDrawer() {
@@ -227,10 +333,48 @@
     localStorage.removeItem(LS_BRIEF);
     localStorage.removeItem(LS_VERSIONS);
     localStorage.removeItem(LS_APPROVED);
+    localStorage.removeItem(LS_LOGO);
+    localStorage.removeItem(LS_PHOTOS);
     for (const id of PROVIDER_IDS) localStorage.removeItem(lsKey(id));
+    logo = null;
+    photos = [];
     brandInput.value = '';
     refreshSettingsState();
+    renderAssets();
     resetSession();
+  });
+
+  $('logo-input').addEventListener('change', async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    const asset = await readFileAsset(file, config.limits.max_logo_bytes ?? 1_000_000);
+    if (!asset) {
+      $('assets-state').textContent = t('assetsTooBig');
+      return;
+    }
+    logo = asset;
+    persistAssets();
+    renderAssets();
+  });
+
+  $('photos-input').addEventListener('change', async (event) => {
+    const files = [...(event.target.files ?? [])];
+    event.target.value = '';
+    if (!files.length) return;
+    const maxPhotos = config.limits.max_photos ?? 6;
+    const maxBytes = config.limits.max_photo_bytes ?? 4_000_000;
+    const next = [];
+    let dropped = false;
+    for (const file of files.slice(0, maxPhotos)) {
+      const asset = await readFileAsset(file, maxBytes);
+      if (asset) next.push(asset);
+      else dropped = true;
+    }
+    photos = next;
+    persistAssets();
+    renderAssets();
+    if (dropped) $('assets-state').textContent = t('assetsTooBig');
   });
   $('brand-file').addEventListener('change', async (event) => {
     const file = event.target.files?.[0];
@@ -288,6 +432,8 @@
     }
     const last = localStorage.getItem(LS_PROVIDER);
     if (last && config.providers.some((p) => p.id === last)) providerSelect.value = last;
+    const lastMode = localStorage.getItem(LS_TEXT_MODE);
+    if (lastMode === 'compose' || lastMode === 'model') textModeSelect.value = lastMode;
     briefInput.value = localStorage.getItem(LS_BRIEF) || '';
     versions = loadVersions();
     approved = loadApproved();
@@ -307,6 +453,7 @@
     settingsBtn.hidden = false;
   }
   providerSelect.addEventListener('change', () => localStorage.setItem(LS_PROVIDER, providerSelect.value));
+  textModeSelect.addEventListener('change', () => localStorage.setItem(LS_TEXT_MODE, textModeSelect.value));
 
   // Versions in this browser -------------------------------------------
   const isDraft = (d) =>
@@ -342,9 +489,20 @@
     commentInput.value = '';
     resultBox.hidden = true;
     finalBox.hidden = true;
+    clearPoster();
     stageBox.dataset.stage = 'empty';
     $('versions').replaceChildren();
     $('revise-target').textContent = '';
+  }
+
+  function clearPoster() {
+    posterBox.hidden = true;
+    posterImg.removeAttribute('src');
+    posterGaps.hidden = true;
+    if (posterUrl) {
+      URL.revokeObjectURL(posterUrl);
+      posterUrl = '';
+    }
   }
 
   function renderVersions() {
@@ -548,6 +706,103 @@
     a.download = `poster-copy-v${approved + 1}.md`;
     a.click();
     URL.revokeObjectURL(url);
+  });
+
+  // Poster image -------------------------------------------------------
+  // The approval hash pins the image job to the exact copy the member
+  // approved: the sha256 of the same canonical Markdown the .md download
+  // writes.
+  const approvedHash = async (draft) => {
+    const bytes = new TextEncoder().encode(draftAsMarkdown(draft));
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  };
+
+  async function pollImageJob(jobId) {
+    for (;;) {
+      await sleep(POLL_MS);
+      const res = await fetch(`/v1/image-jobs/${encodeURIComponent(jobId)}`);
+      const body = await res.json().catch(() => ({}));
+      if (res.status !== 200) return { status: 'failed', error: body?.error ?? { code: 'internal_error' } };
+      if (body.status === 'done' || body.status === 'failed') return body;
+      showStatus(t('drawing'));
+    }
+  }
+
+  imageBtn.addEventListener('click', async () => {
+    if (busy) return;
+    if (approved < 0 || approved >= versions.length) {
+      showStatus(t('needApprove'), { error: true });
+      return;
+    }
+    const auth = providerAuth();
+    if (!auth) return;
+    const draft = versions[approved].draft;
+    let approved_hash;
+    try {
+      approved_hash = await approvedHash(draft);
+    } catch {
+      showStatus(t('errInternal'), { error: true });
+      return;
+    }
+    const payload = {
+      copy: draft,
+      approved_hash,
+      brief: briefInput.value.trim() || undefined,
+      brand_text: brandText(),
+      provider: auth.provider,
+      text_mode: textModeSelect.value,
+      ...(logo ? { logo } : {}),
+      ...(photos.length ? { photos } : {}),
+    };
+    setBusy(true);
+    imageBtn.disabled = true;
+    showStatus(t('drawing'));
+    try {
+      const res = await fetch('/v1/image-jobs', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', [auth.entry.key_header]: auth.key },
+        body: JSON.stringify(payload),
+      });
+      const body = await res.json().catch(() => ({}));
+      const job = res.status === 202 ? await pollImageJob(body.job_id) : { status: 'failed', error: body?.error ?? { code: 'internal_error' } };
+      if (job.status === 'done' && job.result) {
+        showPoster(job.result);
+        stageBox.dataset.stage = 'image';
+        hideStatus();
+      } else {
+        showStatus(codeMessage(job?.error?.code), { error: true });
+      }
+    } catch {
+      showStatus(t('errNetwork'), { error: true });
+    } finally {
+      setBusy(false);
+      imageBtn.disabled = false;
+    }
+  });
+
+  function showPoster(result) {
+    const bytes = Uint8Array.from(atob(result.png), (c) => c.charCodeAt(0));
+    if (posterUrl) URL.revokeObjectURL(posterUrl);
+    posterUrl = URL.createObjectURL(new Blob([bytes], { type: result.mime_type || 'image/png' }));
+    posterImg.src = posterUrl;
+    posterImg.alt = draftAsMarkdown(versions[approved].draft);
+    if (Array.isArray(result.gaps) && result.gaps.length) {
+      posterGaps.hidden = false;
+      posterGaps.textContent = t('posterGaps') + result.gaps.join(', ');
+    } else {
+      posterGaps.hidden = true;
+    }
+    posterBox.hidden = false;
+    posterBox.scrollIntoView({ block: 'nearest' });
+  }
+
+  $('poster-download').addEventListener('click', () => {
+    if (!posterUrl) return;
+    const a = document.createElement('a');
+    a.href = posterUrl;
+    a.download = `poster-v${approved + 1}.png`;
+    a.click();
   });
 
   void start();

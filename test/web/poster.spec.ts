@@ -8,10 +8,12 @@ import type { Server } from 'node:http';
 import { after, before, test } from 'node:test';
 import { chromium, type Browser } from 'playwright-core';
 import { createAuth, createOidcClient } from '../../src/auth.js';
+import { createImageModel } from '../../src/poster/imagemodels.js';
 import { createCopyModel } from '../../src/poster/models.js';
 import { createPosterService } from '../../src/poster/service.js';
-import { fakeProviderFetch, type FakeCall } from '../fakes-poster.js';
+import { fakeImageProviderFetch, fakeProviderFetch, type FakeCall } from '../fakes-poster.js';
 import { FakeOidcProvider, freePort } from '../fakes.js';
+import { TEST_PICTURE_B64 } from '../poster-image-helpers.js';
 
 const GOOD = readFileSync(new URL('../fixtures/poster/draft-good.json', import.meta.url), 'utf8');
 const BRAND = readFileSync(new URL('../fixtures/poster/brand.txt', import.meta.url), 'utf8');
@@ -52,6 +54,14 @@ before(async () => {
         apiKey,
         model: MODELS[provider],
         fetchImpl: fakeProviderFetch({ provider, apiKey: KEY, texts: TEXTS, calls }, MODELS[provider]),
+      }),
+    imageModels: MODELS,
+    imageModelFactory: (provider, apiKey) =>
+      createImageModel({
+        provider,
+        apiKey,
+        model: MODELS[provider],
+        fetchImpl: fakeImageProviderFetch({ provider, apiKey: KEY, images: [TEST_PICTURE_B64], calls }, MODELS[provider]),
       }),
     logSink: () => undefined,
   });
@@ -201,6 +211,50 @@ test('revisions: brief -> 2 revisions -> approve v2 byte for byte; refresh keeps
   const stored = JSON.parse((await page.evaluate(() => localStorage.getItem('poster.versions'))) ?? '[]');
   assert.equal(stored.length, 3);
   assert.deepEqual(stored[1].draft, v2);
+  await context.close();
+});
+
+test('an approved copy becomes a poster the member can download', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US', acceptDownloads: true });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector('#job-form:not([hidden])');
+
+  await page.click('#settings-btn');
+  await page.fill('#brand-input', BRAND);
+  await page.fill('#key-openai', KEY);
+  await page.click('#save-settings');
+  await page.click('#close-drawer');
+  await page.selectOption('#provider-select', 'openai');
+
+  setTexts(GOOD);
+  await page.fill('#brief-input', 'Poster for the autumn mug launch.');
+  await page.click('#submit-btn');
+  await page.waitForSelector('#result:not([hidden])');
+  // The image button only works after approval.
+  await page.click('#approve-btn');
+  await page.waitForSelector('#final:not([hidden])');
+
+  const callsBefore = calls.length;
+  await page.click('#image-btn');
+  await page.waitForSelector('#poster:not([hidden])', { timeout: 20_000 });
+  assert.equal(await page.getAttribute('#stage', 'data-stage'), 'image');
+  assert.match((await page.getAttribute('#poster-img', 'src')) ?? '', /^blob:/);
+  // No assets were uploaded, so the gaps line names them.
+  assert.match((await page.textContent('#poster-gaps')) ?? '', /logo/);
+  // The image provider got one call with no member key in the body.
+  const imageCall = calls.slice(callsBefore).find((c) => c.url.includes('/images/'));
+  assert.ok(imageCall);
+  assert.ok(!imageCall.body.includes(KEY));
+
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#poster-download')]);
+  assert.equal(download.suggestedFilename(), 'poster-v1.png');
+  const downloadPath = await download.path();
+  assert.ok(downloadPath);
+  // A real PNG came back.
+  assert.deepEqual([...readFileSync(downloadPath).subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   await context.close();
 });
 

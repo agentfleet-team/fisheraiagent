@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 // The copy job contract. Every input is explicit: a later stage can keep the
@@ -14,9 +15,9 @@ export const KEY_HEADERS: Readonly<Record<Provider, string>> = {
   xai: 'x-xai-key',
 };
 
-// Stage of the page (intent rule 6). Stage 1 knows the first three.
-export type Stage = 'empty' | 'copy' | 'approved';
-export const STAGES: readonly Stage[] = ['empty', 'copy', 'approved'];
+// Stage of the page (intent rule 6). Stage 2 adds 'image' once a poster exists.
+export type Stage = 'empty' | 'copy' | 'approved' | 'image';
+export const STAGES: readonly Stage[] = ['empty', 'copy', 'approved', 'image'];
 
 export const MAX_BRIEF_CHARS = 4000;
 export const MAX_BRAND_TEXT_CHARS = 50_000;
@@ -49,6 +50,78 @@ export const draftSchema = z
     cta: z.string().trim().min(1).max(80),
   })
   .strict();
+
+// The approved copy is the version the member picked. Its canonical form is
+// the Markdown the page shows as the final copy and downloads as .md; the
+// approval hash is the sha256 of those bytes. The image job refuses a copy
+// whose bytes do not hash to the approved value — the only thing the service
+// can check while approval stays browser-side.
+export function draftToMarkdown(d: CopyDraft): string {
+  return [`# ${d.headline}`, '', d.sub, '', d.body, '', ...d.selling_points.map((p) => `- ${p}`), '', d.cta, ''].join(
+    '\n',
+  );
+}
+
+export function approvedCopyHash(d: CopyDraft): string {
+  return createHash('sha256').update(draftToMarkdown(d), 'utf8').digest('hex');
+}
+
+// Who draws the poster text (X1 #128): 'compose' — the model draws only the
+// picture and code places the logo and the text (the default); 'model' —
+// the copy text goes into the image prompt and code skips the text layer.
+// Code places the logo in both modes.
+export type TextMode = 'compose' | 'model';
+export const TEXT_MODES: readonly TextMode[] = ['compose', 'model'];
+
+// Uploaded assets travel in the job body as base64 (stage 2 has no server
+// storage; sizes are decoded-byte caps).
+export const MAX_LOGO_BYTES = 1_000_000;
+export const MAX_PHOTO_BYTES = 4_000_000;
+export const MAX_PHOTOS = 6;
+export type ImageMime = 'image/png' | 'image/jpeg' | 'image/webp';
+export const IMAGE_MIMES: readonly ImageMime[] = ['image/png', 'image/jpeg', 'image/webp'];
+
+export const assetSchema = z
+  .object({
+    mime_type: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+    // Base64 of the image bytes; the decoded-size cap is checked at validate.
+    data: z
+      .string()
+      .min(1)
+      .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'asset data must be base64'),
+  })
+  .strict();
+export type ImageAsset = z.infer<typeof assetSchema>;
+
+export const imageJobRequestSchema = z
+  .object({
+    copy: draftSchema,
+    approved_hash: z.string().regex(/^[0-9a-f]{64}$/, 'approved_hash is the sha256 hex of the approved copy'),
+    brief: z.string().trim().max(MAX_BRIEF_CHARS).optional(),
+    brand_text: z.string().max(MAX_BRAND_TEXT_CHARS),
+    provider: z.enum(['gemini', 'openai', 'xai']),
+    text_mode: z.enum(['compose', 'model']).optional(),
+    logo: assetSchema.optional(),
+    photos: z.array(assetSchema).max(MAX_PHOTOS).optional(),
+  })
+  .strict();
+
+export type ImageJobRequest = z.infer<typeof imageJobRequestSchema>;
+
+export function parseImageJobRequest(body: unknown): ImageJobRequest | undefined {
+  const parsed = imageJobRequestSchema.safeParse(body);
+  return parsed.success ? parsed.data : undefined;
+}
+
+// Image bytes by magic, for the validate node's mime check.
+export function sniffMime(data: Buffer): ImageMime | undefined {
+  if (data.length >= 8 && data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])))
+    return 'image/png';
+  if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return 'image/jpeg';
+  if (data.length >= 12 && data.subarray(0, 4).toString('ascii') === 'RIFF' && data.subarray(8, 12).toString('ascii') === 'WEBP')
+    return 'image/webp';
+  return undefined;
+}
 
 // A revision request is the draft request plus the version it revises and the
 // comment that names the fields to change. The two are a pair: either one

@@ -28,6 +28,7 @@
   "dependencies": {
     "@google/genai": "3.3.0",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@resvg/resvg-js": "^2.6.2",
     "discord.js": "^14.28.1",
     "msedge-tts": "2.1.1",
     "zod": "3.25.76"

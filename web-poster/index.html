@@ -36,6 +36,15 @@
     <input id="brand-file" type="file" accept=".txt,.md,text/plain,text/markdown">
     <p id="brand-state" class="hint"></p>
 
+    <h3 data-i18n="assetsTitle">Logo and photos</h3>
+    <label for="logo-input" data-i18n="logoLabel">Logo (PNG, JPEG or WebP)</label>
+    <input id="logo-input" type="file" accept="image/png,image/jpeg,image/webp">
+    <div id="logo-preview" class="asset-preview" hidden><img id="logo-thumb" alt=""></div>
+    <label for="photos-input" data-i18n="photosLabel">Product photos (up to 6)</label>
+    <input id="photos-input" type="file" accept="image/png,image/jpeg,image/webp" multiple>
+    <div id="photos-preview" class="asset-preview" hidden></div>
+    <p id="assets-state" class="hint"></p>
+
     <h3 data-i18n="keysTitle">API keys</h3>
     <label for="key-gemini">Gemini</label>
     <input id="key-gemini" type="password" autocomplete="off" spellcheck="false">
@@ -96,6 +105,22 @@
         <div class="form-row">
           <button id="final-copy" type="button" data-i18n="copy">Copy</button>
           <button id="final-download" type="button" data-i18n="downloadMd">Download .md</button>
+        </div>
+        <div class="form-row image-controls">
+          <label for="text-mode-select" data-i18n="textModeLabel">Text</label>
+          <select id="text-mode-select">
+            <option value="compose" data-i18n="textModeCompose">By code</option>
+            <option value="model" data-i18n="textModeModel">By the model</option>
+          </select>
+          <button id="image-btn" type="button" class="primary" data-i18n="generateImage">Generate poster</button>
+        </div>
+      </section>
+      <section id="poster" hidden>
+        <h2 data-i18n="posterTitle">Poster</h2>
+        <p id="poster-gaps" class="hint" hidden></p>
+        <img id="poster-img" alt="">
+        <div class="form-row">
+          <button id="poster-download" type="button" class="primary" data-i18n="downloadPng">Download PNG</button>
         </div>
       </section>
     </div>

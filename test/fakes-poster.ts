@@ -152,3 +152,167 @@ export function fakeProviderFetch(options: FakeProviderOptions, model: string): 
     });
   };
 }
+
+// --- image providers ----------------------------------------------------
+// The same strictness for the image endpoints: each fake applies the checks
+// the real image API applies (route, method, auth header, closed body field
+// set, the values it accepts). A shape the real API would refuse is refused
+// here with the real status, so a wrong adapter field fails a test.
+
+export interface FakeImageCall {
+  provider: Provider;
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+}
+
+export interface FakeImageProviderOptions {
+  provider: Provider;
+  apiKey: string;
+  // Base64 image payloads the model returns, one per call; the last one
+  // repeats. For xAI a payload of 'url:<http-url>' answers the API call with
+  // that URL instead of b64_json; the follow-up GET serves urlImage bytes.
+  images: string[];
+  // Base64 of the image served for the xAI URL-fallback GET.
+  urlImage?: string;
+  failStatus?: number;
+  calls: FakeImageCall[];
+}
+
+const GEMINI_IMAGE_SIZES = ['1K', '2K', '4K'];
+const OPENAI_IMAGE_SIZES = ['1024x1024', '1536x1024', '1024x1536'];
+const OPENAI_IMAGE_QUALITIES = ['low', 'medium', 'high', 'auto'];
+const XAI_RESOLUTIONS = ['1k', '2k'];
+const XAI_QUALITIES = ['low', 'medium', 'high'];
+const IMAGE_DATA_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+function geminiImageProblem(url: URL, body: unknown, model: string): string | undefined {
+  if (url.origin !== 'https://generativelanguage.googleapis.com') return 'wrong host';
+  if (url.pathname !== '/v1beta/interactions') return 'wrong path';
+  if (!isObject(body)) return 'body is not an object';
+  const extra = onlyKeys(body, ['model', 'input', 'response_format']);
+  if (extra) return extra;
+  if (body.model !== model) return 'unknown model';
+  if (!Array.isArray(body.input) || body.input.length === 0) return 'input is required';
+  for (const item of body.input) {
+    if (!isObject(item)) return 'bad input item';
+    if (item.type === 'text') {
+      if (typeof item.text !== 'string' || onlyKeys(item, ['type', 'text'])) return 'bad text item';
+    } else if (item.type === 'image') {
+      if (onlyKeys(item, ['type', 'mime_type', 'data'])) return 'bad image item';
+      if (!['image/png', 'image/jpeg', 'image/webp'].includes(String(item.mime_type))) return 'bad image mime_type';
+      if (typeof item.data !== 'string' || item.data === '') return 'bad image data';
+    } else return 'bad input item type';
+  }
+  const fmt = body.response_format;
+  if (!isObject(fmt) || onlyKeys(fmt, ['type', 'mime_type', 'aspect_ratio', 'image_size'])) return 'bad response_format';
+  if (fmt.type !== 'image') return 'response_format.type must be image';
+  // The live endpoint answers image/png requests with HTTP 400.
+  if (fmt.mime_type !== 'image/jpeg') return 'output mime_type must be image/jpeg';
+  if (fmt.aspect_ratio !== '2:3' && fmt.aspect_ratio !== '3:4') return 'bad aspect_ratio';
+  if (!GEMINI_IMAGE_SIZES.includes(String(fmt.image_size))) return 'bad image_size';
+  return undefined;
+}
+
+function openaiImageProblem(url: URL, body: unknown, model: string): string | undefined {
+  if (url.origin !== 'https://api.openai.com') return 'wrong host';
+  const edits = url.pathname === '/v1/images/edits';
+  if (url.pathname !== '/v1/images/generations' && !edits) return 'wrong path';
+  if (!isObject(body)) return 'body is not an object';
+  const extra = onlyKeys(body, ['model', 'prompt', 'size', 'quality', 'output_format', 'n', 'images', 'background', 'moderation', 'partial_images', 'output_compression']);
+  if (extra) return extra;
+  if (body.model !== model) return 'unknown model';
+  if (typeof body.prompt !== 'string' || body.prompt === '') return 'prompt is required';
+  if (!OPENAI_IMAGE_SIZES.includes(String(body.size))) return 'bad size';
+  if (!OPENAI_IMAGE_QUALITIES.includes(String(body.quality))) return 'bad quality';
+  if (body.output_format !== undefined && !['png', 'jpeg', 'webp'].includes(String(body.output_format))) return 'bad output_format';
+  if (body.n !== undefined && (!Number.isInteger(body.n) || (body.n as number) < 1 || (body.n as number) > 10)) return 'bad n';
+  if (edits) {
+    if (!Array.isArray(body.images) || body.images.length === 0) return 'edits needs images';
+    for (const img of body.images) {
+      if (!isObject(img) || onlyKeys(img, ['image_url']) || typeof img.image_url !== 'string' || !IMAGE_DATA_URL.test(img.image_url)) {
+        return 'bad images entry';
+      }
+    }
+  } else if (body.images !== undefined) return 'images only on edits';
+  return undefined;
+}
+
+function xaiImageProblem(url: URL, body: unknown, model: string): string | undefined {
+  if (url.origin !== 'https://api.x.ai') return 'wrong host';
+  const edits = url.pathname === '/v1/images/edits';
+  if (url.pathname !== '/v1/images/generations' && !edits) return 'wrong path';
+  if (!isObject(body)) return 'body is not an object';
+  const extra = onlyKeys(body, ['model', 'prompt', 'n', 'aspect_ratio', 'resolution', 'quality', 'response_format', 'images', 'style']);
+  if (extra) return extra;
+  if (body.model !== model) return 'unknown model';
+  if (typeof body.prompt !== 'string' || body.prompt === '') return 'prompt is required';
+  if (body.n !== undefined && (!Number.isInteger(body.n) || (body.n as number) < 1 || (body.n as number) > 10)) return 'bad n';
+  if (body.aspect_ratio !== undefined && body.aspect_ratio !== '2:3' && body.aspect_ratio !== '3:4') return 'bad aspect_ratio';
+  if (!XAI_RESOLUTIONS.includes(String(body.resolution))) return 'bad resolution';
+  if (!XAI_QUALITIES.includes(String(body.quality))) return 'bad quality';
+  if (body.response_format !== 'b64_json' && body.response_format !== 'url') return 'bad response_format';
+  if (edits) {
+    if (!Array.isArray(body.images) || body.images.length === 0) return 'edits needs images';
+    for (const img of body.images) {
+      if (!isObject(img) || onlyKeys(img, ['url']) || typeof img.url !== 'string' || !IMAGE_DATA_URL.test(img.url)) return 'bad images entry';
+    }
+  } else if (body.images !== undefined) return 'images only on edits';
+  return undefined;
+}
+
+export function fakeImageProviderFetch(options: FakeImageProviderOptions, model: string): typeof fetch {
+  let n = 0;
+  return async (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries((init?.headers ?? {}) as Record<string, string>)) headers[k.toLowerCase()] = v;
+    const bodyText = typeof init?.body === 'string' ? init.body : '';
+    options.calls.push({ provider: options.provider, url: url.href, headers, body: bodyText });
+    const reply = (status: number, payload: unknown): Response =>
+      new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } });
+    // The xAI URL fallback: an image fetch, not an API call.
+    if (init?.method === undefined || init.method === 'GET') {
+      if (options.urlImage === undefined) return reply(404, { error: { message: 'not found' } });
+      return new Response(Buffer.from(options.urlImage, 'base64'), { status: 200 });
+    }
+    if (init?.method !== 'POST') return reply(405, { error: 'method' });
+    if (headers['content-type'] !== 'application/json') return reply(415, { error: 'content-type' });
+    const authOk =
+      options.provider === 'gemini'
+        ? headers['x-goog-api-key'] === options.apiKey &&
+          headers.authorization === undefined &&
+          headers['api-revision'] === '2026-05-20'
+        : headers.authorization === `Bearer ${options.apiKey}` && headers['x-goog-api-key'] === undefined;
+    if (!authOk) {
+      return options.provider === 'gemini'
+        ? reply(400, { error: { code: 400, status: 'INVALID_ARGUMENT', message: 'API key not valid. Please pass a valid API key.' } })
+        : reply(401, { error: { message: 'Incorrect API key provided' } });
+    }
+    if (options.failStatus !== undefined) return reply(options.failStatus, { error: { message: 'boom' } });
+    let body: unknown;
+    try {
+      body = JSON.parse(bodyText);
+    } catch {
+      return reply(400, { error: { message: 'invalid JSON' } });
+    }
+    const problem =
+      options.provider === 'gemini'
+        ? geminiImageProblem(url, body, model)
+        : options.provider === 'openai'
+          ? openaiImageProblem(url, body, model)
+          : xaiImageProblem(url, body, model);
+    if (problem) return reply(400, { error: { message: problem } });
+    const payload = options.images[Math.min(n, options.images.length - 1)] ?? '';
+    n += 1;
+    if (options.provider === 'gemini') {
+      return reply(200, {
+        steps: [{ type: 'model_output', content: [{ type: 'image', data: payload, mime_type: 'image/jpeg' }] }],
+      });
+    }
+    if (options.provider === 'xai' && payload.startsWith('url:')) {
+      return reply(200, { data: [{ url: payload.slice(4) }] });
+    }
+    return reply(200, { data: [{ b64_json: payload }] });
+  };
+}

@@ -1,8 +1,8 @@
-# poster (stage 1)
+# poster (stage 2a)
 
-One input box in, structured copy drafts out; a comment on any version produces the next version, and the member approves one version as the final copy. First usable stage of the poster tool (#141 draft, #142 revise and approve; parent fisherivco/allen-ai-os#2066). It serves `poster.agentfleet.team` as its own container from the same image.
+One input box in, structured copy drafts out; a comment on any version produces the next version, and the member approves one version as the final copy; from the approved copy an image job draws the poster and returns the PNG. Stage 2a of the poster tool (#141 draft, #142 revise and approve, #130 image; parent fisherivco/allen-ai-os#2066). It serves `poster.agentfleet.team` as its own container from the same image.
 
-Stage 1 has no server-side storage. The member's brand text (pasted or loaded from a `.txt` or `.md` file), API keys, brief and copy versions stay in the browser (`localStorage`) and travel with each copy job. The job API takes every input explicitly — a revision sends the previous version and the comment — so a later stage can keep them on the server without changing the contract.
+The poster tool has no server-side storage. The member's brand text (pasted or loaded from a `.txt` or `.md` file), logo, product photos, API keys, brief and copy versions stay in the browser (`localStorage`) and travel with each job. The job APIs take every input explicitly — a revision sends the previous version and the comment, an image job sends the approved copy and the assets — so a later stage can keep them on the server without changing the contract.
 
 Run it: `npm run build && node dist/poster/server.js`. The API is in `openapi.yaml` next to this file.
 
@@ -25,6 +25,19 @@ A revision is a scoped patch: the model answers `{"changes": {<field>: <new text
 
 The page lists every version; the member picks any version and approves it. Approval is browser-side: it makes no model call and no API call, and the finalized copy is the approved version serialized as Markdown — the same bytes for Copy and for the `.md` download.
 
+## Image jobs
+
+- `POST /v1/image-jobs` with `{"copy", "approved_hash", "brand_text", "provider", "text_mode"?, "brief"?, "logo"?, "photos"?}` returns `202 {"job_id"}`.
+- `approved_hash` is the sha256 hex of the canonical Markdown of the approved version — the same bytes the `.md` download writes. A `copy` that does not hash to it is `400 unapproved_copy`: the only approval the service can check while approval stays browser-side.
+- Assets travel in the body as `{mime_type, data}` base64: one logo (decoded ≤ 1 MB) and up to 6 photos (decoded ≤ 4 MB each), png/jpeg/webp. The validate node decodes each asset and checks the magic bytes against the declared mime; oversized or mismatched bytes are `400 invalid_request` before a job exists. A missing logo or photos never blocks the job — the job result lists the gaps.
+- `text_mode` defaults to `compose`: the model draws the picture only (a text-free 2:3 background prompt with a calm lower third and a clean top-left), and code composites the logo top-left and the copy over the lower part. `model` sends the copy in the image prompt instead; the compose step then only places the logo.
+- `GET /v1/image-jobs/<id>` returns `status`, `stage` (`image` when done), `provider`, and `result` — `{mime_type: "image/png", png` (base64), `width`, `height`, `gaps`} — or `error`. Two jobs per member may run at once; finished results live one hour, only in memory.
+- The page shows the poster and a Download PNG button after approval; the logo and photos upload in Settings and are held in the browser only.
+
+## The compose node
+
+`compose.ts` builds one SVG — the picture filling the canvas, the logo in the top-left box with `preserveAspectRatio="xMidYMid meet"` (alpha kept, no frame or border: the outline seen in X1 was inside the fixture logo itself) — and renders it to PNG with `@resvg/resvg-js`, whose prebuilt binary runs on the Linux ARM64 container. Text is set in the bundled OFL Noto Sans TC static instances in `fonts/` (loaded by path, not fontconfig; resvg does not apply a variable font's weight axis, so `fonts/` holds instanced Regular and Bold). A bottom-anchored block scales down as a unit when the copy would overflow the text zone. Any render or decode failure is the fixed `compose_failed` code.
+
 ## Nodes
 
 | node | what it does | failure |
@@ -33,6 +46,8 @@ The page lists every version; the member picks any version and approves it. Appr
 | draft | one model call through the provider port for a new draft | the upstream class as a fixed code (`key_rejected`, `quota_exceeded`, `upstream_timeout`, `upstream_rejected`, `model_not_found`) |
 | revise | one model call for a revision; the prompt holds the previous version and the comment | same fixed codes as draft |
 | check | a draft: parses the JSON draft and finds numbers, links, e-mail addresses and capitalized Latin names the sources do not hold; a revision: parses the `changes` patch, merges it onto the previous version, then the same fact scan | one repair call names the problems; then `bad_model_output` or `invented_fact` |
+| picture | one image call through the image provider port; also the `unapproved_copy` and asset sniff checks of an image job's validate | the upstream class as a fixed code |
+| compose | renders the picture, logo and (in `compose` mode) the copy to the poster PNG | `compose_failed` |
 
 The check is a floor under the prompt rule "use only facts from the sources". It does not catch an invented plain-word claim. It expects sentence case: a title-cased Latin headline with words absent from the sources is flagged and repaired.
 
@@ -48,7 +63,15 @@ Each node writes one allowlisted log line: `node_start`, then `node_end`, or `no
 | OpenAI | `POST /v1/responses` (Responses API), `Authorization: Bearer`, body `model`, `instructions`, `input`, `text.format` = `json_object`, `store` = false. JSON mode needs the word JSON in the input; the system prompt has it. | https://platform.openai.com/docs/api-reference/responses/create |
 | xAI (Grok) | `POST https://api.x.ai/v1/responses` (OpenAI-compatible Responses API), `Authorization: Bearer`, body `model`, `input` (system and user messages), `store` = false. xAI marks Chat Completions deprecated, so the adapter uses Responses. | https://docs.x.ai/developers/model-capabilities/text/generate-text |
 
-Tests run each adapter against its own fake (`test/fakes-poster.ts`). Each fake answers 400 to the shapes the real API refuses: Chat Completions bodies, unknown fields, a wrong role or content type, `instructions` on xAI, JSON mode without the word JSON on OpenAI, `model` in the Gemini body, a wrong host or path, and the wrong auth header.
+Image provider port (`imagemodels.ts`, `ImageModel`; model ids are `POSTER_GEMINI_IMAGE_MODEL`, `POSTER_OPENAI_IMAGE_MODEL`, `POSTER_XAI_IMAGE_MODEL`):
+
+| provider | call | notes |
+|---|---|---|
+| Gemini | `POST /v1beta/interactions`, header `x-goog-api-key` + `Api-Revision: 2026-05-20`, body `model`, `input` (text + reference images), `response_format` | Output `mime_type` is `image/jpeg` only — the live endpoint answers `image/png` requests with 400, and the fake does too. The image arrives in a `model_output` step's `image` content. |
+| OpenAI | `POST /v1/images/generations`, or `/v1/images/edits` when references exist | `Authorization: Bearer`; references go as `images:[{image_url: data-url}]`; `data[0].b64_json` out. |
+| xAI | `POST /v1/images/generations`, or `/v1/images/edits` when references exist | `Authorization: Bearer`; `response_format: "b64_json"`; a `data[0].url` answer is fetched as a fallback. |
+
+Tests run each adapter against its own fake (`test/fakes-poster.ts`). Each fake answers 400 to the shapes the real API refuses: Chat Completions bodies, unknown fields, a wrong role or content type, `instructions` on xAI, JSON mode without the word JSON on OpenAI, `model` in the Gemini body, a wrong host or path, and the wrong auth header. The image fakes apply the same strictness: an `image/png` output request on Gemini, `images` on a generations call, a missing `Api-Revision`, bad sizes/qualities/resolutions, and non-data-URL references are refused.
 
 ## Environment
 
@@ -59,6 +82,7 @@ Tests run each adapter against its own fake (`test/fakes-poster.ts`). Each fake 
 | `OIDC_ISSUER` | no | `https://accounts.google.com` | Sign-in provider. |
 | `POSTER_INVITED_EMAILS` | no | empty | Invited e-mail addresses. Empty means nobody can sign in. |
 | `POSTER_GEMINI_MODEL`, `POSTER_OPENAI_MODEL`, `POSTER_XAI_MODEL` | no | see `config.ts` | Model id per provider. |
+| `POSTER_GEMINI_IMAGE_MODEL`, `POSTER_OPENAI_IMAGE_MODEL`, `POSTER_XAI_IMAGE_MODEL` | no | see `config.ts` | Image model id per provider. |
 | `APP_COMMIT` | no | `unknown` | Build id for asset URLs. |
 
 ## Deploy definition
