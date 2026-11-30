@@ -1,0 +1,168 @@
+// Setup guide (agentfleet-team/fisheraiagent#177): the checklist is one
+// versioned data file; progress and the one next step come from code over the
+// saved brand profile and the recent job log. The modules are the browser
+// files themselves, loaded under node.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+await import('../web-poster/brand-versions.js');
+await import('../web-poster/setup-checklist.js');
+await import('../web-poster/setup-guide.js');
+
+interface Item {
+  id: string;
+  affects: string[];
+  title: Record<string, string>;
+  reason: Record<string, string>;
+  how: Record<string, string[]>;
+  keys?: string[];
+}
+interface Checklist {
+  version: string;
+  welcome: string[];
+  items: Item[];
+  later: { id: string; text: Record<string, string> }[];
+}
+interface Photo {
+  mime_type: string;
+  data: string;
+  product?: string;
+  description?: string;
+}
+interface Wire {
+  story?: string;
+  products?: { name: string; contents: string[] }[];
+  audience?: { name: string; cares?: string }[];
+  colours?: string[];
+  logo?: Photo;
+  photos?: Photo[];
+}
+interface Store {
+  versions: unknown[];
+}
+interface Guide {
+  version: string;
+  welcome: boolean;
+  total: number;
+  done: number;
+  items: { id: string; done: boolean }[];
+  next: { id: string; product?: string } | null;
+}
+const g = globalThis as unknown as {
+  SetupChecklist: Checklist;
+  SetupGuide: { evaluate(store: Store, log: unknown[]): Guide };
+  BrandVersions: {
+    emptyStore(): Store;
+    commit(store: Store, wire: Wire, now: number): number | null;
+  };
+};
+const { SetupChecklist: CHECKLIST, SetupGuide: SG, BrandVersions: BV } = g;
+
+const T0 = Date.UTC(2026, 10, 1);
+const png = (n: number, extra: Partial<Photo> = {}): Photo => ({
+  mime_type: 'image/png',
+  data: Buffer.from(`setup-photo-${n}`).toString('base64'),
+  ...extra,
+});
+const saved = (wire: Wire): Store => {
+  const store = BV.emptyStore();
+  BV.commit(store, wire, T0);
+  return store;
+};
+const job = (kind: 'copy' | 'image', brief = 'A poster.') => ({ at: '2026-11-01T00:00:00Z', kind, brief });
+
+test('the checklist is one data file with a version id and plain text in both languages', () => {
+  assert.match(CHECKLIST.version, /^setup-checklist-v\d+$/);
+  assert.equal(new Set(CHECKLIST.items.map((i) => i.id)).size, CHECKLIST.items.length);
+  for (const item of CHECKLIST.items) {
+    for (const lang of ['en', 'zh']) {
+      assert.ok(item.title[lang], `${item.id} title ${lang}`);
+      assert.ok(item.reason[lang], `${item.id} reason ${lang}`);
+      assert.ok((item.how[lang] ?? []).length > 0, `${item.id} how ${lang}`);
+    }
+    assert.ok(item.affects.every((k) => k === 'copy' || k === 'image'));
+  }
+  assert.equal(CHECKLIST.welcome.length, 3);
+  for (const id of CHECKLIST.welcome) assert.ok(CHECKLIST.items.some((i) => i.id === id));
+});
+
+test('no member-visible string holds a framework or engineering term', () => {
+  const banned = /\b(AIDA|PAS|BAB|4Ps?|4U|CTA|LF8|Life Force|hook|funnel|prompt|schema|JSON|API|token|embedding|payload|framework|value[_ ]proposition|reference photo)\b|loved ones|生命原力/i;
+  const visible: string[] = [];
+  for (const item of CHECKLIST.items) {
+    for (const lang of ['en', 'zh']) visible.push(item.title[lang] ?? '', item.reason[lang] ?? '', ...(item.how[lang] ?? []));
+  }
+  for (const l of CHECKLIST.later) visible.push(l.text.en ?? '', l.text.zh ?? '');
+  // The guide and welcome strings in the page, English and Chinese.
+  const app = readFileSync(new URL('../web-poster/app.js', import.meta.url), 'utf8');
+  for (const m of app.matchAll(/^\s+(?:guide|welcome)\w*: '((?:[^'\\]|\\.)*)',$/gm)) visible.push(m[1] ?? '');
+  assert.ok(visible.length > 40);
+  for (const text of visible) assert.doesNotMatch(text, banned, text);
+  // The term check can fail: a seeded jargon string is caught.
+  assert.match('Write a CTA with AIDA', banned);
+});
+
+test('an empty profile shows the welcome, no progress and the first checklist item as the next step', () => {
+  const guide = SG.evaluate(BV.emptyStore(), []);
+  assert.equal(guide.welcome, true);
+  assert.equal(guide.version, CHECKLIST.version);
+  assert.equal(guide.done, 0);
+  assert.equal(guide.total, CHECKLIST.items.length);
+  assert.equal(guide.next?.id, CHECKLIST.items[0]?.id);
+});
+
+test('filling items moves the progress count one item at a time and ends with no next step', () => {
+  const wire: Wire = {};
+  const counts: number[] = [];
+  const steps: Wire[] = [
+    { story: 'We bake bread the slow way.' },
+    { products: [{ name: 'Sourdough', contents: ['flour', 'water', 'salt'] }] },
+    { photos: [png(1, { product: 'Sourdough' })] },
+    { photos: [png(1, { product: 'Sourdough', description: 'A round loaf on a board' })] },
+    { logo: png(9) },
+    { audience: [{ name: 'Neighbours', cares: 'fresh bread' }] },
+    { colours: ['#112233'] },
+  ];
+  for (const step of steps) {
+    Object.assign(wire, step);
+    const guide = SG.evaluate(saved(wire), []);
+    assert.equal(guide.welcome, false);
+    counts.push(guide.done);
+  }
+  assert.deepEqual(counts, [1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(SG.evaluate(saved(wire), []).next, null);
+});
+
+test('item rules: a product with no contents, an unlinked photo and one undescribed photo stay open', () => {
+  const open = (wire: Wire) => SG.evaluate(saved(wire), []).items.filter((i) => !i.done).map((i) => i.id);
+  assert.ok(open({ story: 'x', products: [{ name: 'Tea', contents: [] }] }).includes('products'));
+  assert.ok(open({ story: 'x', photos: [png(1)] }).includes('photos'));
+  assert.ok(open({ story: 'x', photos: [png(1, { product: 'Tea' })] }).includes('descriptions'));
+  const twoPhotos = open({ photos: [png(1, { product: 'Tea', description: 'a cup' }), png(2, { product: 'Tea' })] });
+  assert.ok(twoPhotos.includes('descriptions') && !twoPhotos.includes('photos'));
+});
+
+test('the next step is the missing item that affects most of the last ten jobs', () => {
+  const store = saved({ story: 'x' });
+  // Nothing in the log: checklist order, so products first.
+  assert.equal(SG.evaluate(store, []).next?.id, 'products');
+  // Picture jobs with no photo: the photo item outranks the earlier products item.
+  const images = [job('image'), job('image'), job('image')];
+  assert.equal(SG.evaluate(store, images).next?.id, 'photos');
+  // More copy jobs than picture jobs: the copy item wins again.
+  const mixed = [job('image'), job('copy'), job('copy'), job('copy')];
+  assert.equal(SG.evaluate(store, mixed).next?.id, 'products');
+  // Only the last ten jobs count.
+  const old = [...Array.from({ length: 5 }, () => job('image')), ...Array.from({ length: 10 }, () => job('copy'))];
+  assert.equal(SG.evaluate(store, old).next?.id, 'products');
+  // A done item is never the next step, however many jobs it would have helped.
+  const withProduct = saved({ story: 'x', products: [{ name: 'Tea', contents: ['leaf'] }] });
+  assert.equal(SG.evaluate(withProduct, [job('copy'), job('copy')]).next?.id, 'audience');
+});
+
+test('a product named in a recent brief that has no photo comes before the checklist order', () => {
+  const store = saved({ story: 'x', products: [{ name: 'Sourdough', contents: ['flour'] }] });
+  const guide = SG.evaluate(store, [job('copy', 'A poster for the sourdough launch.')]);
+  assert.deepEqual(guide.next, { id: 'photo-of', product: 'Sourdough' });
+});

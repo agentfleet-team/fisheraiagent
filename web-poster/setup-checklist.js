@@ -1,0 +1,181 @@
+// The setup checklist (agentfleet-team/fisheraiagent#177): what a member
+// prepares so posters come out good, in plain words. One versioned data file,
+// shared by every member; it holds no tenant data. A change to any wording or
+// to the item list gets a new version id, so a note about "what the guide
+// said" can name the version it meant.
+//
+// Each item has a stable id (the code in setup-guide.js decides from the saved
+// brand profile whether it is done), the kinds of job it improves (the code
+// uses this to pick the next step), a one-line plain reason, and the how-to
+// lines shown while it is the next step. Wording is in English and Traditional
+// Chinese.
+//
+// The guidance text comes from the setup assets the project already defined and
+// does not restate them in new words: the brand voice keys (SU-01), the
+// starter asset list (SU-02), the fact-from-photo method (SU-03), the
+// reference-photo spec (IM-14) and the photo fact file (IM-15). See
+// src/poster/README.md for the row ids.
+//
+// A classic script with no DOM access (the tests load it under node). It
+// exposes one global, SetupChecklist.
+(function (root) {
+  root.SetupChecklist = {
+    version: 'setup-checklist-v1',
+    // The first three things a new member adds; the welcome names them.
+    welcome: ['story', 'products', 'photos'],
+    items: [
+      {
+        id: 'story',
+        affects: ['copy'],
+        title: { en: 'Your brand story', zh: '你的品牌故事' },
+        reason: {
+          en: 'The words on the poster sound like you, not like anyone.',
+          zh: '海報上的字會像你自己說的話，而不是千篇一律。',
+        },
+        // The brand voice keys (SU-01): value_proposition, voice, style.
+        keys: ['value_proposition', 'voice', 'style'],
+        how: {
+          en: [
+            'In Settings, write a few lines in "Brand text". Cover three things:',
+            'What you promise: why a customer should pick you.',
+            'How you sound: for example warm, plain, playful.',
+            'How it looks: the feel of your pictures and colours.',
+          ],
+          zh: [
+            '在「設定」的品牌文字裡寫幾行，說清楚三件事：',
+            '你的承諾：客人為什麼要選你。',
+            '你的說話方式：例如溫暖、直白、活潑。',
+            '你的視覺感覺：圖片與顏色給人的印象。',
+          ],
+        },
+      },
+      {
+        id: 'products',
+        affects: ['copy'],
+        title: { en: 'A product and what comes with it', zh: '一項產品與它的內容' },
+        reason: {
+          en: 'The poster names your real product and only what it really includes.',
+          zh: '海報會寫出你真正的產品，只寫它真的有的內容。',
+        },
+        // The photo fact file (IM-15): one contents list per product.
+        how: {
+          en: ['Add one product and list what it contains, one item per line. Add more products later.'],
+          zh: ['新增一項產品，並逐行寫出它包含的內容。其他產品之後再加。'],
+        },
+      },
+      {
+        id: 'photos',
+        affects: ['image'],
+        title: { en: 'A photo of each product', zh: '每項產品的照片' },
+        reason: {
+          en: 'The picture can show your product as it really looks.',
+          zh: '圖片才能畫出你的產品真正的樣子。',
+        },
+        // The reference-photo spec (IM-14).
+        how: {
+          en: [
+            'Add a photo and say which product it shows. A good photo:',
+            'is at least 1024 by 1024 pixels;',
+            'shows one product only;',
+            'has the same kind of light as your other photos;',
+            'is taken from the same angle as your other photos, for example all from the front or all from above;',
+            'has no logo, words or prices on it.',
+          ],
+          zh: [
+            '加入照片，並選擇它是哪項產品。好照片的條件：',
+            '至少 1024 × 1024 像素；',
+            '一張只拍一項產品；',
+            '光線和你的其他照片一致；',
+            '拍攝角度和其他照片一致，例如都從正面拍，或都從上方拍；',
+            '照片上沒有標誌、文字或價格。',
+          ],
+        },
+      },
+      {
+        id: 'descriptions',
+        affects: ['image'],
+        title: { en: 'A description for every photo', zh: '每張照片的說明' },
+        reason: {
+          en: 'Photos with descriptions keep the poster showing your real product.',
+          zh: '有說明的照片，能讓海報畫出你真正的產品。',
+        },
+        // The fact-from-photo method (SU-03) and the photo fact file (IM-15).
+        how: {
+          en: [
+            'Look at the photo first. Then write what it shows. Never write it from memory or from a general idea of the product.',
+            'One wrong word can make the poster ignore the photo, so write only what you can see.',
+          ],
+          zh: [
+            '先看照片，再寫照片裡看到的內容。不要憑記憶，也不要憑對這類產品的一般想像來寫。',
+            '一個寫錯的字，就可能讓海報不照這張照片畫，所以只寫你看得到的。',
+          ],
+        },
+      },
+      {
+        id: 'logo',
+        affects: ['image'],
+        title: { en: 'Your logo', zh: '你的標誌' },
+        reason: {
+          en: 'Your posters carry your mark, placed the same way every time.',
+          zh: '每張海報都會放上你的標誌，位置一致。',
+        },
+        // The starter asset list (SU-02): logo variants.
+        how: {
+          en: ['Add your logo as a picture with a clear (transparent) background. If you have a light and a dark version, keep both ready.'],
+          zh: ['加入背景透明的標誌圖檔。如果有淺色版和深色版，兩個都先準備好。'],
+        },
+      },
+      {
+        id: 'audience',
+        affects: ['copy'],
+        title: { en: 'Who your customers are', zh: '你的客人是誰' },
+        reason: {
+          en: 'The poster speaks to what your customers care about.',
+          zh: '海報會對準客人在意的事來說。',
+        },
+        how: {
+          en: ['Add one group of customers, what they care about and what worries them.'],
+          zh: ['新增一群客人，寫下他們在意什麼、擔心什麼。'],
+        },
+      },
+      {
+        id: 'colours',
+        affects: ['image'],
+        title: { en: 'Your brand colours', zh: '你的品牌色' },
+        reason: {
+          en: 'The picture uses your colours, not random ones.',
+          zh: '圖片會用你的顏色，而不是隨機的顏色。',
+        },
+        how: {
+          en: ['Add up to three colours: one main colour, one light tint and one accent.'],
+          zh: ['加入至多三個顏色：一個主色、一個淺色、一個強調色。'],
+        },
+      },
+    ],
+    // The starter asset list (SU-02), the part the page cannot yet check.
+    // Shown as a plain list of good things to gather; none of it is counted.
+    later: [
+      {
+        id: 'style-photos',
+        text: {
+          en: 'Photos that show your place and your past posters: the inside, the front of the shop, posters you liked. Add them as photos with no product chosen, and describe each one.',
+          zh: '能呈現你的場所與過去海報的照片：店內、店面、你滿意的舊海報。加入時不選產品，並為每張寫說明。',
+        },
+      },
+      {
+        id: 'contact-code',
+        text: {
+          en: 'The code or link people use to reach you (a QR code, a chat link). Keep it as a picture file ready for later.',
+          zh: '客人聯絡你的方式（QR 碼或聊天連結）。先存成圖檔備用。',
+        },
+      },
+      {
+        id: 'side-items',
+        text: {
+          en: 'Anything that goes with your products, such as packaging or extras. Photograph it the same way as your products.',
+          zh: '搭配產品的其他東西，例如包裝或附加品。拍法和產品照片一致。',
+        },
+      },
+    ],
+  };
+})(globalThis);

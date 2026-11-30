@@ -119,6 +119,17 @@ h1 { font-size: clamp(1.8rem, 5vw, 2.6rem); margin: 0 0 8px; }
 .edit-grid input, .edit-grid textarea, .edit-grid select { width: 100%; resize: vertical; }
 @media (max-width: 560px) { .edit-grid { grid-template-columns: 1fr; } }
 #pic-comment { width: 100%; resize: vertical; }
+#setup-guide ul, #welcome ol { margin: 6px 0; padding-left: 18px; font-size: 0.85rem; }
+#setup-guide li.done { color: var(--ink-2); }
+#guide-bar { width: 100%; height: 8px; }
+#guide-next { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--coral); border-radius: 8px; font-size: 0.85rem; }
+#guide-next h4 { margin: 0 0 4px; font-size: 0.95rem; }
+#guide-next p { margin: 4px 0; }
+#guide-next ul { margin: 4px 0; padding-left: 18px; }
+#welcome { margin: 16px 0; padding: 16px; background: var(--navy-raised); border: 1px solid var(--navy-line); border-radius: 12px; }
+.home:not([data-stage="empty"]) #welcome { display: none; }
+#welcome h2 { margin: 0 0 8px; font-size: 1.1rem; }
+#welcome p { margin: 0 0 8px; }
 #brand-know ul, #brand-know ol { margin: 6px 0; padding-left: 18px; font-size: 0.85rem; }
 .know-photo { display: grid; gap: 4px; width: 120px; margin: 0; font-size: 0.75rem; }
 .know-photo img { width: 120px; height: 90px; }
