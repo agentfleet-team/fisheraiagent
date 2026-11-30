@@ -17,6 +17,9 @@ const formatEntrySchema = z
     // The layout variant this format draws with (for example 'lower-third').
     layout: z.string().regex(/^[a-z0-9-]{1,40}$/),
     canvas: z.object({ width: z.number().int().min(200).max(4096), height: z.number().int().min(200).max(4096) }).strict(),
+    // The logo box: top-left corner and side in canvas pixels. The page
+    // default is about 12-15% of the canvas width; the entry check below
+    // keeps a data typo from hiding the logo or covering the poster.
     logo: z.object({ x: nonNegative, y: nonNegative, side: positive }).strict(),
     // Safe margins: the text block keeps `margin` off the sides and `bottom`
     // off the lower edge.
@@ -24,6 +27,15 @@ const formatEntrySchema = z
     bottom: nonNegative,
     // The text block may take at most this fraction of the canvas height.
     text_zone: z.number().gt(0).lt(1),
+    // The dark backing code draws behind the text block (lesson 7: the model
+    // is not trusted to leave the area empty). `opacity` is the backing's
+    // strength under the text (0.6 to 1; the minimum keeps light text at
+    // WCAG AA large-text contrast, 3:1, on a white picture) and `feather` the
+    // fraction of the canvas height over which it fades in above the text.
+    backing: z.object({ opacity: z.number().min(0.6).max(1), feather: z.number().min(0).max(0.2) }).strict(),
+    // A layout may omit the body paragraph and show headline, sub, selling
+    // points and the cta only.
+    show_body: z.boolean(),
     // What the picture prompt and the provider request need: the ratio to
     // ask for (must match the canvas) and where the text zone sits.
     picture: z.object({ aspect: z.enum(['4:5', '9:16']), text_area: z.enum(['lower']) }).strict(),
@@ -55,6 +67,10 @@ function loadFormats(): { formats: Record<string, PosterFormat>; defaultId: stri
     const [w, h] = entry.picture.aspect === '4:5' ? [4, 5] : [9, 16];
     if (entry.canvas.width * h !== entry.canvas.height * w) {
       throw new Error(`formats/poster.json: "${id}" canvas does not match picture.aspect ${entry.picture.aspect}`);
+    }
+    const logoShare = entry.logo.side / entry.canvas.width;
+    if (logoShare < 0.05 || logoShare > 0.25) {
+      throw new Error(`formats/poster.json: "${id}" logo side is ${(logoShare * 100).toFixed(1)}% of the canvas width (allowed 5% to 25%)`);
     }
     formats[id] = { id, ...entry };
   }
