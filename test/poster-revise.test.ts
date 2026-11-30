@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { createAuth, createOidcClient } from '../src/auth.js';
 import { imageDims, renderPoster } from '../src/poster/compose.js';
 import { approvedCopyHash, parseImageJobRequest, PROVIDERS, type Provider } from '../src/poster/contract.js';
-import { TEMPLATES } from '../src/poster/templates.js';
+import { activeTemplates, TEMPLATES } from '../src/poster/templates.js';
 import { DEFAULT_FORMAT_ID, FORMAT_IDS, FORMATS } from '../src/poster/formats.js';
 import { ImageJobStore } from '../src/poster/imagejobs.js';
 import { createImageModel } from '../src/poster/imagemodels.js';
@@ -485,7 +485,9 @@ test('config: lists the active templates for the picker with purposes and a zone
   try {
     const body: any = await (await fetch(`${h.base}/v1/config`, { headers: { cookie: h.cookie } })).json();
     assert.deepEqual(body.purposes, ['conversion', 'social', 'brand', 'recruitment', 'notice', 'campaign']);
-    assert.deepEqual(body.templates.map((t: any) => t.id).sort(), ['full-bleed-bottom-band', 'hero-top-band']);
+    // The picker lists exactly the active catalog, whatever its size.
+    assert.deepEqual(body.templates.map((t: any) => t.id).sort(), activeTemplates().map((t) => t.id).sort());
+    for (const required of ['full-bleed-bottom-band', 'hero-top-band']) assert.ok(body.templates.some((t: any) => t.id === required), required);
     const t = body.templates.find((x: any) => x.id === 'hero-top-band');
     assert.equal(t.purpose, 'conversion');
     assert.deepEqual(t.formats.sort(), ['ig-4x5', 'square-1x1', 'story-9x16']);

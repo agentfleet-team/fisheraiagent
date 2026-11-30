@@ -28,7 +28,11 @@ git tags on `main`.
   switch draws a new picture instead of cropping the old one, so it needs
   the provider key. `GET /v1/config` lists `templates` and `purposes`; the
   page gains a template picker (filter by purpose and category, one
-  thumbnail per template).
+  thumbnail per template). Round 2: a field the template lists as optional
+  (for example `sub`) may be absent or empty in an image job and leaves its
+  zone blank with one gap; headline width uses conservative per-letter
+  widths so wide Latin letters stay inside the box; the 1.2 logo box no
+  longer overlaps the product area.
 
 - Poster picture: no text or marks on objects (agentfleet-team/fisheraiagent#168):
   the picture prompt now names the risk (no letters, numbers, stamps,

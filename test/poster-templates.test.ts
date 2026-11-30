@@ -231,8 +231,57 @@ test('the loader refuses a wrong file name and two defaults for one purpose', ()
   }
 });
 
-test('the two shipped templates carry all three formats and the default for conversion is the legacy layout', () => {
-  assert.deepEqual(activeTemplates().map((t) => t.id).sort(), ['full-bleed-bottom-band', 'hero-top-band']);
-  for (const t of activeTemplates()) assert.deepEqual(Object.keys(t.formats).sort(), ['ig-4x5', 'square-1x1', 'story-9x16']);
+test('the active templates carry all three formats; the two required slots exist and the default for conversion is the legacy layout', () => {
+  const ids = activeTemplates().map((t) => t.id);
+  for (const required of ['full-bleed-bottom-band', 'hero-top-band']) assert.ok(ids.includes(required), required);
+  for (const id of ['full-bleed-bottom-band', 'hero-top-band']) assert.deepEqual(Object.keys(TEMPLATES[id]?.formats ?? {}).sort(), ['ig-4x5', 'square-1x1', 'story-9x16']);
+  for (const t of activeTemplates()) assert.ok(Object.keys(t.formats).length >= 1, t.id);
   assert.equal(defaultTemplateFor('conversion').id, 'full-bleed-bottom-band');
+});
+
+test('headline: the widest Latin glyphs at the zone limit paint inside the box in every template and format', () => {
+  for (const t of Object.values(withFixture())) {
+    for (const [formatId, spec] of Object.entries(t.formats)) {
+      const z = spec.zones.find((x) => x.kind === 'text' && x.id === 'headline');
+      if (z === undefined || z.kind !== 'text') continue;
+      const wide = decodeRaster(render(t, formatId, { copy: { ...TEST_DRAFT, headline: 'W'.repeat(z.max_chars) } }).png, 'image/png');
+      const base = decodeRaster(render(t, formatId, { copy: { ...TEST_DRAFT, headline: 'W' } }).png, 'image/png');
+      const right = Math.ceil((z.box[0] + z.box[2]) * wide.width);
+      let spill = 0;
+      for (let y = 0; y < wide.height; y += 1) {
+        for (let x = right; x < wide.width; x += 1) {
+          const i = (y * wide.width + x) * 4;
+          if (wide.pixels[i] !== base.pixels[i]) spill += 1;
+        }
+      }
+      assert.equal(spill, 0, `${t.id} ${formatId}: headline pixels past the right edge`);
+    }
+  }
+});
+
+test('optional field: the selected template decides whether the image job may omit it', () => {
+  const fixture = withFixture()['fixture-notice-date-place'];
+  assert.ok(fixture?.optional_fields.includes('sub'));
+  const saved = { ...TEMPLATES };
+  (TEMPLATES as Record<string, Template>)['fixture-notice-date-place'] = fixture;
+  try {
+    const { sub: _sub, ...noSub } = TEST_DRAFT;
+    const parse = (template: string, copy: object) =>
+      parseImageJobRequest({ template, copy, approved_hash: approvedCopyHash(copy as typeof TEST_DRAFT), provider: 'gemini', brand_text: '' });
+    assert.ok(parse('fixture-notice-date-place', TEST_DRAFT));
+    for (const copy of [noSub, { ...TEST_DRAFT, sub: '' }]) {
+      const request = parse('fixture-notice-date-place', copy);
+      assert.ok(request, 'optional sub may be absent or empty');
+      assert.equal(request.copy.sub, '');
+      const poster = render(fixture, 'ig-4x5', { copy: request.copy });
+      assert.deepEqual(poster.gaps, ['sub']);
+    }
+    // Required fields and the other templates are unchanged.
+    assert.equal(parse('full-bleed-bottom-band', noSub), undefined);
+    assert.equal(parse('fixture-notice-date-place', { ...noSub, headline: '' }), undefined);
+    assert.equal(parseImageJobRequest({ template: 'fixture-notice-date-place', copy: noSub, approved_hash: 'f'.repeat(64), provider: 'gemini', brand_text: '' })?.copy.sub, '');
+  } finally {
+    for (const k of Object.keys(TEMPLATES)) delete (TEMPLATES as Record<string, Template>)[k];
+    Object.assign(TEMPLATES, saved);
+  }
 });

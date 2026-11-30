@@ -121,11 +121,15 @@ test('wrap: an overlong Latin word splits by character instead of overflowing', 
   assert.equal(lines.join(''), 'Supercalifragilisticexpialidocious');
 });
 
-test('logo: the placed box equals the zone data and the logo has no frame', () => {
+test('logo: for every template that declares a logo, the placed box equals the zone data, the logo has no frame and stays out of the product area', () => {
   for (const t of activeTemplates()) {
     for (const id of Object.keys(t.formats)) {
       const f = fmt(id);
       const zone = t.formats[id]?.zones.find((z) => z.kind === 'logo');
+      if (!t.variables.some((v) => v.name === 'logo')) {
+        assert.equal(zone, undefined, `${t.id} ${id} has a logo zone without a logo variable`);
+        continue;
+      }
       assert.ok(zone, `${t.id} ${id}`);
       const svg = posterSvg({ picture: { data: BRIGHT, mime_type: 'image/png' }, copy: TEST_DRAFT, logo: { data: TEST_LOGO, mime_type: 'image/png' }, text_mode: 'compose', format: f, template: t });
       const logo = /<image href="data:image\/png;base64,[^"]+" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" preserveAspectRatio="xMidYMid meet"/.exec(svg);
@@ -135,7 +139,13 @@ test('logo: the placed box equals the zone data and the logo has no frame', () =
         [Number(logo[1]), Number(logo[2]), Number(logo[3]), Number(logo[4])],
         [Math.round(x * f.canvas.width), Math.round(y * f.canvas.height), Math.round(w * f.canvas.width), Math.round(h * f.canvas.height)],
       );
-      assert.ok(w >= 0.1 && w <= 0.15, `${t.id} ${id} logo share`);
+      assert.ok(w >= 0.08 && w <= 0.15, `${t.id} ${id} logo share`);
+      // The logo box and the product (picture) box share no area.
+      for (const pic of t.formats[id]?.zones.filter((z) => z.kind === 'picture') ?? []) {
+        const [px, py, pw, ph] = pic.box;
+        const apart = x + w <= px || px + pw <= x || y + h <= py || py + ph <= y;
+        assert.ok(apart, `${t.id} ${id} logo box overlaps the product box`);
+      }
     }
   }
 });

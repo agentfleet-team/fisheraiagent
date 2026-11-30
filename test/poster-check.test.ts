@@ -18,7 +18,7 @@ import {
   parseJudgement,
   photoRoles,
 } from '../src/poster/imagecheck.js';
-import { LEGACY_TEMPLATE_ID, TEMPLATES } from '../src/poster/templates.js';
+import { activeTemplates, LEGACY_TEMPLATE_ID, TEMPLATES } from '../src/poster/templates.js';
 import { buildImagePrompt } from '../src/poster/imageprompt.js';
 import { createImageModel } from '../src/poster/imagemodels.js';
 import { createPosterService } from '../src/poster/service.js';
@@ -161,9 +161,11 @@ test('parseJudgement keeps the typed result per asked product and refuses other 
 
 test('the picture prompt names the no-marks risk in both text modes (#168)', () => {
   const format = FORMATS[DEFAULT_FORMAT_ID];
-  for (const textMode of ['compose', 'model'] as const) {
-    const prompt = buildImagePrompt({ request: baseRequest(), format, textMode, hasPrevious: false, photoCount: 0 });
-    assert.match(prompt, /letters, numbers, stamps, embossing, engraving, labels or brand marks on any object, including food and packaging/i, textMode);
+  for (const template of activeTemplates()) {
+    for (const textMode of ['compose', 'model'] as const) {
+      const prompt = buildImagePrompt({ request: baseRequest(), format, template, textMode, hasPrevious: false, photoCount: 0 });
+      assert.match(prompt, /letters, numbers, stamps, embossing, engraving, labels or brand marks on any object, including food and packaging/i, `${template.id} ${textMode}`);
+    }
   }
   // Negative control: a prompt without the sentence fails the same match.
   assert.doesNotMatch('No text, letters, numbers, logos or watermarks.', /stamps, embossing/);

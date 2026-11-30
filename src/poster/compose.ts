@@ -90,14 +90,20 @@ export function imageDims(data: Buffer): { width: number; height: number } {
 const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-// Approximate advance width: CJK and fullwidth codepoints take ~1em, a space
-// ~0.3em, other Latin ~0.55em of Noto Sans TC. Overestimates are safe — they
-// wrap earlier, never overflow the box.
+// Conservative advance width in em of Noto Sans TC: CJK and fullwidth
+// codepoints take 1 em, a space 0.32 em; Latin is sized by class so the
+// widest letters (W, M) are never underestimated. Overestimates are safe:
+// they wrap earlier and never paint past the box.
+const WIDE_LATIN = new Set('WMm@');
+const MID_WIDE_LATIN = new Set('wOQGDHNUABCRSVXYZKP&%');
 const charWidth = (ch: string, size: number): number => {
   const cp = ch.codePointAt(0) ?? 0;
   if (cp >= 0x1100) return size;
   if (ch === ' ') return size * 0.32;
-  return size * 0.55;
+  if (ch >= '0' && ch <= '9') return size * 0.55;
+  if (WIDE_LATIN.has(ch)) return size * 1.0;
+  if (MID_WIDE_LATIN.has(ch)) return size * 0.85;
+  return size * 0.62;
 };
 
 const textWidth = (text: string, size: number): number => {
