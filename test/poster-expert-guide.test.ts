@@ -118,6 +118,17 @@ test('IM-11: placements are data, safe areas are fractions marked roughly, text 
   assert.equal(FORMATS['line-landscape']?.fit, 'crop');
 });
 
+// IM-11 round 3: a stale recommended size in the placements table is refused
+// for the format that is that row's canvas; the ordinary square is untouched.
+test('IM-11: a changed recommended size is refused for the tied format and not for the ordinary square', () => {
+  assert.doesNotThrow(() => checkPlacements(FORMATS, EXPERT_GUIDE.placements), 'negative control: the shipped table agrees');
+  const dir = fixtureGuide((d) => rewrite(d, '2-27', (b) => b.replace('720x720 recommended', '800x800 recommended')));
+  const guide = loadExpertGuide(dir);
+  assert.ok(guide.placements.some((p) => p.pixels.includes('800x800 recommended')), 'the fixture reached the loaded table');
+  assert.throws(() => checkPlacements(FORMATS, guide.placements), /gbp-square.*800x800/);
+  assert.doesNotThrow(() => checkPlacements({ 'square-1x1': FORMATS['square-1x1']! }, guide.placements), 'the ordinary square keeps its canvas');
+});
+
 // --- IM-12: the three-tier hierarchy --------------------------------------
 
 test('IM-12: a product hierarchy puts the hero line in the prompt', () => {
@@ -298,12 +309,12 @@ test('IM-08: the share hedge and the negative clause come from the section; the 
   // A source fixture swapping the hedge reaches the prompt.
   const dir = fixtureGuide((d) => rewrite(d, '2-24', (b) => b.replace("'about two thirds'", "'roughly two thirds'")));
   assert.ok(promptWith(loadExpertGuide(dir), 'xai').includes('fills roughly 40 percent'), 'the hedge reached the prompt');
-  // The corpus negative clause is in the OpenAI compose constraints only —
-  // restraint in negatives: never in model mode, never in Gemini or xAI model.
-  const openai = prompt('openai');
-  assert.ok(openai.includes(`Ignore all text, brand and watermark`), 'the corpus negative clause');
-  assert.ok(!prompt('openai', {}, 'ig-4x5').includes('ignore all text, brand and watermark') || true);
+  // The corpus negative clause applies only to what the guide's own negative
+  // list leaves uncovered; the shipped list covers it, so no second exclusion
+  // reaches an ordinary prompt (the job-level check is in the picture-guide test).
+  assert.ok(!prompt('openai').includes('Ignore all text, brand and watermark'), 'covered by the negative list: one exclusion');
   assert.ok(!prompt('gemini').includes('Ignore all text'), 'gemini does not carry it');
+  assert.ok(!prompt('xai').includes('Ignore all text'), 'xAI states surfaces positively');
   // Light specs satisfy direction + quality + a named edge or surface effect.
   for (const t of activeTemplates()) for (const p of [t.picture, ...(t.picture.per_format === undefined ? [] : Object.values(t.picture.per_format))]) {
     if (p?.light !== undefined) assert.ok(lightSpecOk(p.light), `${t.id}: ${p.light}`);
@@ -372,12 +383,77 @@ test('IM-12: the generated wording drives the prompt line and the judge question
   assert.ok(judge.includes('is the cup body the front-most item, with the handle behind it or to the side'), 'the judge asks the loaded question');
 });
 
+// IM-12 round 3: one consumer fills the loaded question; a source marker
+// reaches all three renderers and the judge through it.
+test('IM-12: a source marker in the judge question reaches every renderer and the judge through one consumer', () => {
+  const src = (f: string): string => readFileSync(fileURLToPath(new URL(`../src/poster/${f}`, import.meta.url)), 'utf8');
+  const users = ['imageprompt.ts', 'imagecheck.ts', 'imagejobs.ts', 'compose.ts', 'templates.ts'].filter((f) => src(f).includes('hierarchy.judgeQuestion'));
+  assert.deepEqual(users, [], 'only the shared consumer reads the loaded value');
+  assert.equal(src('expertguide.ts').split('hierarchy.judgeQuestion').length - 1, 1, 'one consumer fills it');
+  const dir = fixtureGuide((d) => rewrite(d, '2-28', (b) => b.replace('front-most [item]', 'closest [item]')));
+  const guide = loadExpertGuide(dir);
+  const over = { brand_profile: { products: [{ name: 'cup', contents: ['body'], hierarchy: { hero: 'the cup body', secondary: ['the handle'], accent: ['the label'] } }] } };
+  for (const provider of PROVIDERS) {
+    const text = promptWith(guide, provider, over);
+    assert.ok(text.includes('the cup body is the closest item, with the handle behind it or to the side'), provider);
+    assert.ok(!text.includes('front-most'), `${provider}: the old wording is gone`);
+  }
+  const judge = buildJudgePrompt([], 'compose', 0, { hero: 'the cup body', secondary: ['the handle'] }, guide);
+  assert.ok(judge.includes('is the cup body the closest item'), 'the judge asks the changed question');
+  // Negative control: the shipped guide still says front-most in both.
+  assert.ok(promptWith(EXPERT_GUIDE, 'openai', over).includes('front-most'));
+});
+
 // IM-17 (item 9): the menu axes and their order come from the generated
 // section; a changed order changes the menu.
 test('IM-17: the section governs the menu axes and their order', () => {
   assert.deepEqual(EXPERT_GUIDE.menuAxes, ['light', 'composition preset', 'mood']);
   const dir = fixtureGuide((d) => rewrite(d, '2-32', (b) => b.replace('{light, composition preset, mood}', '{mood, light, composition preset}')));
   assert.deepEqual(loadExpertGuide(dir).menuAxes, ['mood', 'light', 'composition preset'], 'the section order is the menu order');
+});
+
+// Rule 41 round 3: the full rendered prompts, not only the preset data, carry
+// no food or private-client word for a neutral ceramic fixture, while the
+// object-mark restriction stays.
+test('rule 41: full fresh and edit prompts of every provider stay industry-neutral and keep the object-mark rule', () => {
+  const MARKERS = /food|dish|meal|cuisine|appetiz|delicious|tasty|restaurant|menu|hotpot|bakery|coffee/i;
+  const neutral = { brief: 'A ceramic cup on a wooden table, warm morning light.', brand_text: 'A small ceramic studio' };
+  const roles = [{ product: 'ceramic cup', contents: ['one blue cup'], role: 'product' as const }];
+  let scanned = 0;
+  for (const template of activeTemplates()) {
+    for (const fmt of ['ig-4x5', 'story-9x16']) {
+      for (const provider of PROVIDERS) {
+        for (const textMode of ['compose', 'model'] as const) {
+          for (const hasPrevious of [false, true]) {
+            const text = buildImagePrompt({
+              request: request(neutral) as never,
+              provider,
+              format: FORMATS[fmt]!,
+              template: template as never,
+              textMode,
+              hasPrevious,
+              photoCount: 1,
+              photoRoles: roles,
+              ...(hasPrevious ? { comment: 'make the light warmer' } : {}),
+            });
+            scanned += 1;
+            assert.ok(!MARKERS.test(text), `${template.id} ${fmt} ${provider} ${textMode} ${hasPrevious}: ${MARKERS.exec(text)?.[0]}`);
+            assert.ok(/every product and its packaging|plain, unmarked surfaces|plain surfaces|unmarked/i.test(text), `${provider}: the object-mark restriction stays`);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(scanned >= 48);
+  // Every stored and filled preset passes the same scan.
+  const fills = { product: 'the ceramic cup', category: 'product', subject: 'the ceramic cup' };
+  for (const preset of [...EXPERT_GUIDE.moods, ...EXPERT_GUIDE.compositions]) {
+    assert.ok(!MARKERS.test(preset.instruction), `${preset.id}: stored`);
+    assert.ok(!MARKERS.test(fillInstruction(preset.instruction, fills)), `${preset.id}: filled`);
+  }
+  // Negative control: the scan catches a seeded marker and the old wording.
+  assert.ok(MARKERS.test('including food and packaging'));
+  assert.ok(MARKERS.test('Our Dish menu'));
 });
 
 // Rule 41 (item 11): industry-neutral preset data at load — the stored

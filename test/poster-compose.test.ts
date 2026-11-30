@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Resvg } from '@resvg/resvg-js';
+import { EXPERT_GUIDE, loadExpertGuide } from '../src/poster/expertguide.js';
 import { decodeRaster, posterSvg, renderPoster, wrapText } from '../src/poster/compose.js';
 import { getFormat, type PosterFormat } from '../src/poster/formats.js';
 import { activeTemplates, LEGACY_TEMPLATE_ID, parseTemplate, TEMPLATES, type Template } from '../src/poster/templates.js';
@@ -258,4 +263,26 @@ test('IM-13: a three-colour brand yields the selected dominant tint and exactly 
   const svg2 = posterSvg({ ...input, template: parseTemplate(withDominant(LEGACY, 'brand.secondary')) });
   assert.ok(svg2.includes('#362c1c'), 'the secondary-derived backing');
   assert.ok(svg2.includes('fill="#538cc6"'), 'the accent follows the next colour');
+});
+
+// --- IM-09: the layout teardown's accent rule is the one the template check reads
+
+test('IM-09: the section 2.25 accent rule gates chip zones, and a drift from section 2.29 is refused at load', () => {
+  // The loaded rule is what the template check reads: a chip on the CTA passes.
+  assert.deepEqual([...EXPERT_GUIDE.layout.accentUses].sort(), [...EXPERT_GUIDE.leadColour.accentVars].sort());
+  assert.ok(EXPERT_GUIDE.layout.accentUses.includes('cta'));
+  assert.ok(TEMPLATES[LEGACY_TEMPLATE_ID]?.formats['ig-4x5']?.zones.some((z: any) => z.kind === 'text' && z.style === 'chip' && z.var === 'cta'), 'the control: an existing CTA chip');
+  // A scratch guide with section 2.25 narrowed to the keyword alone no longer agrees.
+  const dir = mkdtempSync(join(tmpdir(), 'expert-guide-'));
+  try {
+    cpSync(fileURLToPath(new URL('../guides/expert/', import.meta.url)), dir, { recursive: true });
+    assert.ok(loadExpertGuide(dir), 'negative control: the unchanged copy loads');
+    const path = join(dir, 'section-2-25.md');
+    const body = readFileSync(path, 'utf8');
+    assert.ok(body.includes('keyword, the button and the offer'));
+    writeFileSync(path, body.replace('keyword, the button and the offer', 'keyword'));
+    assert.throws(() => loadExpertGuide(dir), /disagree on where the accent is spent/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

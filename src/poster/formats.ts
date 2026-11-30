@@ -34,6 +34,9 @@ const formatEntrySchema = z
     // covers the canvas and crops the overflow (a placement that is itself a
     // crop, e.g. 2500x1686 from a 3:2 picture).
     fit: z.enum(['crop']).optional(),
+    // The placements row (section 2.27) this format is the canvas of. When the
+    // row names a recommended size, the canvas must be that size.
+    placement: z.string().min(1).max(80).optional(),
   })
   .strict();
 
@@ -51,6 +54,7 @@ export interface PosterFormat {
   picture: { aspect: PosterAspect };
   safe_area?: { top: number; bottom: number; side: number; roughly: true };
   fit?: 'crop';
+  placement?: string;
 }
 
 const FORMATS_PATH = fileURLToPath(new URL('../../formats/poster.json', import.meta.url));
@@ -73,6 +77,7 @@ function loadFormats(): { formats: Record<string, PosterFormat>; defaultId: stri
       picture: { aspect: entry.aspect },
       ...(entry.safe_area === undefined ? {} : { safe_area: entry.safe_area }),
       ...(entry.fit === undefined ? {} : { fit: entry.fit }),
+      ...(entry.placement === undefined ? {} : { placement: entry.placement }),
     };
   }
   checkPlacements(formats);
@@ -99,6 +104,18 @@ export function checkPlacements(formats: Readonly<Record<string, PosterFormat>>,
         row.pixels.includes(pixels),
     );
     if (matches.length === 0) at(`no placements row covers ratio ${ratio} or ${pixels}`);
+    // A format tied to a named row follows that row's recommended size: the
+    // generic ratio match would otherwise accept a stale canvas.
+    if (format.placement !== undefined) {
+      const named = rows.filter((row) => row.placement.toLowerCase().includes(format.placement?.toLowerCase() ?? ''));
+      if (named.length === 0) at(`no placements row is named "${format.placement}"`);
+      for (const row of named) {
+        const size = /(\d+)x(\d+) recommended/i.exec(row.pixels);
+        if (size !== null && `${size[1]}x${size[2]}` !== pixels) {
+          at(`canvas ${pixels} is not the "${row.placement}" row's recommended ${size[1]}x${size[2]}`);
+        }
+      }
+    }
     for (const row of matches) {
       const safe = /roughly (\d+)% of the top, (\d+)% of the bottom, and (\d+)% of each side/i.exec(row.other);
       if (safe === null) continue;

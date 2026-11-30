@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { Resvg, type ResvgRenderOptions } from '@resvg/resvg-js';
 import type { CopyDraft, ImageMime, TextMode } from './contract.js';
 import { PosterError } from './errors.js';
-import { EXPERT_GUIDE } from './expertguide.js';
+import { selectLeadColours } from './leadcolour.js';
 import type { PosterFormat } from './formats.js';
 import { backingPaint, type Backing, type Box, type LogoCorner, type TextZone, type Template } from './templates.js';
 
@@ -263,27 +263,18 @@ function hslToHex({ h, s, l }: { h: number; s: number; l: number }): string {
   return `#${to(r1)}${to(g1)}${to(b1)}`;
 }
 
-const DOMINANT_SLOT: Record<string, number> = { 'brand.primary': 0, 'brand.secondary': 1, 'brand.third': 2 };
-
 function paintOf(input: ComposeInput): Paint {
   const fallback: Paint = { backing: BACKING, text: TEXT_FILL, accent: CTA_FILL, chipText: BACKING };
-  const colours = input.colours ?? [];
-  if (colours.length === 0) return fallback;
-  const slot = DOMINANT_SLOT[input.template.picture.dominant ?? 'brand.primary'] ?? 0;
-  const lead = hexToHsl(colours[slot] ?? colours[0] ?? '');
-  if (lead === undefined) return fallback;
+  const picked = selectLeadColours(input.colours ?? [], input.template.picture.dominant);
+  const lead = picked === undefined ? undefined : hexToHsl(picked.lead);
+  if (picked === undefined || lead === undefined) return fallback;
   // The backing is the lead's dark tint; dark enough for the light text.
   const backing = hslToHex({ h: lead.h, s: clamp(lead.s * 0.55, 0, 0.65), l: 0.16 });
   // The accent is the member's own accent when the list carries one, else the
-  // lead's complement; kept light so dark type reads on it. The loaded
-  // dominant rule's limit (one complementary or contrast accent) bounds the
-  // candidate list.
-  const own = colours
-    .filter((_c, i) => i !== slot)
-    .slice(0, EXPERT_GUIDE.leadColour.accentLimit)
-    .find((c) => hexToHsl(c) !== undefined);
-  const accentHsl = own === undefined ? { h: lead.h + 180, s: 0.62, l: 0.6 } : { ...hexToHsl(own), l: clamp((hexToHsl(own) ?? { l: 0.6 }).l, 0.55, 0.68) };
-  const accent = hslToHex({ h: accentHsl.h ?? 0, s: accentHsl.s ?? 0.6, l: accentHsl.l ?? 0.6 });
+  // lead's complement; kept light so dark type reads on it.
+  const own = picked.accent === undefined ? undefined : hexToHsl(picked.accent);
+  const accentHsl = own === undefined ? { h: lead.h + 180, s: 0.62, l: 0.6 } : { ...own, l: clamp(own.l, 0.55, 0.68) };
+  const accent = hslToHex({ h: accentHsl.h, s: accentHsl.s, l: accentHsl.l });
   return { backing, text: TEXT_FILL, accent, chipText: backing };
 }
 
@@ -294,6 +285,12 @@ export interface ComposeInput {
   // Tenant text values for template variables that are not copy fields
   // (for example a price). A variable with no value keeps its zone reserved.
   values?: Readonly<Record<string, string>>;
+  // Approved exact brand-critical lines the model never draws (IM-07: prices,
+  // contact details, legal copy). Code draws them in the code layer in every
+  // text mode.
+  overlay?: readonly string[];
+  // The approved QR image: code places its pixels, the model never sees it.
+  qr?: { data: Buffer; mime_type: ImageMime };
   text_mode: TextMode;
   format: PosterFormat;
   template: Template;
@@ -444,6 +441,7 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
   });
   const composing = input.text_mode === 'compose';
   const paint = paintOf(input);
+  let qrDrawn = false;
   const missing = (name: string): void => {
     if (!gaps.includes(name)) gaps.push(name);
   };
@@ -478,9 +476,12 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
         `<image href="data:${input.logo.mime_type};base64,${input.logo.data.toString('base64')}" x="${Math.round(x * W)}" y="${Math.round(y * H)}" width="${Math.round(w * W)}" height="${Math.round(h * H)}" preserveAspectRatio="xMidYMid meet"/>`,
       );
     } else if (zone.kind === 'image') {
-      // Image zones (a QR code, a menu photo) are reserved; no tenant image
-      // source is wired yet, so the gap is listed.
-      missing(zone.var);
+      // A QR zone takes the approved QR image; any other image zone (a menu
+      // photo) has no tenant image source yet, so the gap is listed.
+      if (zone.var === 'qr' && input.qr !== undefined) {
+        parts.push(...qrSvg(input.qr, zone.box[0] * W, zone.box[1] * H, zone.box[2] * W, zone.box[3] * H));
+        qrDrawn = true;
+      } else missing(zone.var);
     } else if (zone.kind === 'text' && (composing || sourceOf(zone.var) === 'tenant')) {
       const repeatMax = input.template.variables.find((v) => v.name === zone.var)?.repeat?.max;
       const rows = rowsFor(zone, input, repeatMax, flags);
@@ -513,8 +514,64 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
       });
     }
   }
+  parts.push(...overlayLayer(input, W, H, paint, qrDrawn, flags));
   parts.push('</svg>');
   return { svg: parts.join(''), gaps, flags };
+}
+
+// The QR image on its white quiet zone, pixels untouched.
+function qrSvg(qr: { data: Buffer; mime_type: ImageMime }, x: number, y: number, w: number, h: number): string[] {
+  const side = Math.min(w, h);
+  const pad = side * 0.06;
+  const qx = x + (w - side) / 2;
+  const qy = y + (h - side) / 2;
+  return [
+    `<rect x="${num(qx)}" y="${num(qy)}" width="${num(side)}" height="${num(side)}" fill="#ffffff"/>`,
+    `<image href="data:${qr.mime_type};base64,${qr.data.toString('base64')}" x="${num(qx + pad)}" y="${num(qy + pad)}" width="${num(side - 2 * pad)}" height="${num(side - 2 * pad)}" preserveAspectRatio="xMidYMid meet" image-rendering="pixelated"/>`,
+  ];
+}
+
+// The code layer for approved exact lines and the QR image when no template
+// zone carries them (IM-07): a strip along the bottom edge, inside the safe
+// margin, with the QR in the bottom-right corner.
+function overlayLayer(input: ComposeInput, W: number, H: number, paint: Paint, qrDrawn: boolean, flags: string[]): string[] {
+  const out: string[] = [];
+  const margin = Math.round(Math.min(W, H) * 0.04);
+  let right = W - margin;
+  if (input.qr !== undefined && !qrDrawn) {
+    const side = Math.round(Math.min(W, H) * 0.16);
+    out.push(...qrSvg(input.qr, W - margin - side, H - margin - side, side, side));
+    right = W - margin - side - margin;
+  }
+  const rows = (input.overlay ?? []).map((l) => l.trim()).filter((l) => l !== '');
+  if (rows.length === 0) return out;
+  const boxW = right - margin;
+  const size = Math.max(14, Math.round(Math.min(W, H) * 0.028));
+  const zone: TextZone = {
+    id: 'overlay',
+    kind: 'text',
+    box: [margin / W, 0.8, boxW / W, 0.2 - margin / H],
+    var: 'overlay',
+    max_chars: 2000,
+    size_pt: size,
+    min_pt: 12,
+    weight: 400,
+    line_height: 1.35,
+    style: 'plain',
+    backing: null,
+  };
+  const placed = fitRows(rows, zone, boxW, 0.2 * H - margin);
+  if (placed.cut) flags.push('cut:overlay');
+  const lineH = placed.size * zone.line_height;
+  const top = H - margin - placed.lines.length * lineH;
+  out.unshift(`<rect x="0" y="${num(top - margin / 2)}" width="${num(W)}" height="${num(H - top + margin / 2)}" fill="${paint.backing}" fill-opacity="0.72"/>`);
+  placed.lines.forEach((line, i) => {
+    const base = top + i * lineH + (lineH - placed.size) / 2 + placed.size * 0.88;
+    out.push(
+      `<text x="${num(margin)}" y="${num(base)}" font-family="Noto Sans TC" font-weight="400" font-size="${placed.size}" fill="${paint.text}">${esc(line)}</text>`,
+    );
+  });
+  return out;
 }
 
 // A corner's logo box: the zone's box mirrored to that corner, same size.

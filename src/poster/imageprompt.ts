@@ -1,6 +1,7 @@
 import type { CopyDraft, ImageJobRequest, Provider } from './contract.js';
 import { PosterError } from './errors.js';
-import { EXPERT_GUIDE, MOOD_FOR_PURPOSE, fillInstruction, type ExpertGuide } from './expertguide.js';
+import { selectLeadColours } from './leadcolour.js';
+import { EXPERT_GUIDE, MOOD_FOR_PURPOSE, fillInstruction, hierarchyQuestion, type ExpertGuide } from './expertguide.js';
 import type { PosterFormat } from './formats.js';
 import type { PhotoRole } from './imagecheck.js';
 import { PICTURE_GUIDE, type PictureGuide } from './pictureguide.js';
@@ -91,6 +92,8 @@ interface Scene {
   light: string;
   // Brand colours as #rrggbb, main colour first; empty when the profile has none.
   palette: string[];
+  // The template's dominant colour slot.
+  dominant: string | undefined;
   expert: ExpertGuide;
   // The composition preset's filled instruction (IM-03), when the template
   // names one; and the purpose's mood preset (IM-04).
@@ -265,6 +268,7 @@ function sceneOf(input: ImagePromptInput, guide: PictureGuide): Scene {
     emptyShare: pct(pic.empty_area.share),
     light: pic.light ?? guide.realism.light_fallback,
     palette: request.brand_profile?.colours ?? [],
+    dominant: template.picture.dominant,
     expert,
     composition: compositionPreset === undefined ? undefined : fillInstruction(compositionPreset.instruction, fills),
     mood: fillInstruction(moodPreset.instruction, fills),
@@ -277,9 +281,7 @@ function sceneOf(input: ImagePromptInput, guide: PictureGuide): Scene {
     hierarchy:
       hier === undefined
         ? undefined
-        : `${hierarchyStatement(
-            fillInstruction(expert.hierarchy.judgeQuestion, { hero: hero.replace(/^the /i, ''), 'the hero': hero, item: 'item', secondary }),
-          )}, and ${accents} ${expert.hierarchy.accentsTail}`,
+        : `${hierarchyStatement(hierarchyQuestion(expert, hero, hier.secondary ?? []))}, and ${accents} ${expert.hierarchy.accentsTail}`,
     styleTail: expert.reference.styleTail,
     productRefs,
     noProduct,
@@ -306,8 +308,12 @@ const lit = (s: Scene): string => `Lit by ${lowerFirst(bare(s.light))}.`;
 // One main colour with its tints plus at most one accent (the lead-colour
 // rule): the colours the member's profile names, read from the scene only.
 function paletteClause(s: Scene): string | undefined {
-  const [main, accent] = s.palette;
-  if (main === undefined) return undefined;
+  // The colours the poster will carry: the template's dominant colour leads
+  // and the compositor's one permitted accent follows (IM-13).
+  const picked = selectLeadColours(s.palette, s.dominant);
+  if (picked === undefined) return undefined;
+  const main = picked.lead;
+  const accent = picked.accent;
   const { lead, tints, accent: accentLead } = s.guide.palette;
   return `${lead} ${main} ${tints}${accent === undefined ? '' : ` ${accentLead} ${accent}`}`;
 }
@@ -413,10 +419,19 @@ function renderOpenai(s: Scene): string {
   // surface stays plain. The negative list, the corpus's negative clause and
   // the language rule close it (compose mode only: the model draws the type
   // in model mode, so an "ignore all text" clause cannot appear there).
-  const noText =
-    s.textMode === 'compose'
-      ? `${upperFirst(marks.negatives.join(', '))}, ${marks.english_clause}. ${upperFirst(s.expert.corpus.negativeClause)}.`
-      : `${upperFirst(marks.negatives.join(', '))}, ${marks.english_clause}.`;
+  // One exclusion per thing, never two: the corpus clause ("ignore all text,
+  // brand and watermark") applies only to a thing the guide's own negative
+  // list leaves uncovered, so a list that already says no extra text, no
+  // watermark and no logo is the single exclusion.
+  const listText = marks.negatives.join(' ').toLowerCase();
+  const clauseThings = s.expert.corpus.negativeClause
+    .toLowerCase()
+    .replace(/^ignore all /, '')
+    .split(/,\s*|\s+and\s+/)
+    .filter((t) => t !== '');
+  const uncovered = clauseThings.filter((t) => !listText.includes(t) && !(t === 'brand' && listText.includes('logo')));
+  const clause = s.textMode === 'compose' && uncovered.length > 0 ? ` ${upperFirst(s.expert.corpus.negativeClause)}.` : '';
+  const noText = `${upperFirst(marks.negatives.join(', '))}, ${marks.english_clause}.${clause}`;
   const surfaces = s.productRefs ? `${marks.product_label} ${marks.no_object_marks_with_label}` : marks.no_object_marks;
   const constraints = [
     s.textMode === 'compose' ? noText : `${noText} The only type is the exact copy rendered below.`,
@@ -633,7 +648,6 @@ function renderXaiWith(s: Scene, dropped: ReadonlySet<XaiSlot>): string {
       `${keep}.`,
       `${upperFirst([...sources, ...disclosure, ...priority].filter((c) => c !== '').join('; '))}.`,
       `${upperFirst(lowerFirst(marksPositive))}.`,
-      `${upperFirst(s.expert.corpus.negativeClause)}.`,
     ].join(' ');
   }
   const colour = paletteClause(s);
@@ -681,7 +695,6 @@ function renderXaiWith(s: Scene, dropped: ReadonlySet<XaiSlot>): string {
     look,
     `${lightCore}.`,
     `${composition(s)}${s.composition === undefined ? '' : `, ${lowerFirst(bare(s.composition))}`}${s.hierarchy === undefined ? '' : `, ${lowerFirst(bare(s.hierarchy))}`}, and the ${s.emptyPosition} ${s.emptyShare} percent of the frame is a smooth, evenly toned, softly out-of-focus backdrop.`,
-    `${upperFirst(s.expert.corpus.negativeClause)}.`,
   ].join(' ');
 }
 

@@ -277,9 +277,9 @@ function check(t: Template): void {
       if (v === undefined) at(`zone "${z.id}" reads undeclared variable "${z.var}"`);
       if (z.kind === 'text') {
         if (z.min_pt > z.size_pt) at(`zone "${z.id}" min_pt is above size_pt`);
-        // A chip draws the accent colour; the lead-colour rule names where
-        // the accent may be spent (price, keyword, CTA).
-        if (z.style === 'chip' && !EXPERT_GUIDE.leadColour.accentVars.includes(z.var)) {
+        // A chip draws the accent colour; the layout teardown's palette rule
+        // names where the accent may be spent (keyword, button, offer).
+        if (z.style === 'chip' && !EXPERT_GUIDE.layout.accentUses.includes(z.var)) {
           at(`chip zone "${z.id}" spends the accent on "${z.var}", which the accent-spend rule does not allow`);
         }
         if (overlaps(z.box, picture.box)) at(`text zone "${z.id}" overlaps the picture box`);

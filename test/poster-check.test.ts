@@ -191,7 +191,7 @@ test('the picture prompt names the no-marks risk in both text modes (#168)', () 
         // OpenAI names the risk as a negative; Gemini and xAI say the same in positive words.
         const named =
           provider === 'openai'
-            ? /letters, numbers, stamps, embossing, engraving, labels or brand marks on any object, including food and packaging/i
+            ? /letters, numbers, stamps, embossing, engraving, labels or brand marks on any object, including every product and its packaging/i
             : provider === 'gemini'
               ? /plain, unmarked surfaces, with no lettering, stamp or engraving anywhere/i
               : /plain, unmarked surfaces/i;

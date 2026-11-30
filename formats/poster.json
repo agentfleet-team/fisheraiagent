@@ -37,7 +37,8 @@
         "width": 720,
         "height": 720
       },
-      "aspect": "1:1"
+      "aspect": "1:1",
+      "placement": "Google Business Profile photo"
     },
     "line-landscape": {
       "label": "Landscape canvas (3:2 picture, cropped)",

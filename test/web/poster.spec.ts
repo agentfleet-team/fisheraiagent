@@ -564,6 +564,36 @@ test('an approved copy becomes a poster the member can download', async () => {
   await context.close();
 });
 
+test('a style-only photo set shows the missing-product note as plain words (IM-05)', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  await page.click('#settings-btn');
+  await page.fill('#brand-input', BRAND);
+  await page.fill('#key-openai', KEY);
+  await page.setInputFiles('#photos-input', { name: 'mood.png', mimeType: 'image/png', buffer: TEST_PICTURE });
+  await page.waitForSelector('#photos-preview .photo-cell select');
+  await page.selectOption('#photos-preview .photo-cell select >> nth=1', 'style');
+  await page.click('#save-settings');
+  await page.click('#close-drawer');
+  await page.selectOption('#provider-select', 'openai');
+  setTexts(GOOD);
+  await page.fill('#brief-input', 'Poster for the autumn mug launch.');
+  await page.click('#submit-btn');
+  await page.waitForSelector('#result:not([hidden])');
+  await page.locator('#versions .version-card').nth(0).locator('.v-approve').click();
+  await page.waitForSelector('#final:not([hidden])');
+  await page.click('#image-btn');
+  await page.waitForSelector('#poster:not([hidden])', { timeout: 20_000 });
+  const note = (await page.textContent('#poster-gaps')) ?? '';
+  assert.match(note, /only style photos were added/);
+  assert.doesNotMatch(note, /product_|PRODUCT|_/);
+  await context.close();
+});
+
 test('a poster version can be recomposed, picture-revised and adopted', async () => {
   oidc.email = 'alice@example.com';
   const context = await browser.newContext({ locale: 'en-US', acceptDownloads: true });

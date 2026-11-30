@@ -66,6 +66,8 @@ export interface ExpertGuide {
     generateFirst: string;
     threeThings: string;
     palette: string;
+    // Template variables the accent may be spent on, from the palette rule.
+    accentUses: string[];
     gradient: string;
     failureModes: string;
     hierarchyFirst: string;
@@ -261,6 +263,26 @@ export function loadExpertGuide(dir: string = EXPERT_DIR): ExpertGuide {
     .filter((s) => s !== '');
   if (accentVars === undefined || accentVars.length === 0) throw new Error(`${f29}: the accent-spend list is missing`);
 
+  // The layout teardown's palette rule (section 2.25) names where the accent
+  // may be spent in layout words; the lead-colour rule (section 2.29) names
+  // the same places as template variables. Both must say the same thing, and
+  // the template check reads the section 2.25 result (IM-09).
+  const LAYOUT_WORD: Readonly<Record<string, string>> = { keyword: 'keyword', button: 'cta', offer: 'price' };
+  const paletteRule = rule(b25, 'Palette is taken', f25);
+  const layoutUses = /accent spent only on ([a-z, ]+)/i.exec(paletteRule)?.[1]
+    ?.split(/,\s*|\s+and\s+/)
+    .map((w) => w.trim().toLowerCase().replace(/^the /, ''))
+    .filter((w) => w !== '');
+  if (layoutUses === undefined || layoutUses.length === 0) throw new Error(`${f25}: the accent-spend list is missing`);
+  const accentUses = layoutUses.map((w) => {
+    const v = LAYOUT_WORD[w];
+    if (v === undefined) throw new Error(`${f25}: unknown accent use "${w}"`);
+    return v;
+  });
+  if (accentUses.length !== accentVars.length || accentUses.some((v) => !accentVars.includes(v))) {
+    throw new Error(`${f25} and ${f29} disagree on where the accent is spent (${accentUses.join(', ')} against ${accentVars.join(', ')})`);
+  }
+
   const c32 = read('2.32');
   const changeMenu = unannotated(c32.body.split('\n').filter((l) => l.trim() !== '' && !l.startsWith('-')).join(' ').replace(/\s+/g, ' '));
   if (!/three numbered changes/i.test(changeMenu)) throw new Error(`${label(c32)}: the change-menu rule is missing`);
@@ -304,7 +326,8 @@ export function loadExpertGuide(dir: string = EXPERT_DIR): ExpertGuide {
     layout: {
       generateFirst: rule(b25, 'Generate the [product] photo first', f25),
       threeThings: rule(b25, 'Each prompt states three things', f25),
-      palette: rule(b25, 'Palette is taken', f25),
+      palette: paletteRule,
+      accentUses,
       gradient: rule(b25, 'Type, price and labels', f25),
       failureModes: rule(b25, 'Failure modes', f25),
       hierarchyFirst: rule(b25, 'hierarchy is decided', f25),
@@ -360,4 +383,16 @@ export const MOOD_FOR_PURPOSE: Readonly<Record<string, string>> = {
 // does not know.
 export function fillInstruction(instruction: string, fills: Readonly<Record<string, string>>): string {
   return instruction.replace(/\[([^\]]+)\]/g, (whole, key: string) => fills[key.trim().toLowerCase()] ?? whole);
+}
+
+// The one consumer of the loaded hierarchy question (IM-12): the picture
+// prompt states it and the judge asks it, both through this fill.
+export function hierarchyQuestion(guide: ExpertGuide, hero: string, secondary: readonly string[]): string {
+  const bare = hero.replace(/^the /i, '');
+  return fillInstruction(guide.hierarchy.judgeQuestion, {
+    hero: bare,
+    'the hero': `the ${bare}`,
+    item: 'item',
+    secondary: secondary.join(' and ') || 'the supporting items',
+  });
 }

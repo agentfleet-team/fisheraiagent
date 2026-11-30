@@ -218,6 +218,7 @@ components:
         format: { type: string, description: 'A format id from formats/poster.json (the page reads the list from /v1/config). A revision inherits the previous version’s format when absent.' }
         template: { type: string, description: 'An active template id from templates/ (the page reads the list from /v1/config). A revision inherits the previous version’s template when absent. A template or format other than the previous version’s draws a new picture and needs the provider key; combined with comment it is invalid_request.' }
         logo: { $ref: '#/components/schemas/ImageAsset' }
+        qr: { $ref: '#/components/schemas/ImageAsset', description: 'The approved QR image. Code places its pixels on the poster; it is never sent to an image model. Same size cap as the logo.' }
         photos: { type: array, maxItems: 6, items: { $ref: '#/components/schemas/ImageAsset' } }
         brand_profile: { $ref: '#/components/schemas/BrandProfile', description: 'The structured brand profile; when the job does not name a logo or photos itself, the profile’s assets are the job’s.' }
         brand_profile_version: { type: integer, minimum: 1, maximum: 1000000, description: 'The saved brand-profile version this job carried; echoed on the job view.' }

@@ -421,6 +421,9 @@ export const imageJobRequestSchema = z
       .refine(isActiveTemplateId, { message: 'unknown template' })
       .optional(),
     logo: assetSchema.optional(),
+    // The approved QR image (IM-07): code places its pixels after generation;
+    // it never goes to an image model.
+    qr: assetSchema.optional(),
     photos: z.array(assetSchema).max(MAX_PHOTOS).optional(),
     // The structured brand profile; when the job does not name a logo or
     // photos itself, the profile's assets are the job's (see the validate

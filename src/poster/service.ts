@@ -247,10 +247,14 @@ export function createPosterService(options: PosterServiceOptions): Server {
     // Assets decode and sniff at the boundary: oversized, undecodable or
     // mime-mismatched bytes are refused before a job exists. The previous
     // version's picture is checked like an upload.
-    const assets = [...(effective.logo === undefined ? [] : [effective.logo]), ...(effective.photos ?? [])];
+    const assets = [
+      ...(effective.logo === undefined ? [] : [effective.logo]),
+      ...(effective.qr === undefined ? [] : [effective.qr]),
+      ...(effective.photos ?? []),
+    ];
     for (const asset of assets) {
       const data = Buffer.from(asset.data, 'base64');
-      const cap = asset === effective.logo ? MAX_LOGO_BYTES : MAX_PHOTO_BYTES;
+      const cap = asset === effective.logo || asset === effective.qr ? MAX_LOGO_BYTES : MAX_PHOTO_BYTES;
       if (data.length === 0 || data.length > cap || sniffMime(data) !== asset.mime_type) {
         failValidate('invalid_request', request.provider);
         sendError(res, 400, 'invalid_request');

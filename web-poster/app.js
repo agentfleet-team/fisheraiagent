@@ -124,6 +124,7 @@
       posterGaps: 'Good to know (the poster is still made): ',
       noteNoLogo: 'no logo added yet',
       noteNoPhotos: 'no product photos added yet',
+      noteNoProduct: 'only style photos were added, so the product itself was not shown to the picture maker',
       noteTooMany: '{zone}: only some fit this template, the rest were left out',
       noteTooLong: '{zone}: shortened to fit',
       noteCut: '{zone}: trimmed to fit',
@@ -311,6 +312,7 @@
       posterGaps: '提醒（海報仍會產生）：',
       noteNoLogo: '尚未加入標誌',
       noteNoPhotos: '尚未加入產品照片',
+      noteNoProduct: '只加入了風格參考照片，圖片中的產品並未依照實物呈現',
       noteTooMany: '{zone}：此版型放不下全部，多的已略過',
       noteTooLong: '{zone}：已縮短以符合版型',
       noteCut: '{zone}：已裁短以符合版型',
@@ -2108,6 +2110,7 @@
     for (const g of Array.isArray(gaps) ? gaps : []) {
       if (g === 'logo') out.push(t('noteNoLogo'));
       else if (g === 'photos') out.push(t('noteNoPhotos'));
+      else if (g === 'product') out.push(t('noteNoProduct'));
     }
     for (const f of Array.isArray(flags) ? flags : []) {
       const [kind, zone] = String(f).split(':');
