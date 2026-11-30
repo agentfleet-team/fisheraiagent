@@ -32,6 +32,9 @@ export interface ExpertGuide {
     priority: string;
     primary: string;
     style: string;
+    // What the style rule grants after "a STYLE reference", verbatim
+    // ("may influence lighting, framing, texture, and mood ...").
+    styleTail: string;
     decoration: string;
     oneRole: string;
     noProduct: string;
@@ -43,11 +46,19 @@ export interface ExpertGuide {
   overlayOnly: string;
   corpus: {
     clauseOrder: string;
+    // The chain the clause-order rule names, in order.
+    clauseStages: string[];
     frameShare: string;
+    // The hedge the dominant share phrasing carries ("about" in
+    // 'about two thirds').
+    frameShareHedge: string;
     light: string;
     depth: string;
     jargon: string;
     negatives: string;
+    // The clause the negative rule allows, verbatim ("ignore all text,
+    // brand and watermark").
+    negativeClause: string;
     variantMatrix: string;
     firstFifty: string;
   };
@@ -60,6 +71,9 @@ export interface ExpertGuide {
     hierarchyFirst: string;
     controlPatterns: string;
     reformat: string;
+    // The same rule for the positive-only renderer: the verbatim part
+    // before the negative clause, with the kept hierarchy stated.
+    reformatPositive: string;
     smallSubject: string;
   };
   placements: PlacementRow[];
@@ -71,14 +85,22 @@ export interface ExpertGuide {
     tiers: string;
     stealLight: string;
     judgeQuestion: string;
+    // The accents tier's tail ("as small touches"), from the tiers rule.
+    accentsTail: string;
     approvalLines: string;
   };
   leadColour: {
     dominant: string;
     accentSpend: string;
+    // The places the accent may be spent, from the accent-spend rule.
+    accentVars: string[];
+    // How many accents the dominant rule allows (one).
+    accentLimit: number;
     zeroCalls: string;
   };
   changeMenu: string;
+  // The three axes the menu changes, in the section's own order.
+  menuAxes: string[];
 }
 
 const EXPERT_DIR = fileURLToPath(new URL('../../guides/expert/', import.meta.url));
@@ -131,8 +153,21 @@ const rule = (list: readonly string[], prefix: string, file: string): string =>
 const REQUIRED_COMPOSITIONS = ['HERO_THREE_QUARTER', 'TOP_DOWN', 'CLOSE_UP', 'ACTION', 'FULL_SET'];
 const REQUIRED_MOODS = ['PROMOTIONAL_WARMTH', 'GATHERING', 'MATERIAL_FOCUS', 'SOCIAL_ENERGY', 'SEASONAL'];
 
+// Industry-neutral wording (rule 41): the source files are verbatim copies and
+// a few carry food-flavoured words; the active preset data is neutralised at
+// load, so neither the stored presets nor a filled prompt carries them.
+const NEUTRAL_WORDS: Readonly<Record<string, string>> = {
+  appetizing: 'inviting',
+};
+
+const neutralize = (s: string): string => {
+  let out = s;
+  for (const [food, neutral] of Object.entries(NEUTRAL_WORDS)) out = out.split(food).join(neutral);
+  return out;
+};
+
 function presets(file: string, body: string, required: readonly string[]): Preset[] {
-  const rows = tableRows(body).map(([id = '', instruction = '']) => ({ id, instruction: quoted(instruction) ?? unannotated(instruction) }));
+  const rows = tableRows(body).map(([id = '', instruction = '']) => ({ id, instruction: neutralize(quoted(instruction) ?? unannotated(instruction)) }));
   for (const id of required) {
     const row = rows.find((r) => r.id === id);
     if (row === undefined || row.instruction === '') throw new Error(`${file}: preset "${id}" is missing`);
@@ -169,6 +204,9 @@ export function loadExpertGuide(dir: string = EXPERT_DIR): ExpertGuide {
   const b22 = bullets(read('2.22').body);
   const f22 = label(read('2.22'));
   const priority = unannotated(find(b22, 'Priority when instructions conflict', f22)).replace(/`([^`]*)`/g, '$1');
+  const style = rule(b22, 'A `STYLE`', f22).replace(/`([^`]*)`/g, '$1');
+  const styleTail = /^a style reference (.*)$/i.exec(style)?.[1];
+  if (styleTail === undefined) throw new Error(`${f22}: the style rule does not start "a STYLE reference"`);
 
   const b23 = bullets(read('2.23').body);
   const f23 = label(read('2.23'));
@@ -181,12 +219,22 @@ export function loadExpertGuide(dir: string = EXPERT_DIR): ExpertGuide {
 
   const b24 = bullets(read('2.24').body);
   const f24 = label(read('2.24'));
+  const clauseOrder = rule(b24, 'Canonical clause order', f24);
+  const clauseChain = /clause order:\s*([^,;]+)/i.exec(clauseOrder)?.[1];
+  const clauseStages = (clauseChain ?? '').split('->').map((s) => s.trim()).filter((s) => s !== '');
+  if (clauseStages.length < 4) throw new Error(`${f24}: the clause-order chain is missing`);
+  const frameShare = rule(b24, 'Frame share', f24);
+  const frameShareHedge = /'([a-z]+) [^']+'/.exec(frameShare)?.[1] ?? 'about';
+  const negatives = rule(b24, 'Negative clause', f24);
+  const negativeClause = /'([^']+)'/.exec(negatives)?.[1];
+  if (negativeClause === undefined) throw new Error(`${f24}: the negative clause is missing`);
 
   const b25 = bullets(read('2.25').body);
   const f25 = label(read('2.25'));
   const controlPatterns = rule(b25, 'Control patterns', f25);
   const reformat = /reformat by extending[^;"]*/.exec(controlPatterns)?.[0]?.trim();
   if (reformat === undefined) throw new Error(`${f25}: the reformat rule is missing`);
+  const reformatPositive = reformat.replace(/,\s*not by cropping the hierarchy away/, ', keeping the hierarchy whole');
 
   const c27 = read('2.27');
   const placements = tableRows(c27.body).map(([placement = '', ratio = '', pixels = '', other = '']) => ({ placement, ratio, pixels, other }));
@@ -199,14 +247,28 @@ export function loadExpertGuide(dir: string = EXPERT_DIR): ExpertGuide {
   const f28 = label(read('2.28'));
   const stealAll = quotedAll(find(b28, 'Supporting items', f28));
   if (stealAll.length < 2) throw new Error(`${f28}: the steal-light rule and judge question are missing`);
+  const tiers = rule(b28, 'Three-tier visual hierarchy', f28);
+  const accentsTail = /appearing (as small touches)/.exec(tiers)?.[1];
+  if (accentsTail === undefined) throw new Error(`${f28}: the accents tail is missing`);
 
   const b29 = bullets(read('2.29').body);
   const f29 = label(read('2.29'));
   const dominant = unannotated(find(b29, 'One brand colour', f29)).replace(/;\s*"[^"]*"\s*$/, '');
+  const accentLimit = /(\w+) complementary or contrast accent/.exec(dominant)?.[1]?.toLowerCase();
+  const accentVars = /spent only on ([a-z, ]+)/i.exec(unannotated(find(b29, 'The accent is spent', f29)))?.[1]
+    ?.split(/,\s*|\s+and\s+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s !== '');
+  if (accentVars === undefined || accentVars.length === 0) throw new Error(`${f29}: the accent-spend list is missing`);
 
   const c32 = read('2.32');
   const changeMenu = unannotated(c32.body.split('\n').filter((l) => l.trim() !== '' && !l.startsWith('-')).join(' ').replace(/\s+/g, ' '));
   if (!/three numbered changes/i.test(changeMenu)) throw new Error(`${label(c32)}: the change-menu rule is missing`);
+  // The menu axes, in the section's order: {light, composition preset, mood},
+  // or the variant matrix's (angle, crop, prop) when the braces are absent.
+  const axesText = /\{([^}]+)\}/.exec(changeMenu)?.[1] ?? /\((angle[^)]*)\)/.exec(changeMenu)?.[1];
+  const menuAxes = (axesText ?? '').split(',').map((s) => s.trim()).filter((s) => s !== '');
+  if (menuAxes.length !== 3) throw new Error(`${label(c32)}: the menu axes are missing`);
 
   return {
     version: 'expert-image-v1',
@@ -217,7 +279,8 @@ export function loadExpertGuide(dir: string = EXPERT_DIR): ExpertGuide {
     reference: {
       priority,
       primary: rule(b22, 'A `PRIMARY_PRODUCT`', f22),
-      style: rule(b22, 'A `STYLE`', f22),
+      style,
+      styleTail,
       decoration: rule(b22, 'Campaign decoration', f22),
       oneRole: rule(b22, 'Assign exactly one primary role', f22),
       noProduct: rule(b22, 'If no trustworthy product reference', f22),
@@ -226,12 +289,15 @@ export function loadExpertGuide(dir: string = EXPERT_DIR): ExpertGuide {
     textFidelity,
     overlayOnly: `${overlayList} are composited by code after generation; the model draws none of them.`,
     corpus: {
-      clauseOrder: rule(b24, 'Canonical clause order', f24),
-      frameShare: rule(b24, 'Frame share', f24),
+      clauseOrder,
+      clauseStages,
+      frameShare,
+      frameShareHedge,
       light: rule(b24, 'Lighting is always', f24),
       depth: rule(b24, 'Depth is a three-plane', f24),
       jargon: rule(b24, 'No lens-mm', f24),
-      negatives: rule(b24, 'Negative clause', f24),
+      negatives,
+      negativeClause,
       variantMatrix: rule(b24, 'Within-file variation', f24),
       firstFifty: rule(b24, 'Also from', f24),
     },
@@ -244,6 +310,7 @@ export function loadExpertGuide(dir: string = EXPERT_DIR): ExpertGuide {
       hierarchyFirst: rule(b25, 'hierarchy is decided', f25),
       controlPatterns,
       reformat,
+      reformatPositive,
       smallSubject: rule(b25, 'Small-subject variant', f25),
     },
     placements,
@@ -251,17 +318,21 @@ export function loadExpertGuide(dir: string = EXPERT_DIR): ExpertGuide {
     safeAreaBasis,
     hierarchy: {
       principle: rule(b28, 'Composition is set', f28),
-      tiers: rule(b28, 'Three-tier visual hierarchy', f28),
+      tiers,
       stealLight: stealAll[0] ?? '',
       judgeQuestion: stealAll[1] ?? '',
+      accentsTail,
       approvalLines: unannotated(find(b28, 'PRD story 40', f28)),
     },
     leadColour: {
       dominant,
       accentSpend: unannotated(find(b29, 'The accent is spent', f29)),
+      accentVars,
+      accentLimit: accentLimit === 'one' ? 1 : accentLimit === 'two' ? 2 : accentLimit === 'three' ? 3 : 1,
       zeroCalls: rule(b29, '"Changing the colour', f29),
     },
     changeMenu,
+    menuAxes,
   };
 }
 
@@ -282,17 +353,11 @@ export const MOOD_FOR_PURPOSE: Readonly<Record<string, string>> = {
   recruitment: 'SOCIAL_ENERGY',
 };
 
-// Industry-neutral wording (rule 41): the source carries a few food-flavoured
-// words; this map swaps them for neutral ones when an instruction is filled.
-const NEUTRAL_WORDS: Readonly<Record<string, string>> = {
-  appetizing: 'inviting',
-};
-
-// Fill a preset instruction's [placeholders] from the scene and neutralise the
-// residual food words. An unfilled placeholder would be drawn by the model;
-// the caller's placeholder guard catches any key the map does not know.
+// Fill a preset instruction's [placeholders] from the scene. Neutralisation of
+// residual food words happens at load (NEUTRAL_WORDS above), so stored preset
+// data is already industry-neutral here. An unfilled placeholder would be
+// drawn by the model; the caller's placeholder guard catches any key the map
+// does not know.
 export function fillInstruction(instruction: string, fills: Readonly<Record<string, string>>): string {
-  let out = instruction.replace(/\[([^\]]+)\]/g, (whole, key: string) => fills[key.trim().toLowerCase()] ?? whole);
-  for (const [food, neutral] of Object.entries(NEUTRAL_WORDS)) out = out.split(food).join(neutral);
-  return out;
+  return instruction.replace(/\[([^\]]+)\]/g, (whole, key: string) => fills[key.trim().toLowerCase()] ?? whole);
 }

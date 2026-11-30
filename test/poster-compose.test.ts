@@ -190,3 +190,72 @@ function withBodyZone(t: Template): unknown {
   }
   return raw;
 }
+
+// --- IM-07: the overlay kinds stay a code layer in every text mode ----------
+
+// The legacy template plus exact tenant fields — price, contact, legal — as
+// text zones on the band, and a QR image zone. A data-only change.
+function withTenantZones(t: Template): unknown {
+  const raw: any = structuredClone(t);
+  raw.id = 'fixture-with-tenant';
+  for (const name of ['price', 'contact', 'legal', 'qr']) {
+    raw.variables.push({ name, source: 'tenant' });
+    raw.optional_fields.push(name);
+  }
+  for (const f of Object.values<any>(raw.formats)) {
+    const cta = f.zones.find((z: any) => z.id === 'cta');
+    const above = (i: number): number[] => [cta.box[0], cta.box[1] - (i + 1) * 0.045, cta.box[2] - 0.12, 0.04];
+    f.zones.push(
+      { id: 'qr', kind: 'image', var: 'qr', box: [cta.box[0] + cta.box[2] - 0.1, cta.box[1] - 0.05, 0.1, 0.045] },
+      { ...cta, id: 'price', var: 'price', style: 'plain', box: above(0) },
+      { ...cta, id: 'contact', var: 'contact', style: 'plain', box: above(1) },
+      { ...cta, id: 'legal', var: 'legal', style: 'plain', box: above(2) },
+    );
+  }
+  return raw;
+}
+
+test('IM-07: tenant-source zones are drawn by code in model mode too, and never reach the prompt', () => {
+  const values = { price: 'NT$3,980', contact: '02-2345-6789', legal: '圖片僅供參考' };
+  const fixture = parseTemplate(withTenantZones(LEGACY));
+  const input = { picture: { data: BRIGHT, mime_type: 'image/png' as const }, copy: TEST_DRAFT, values, format: fmt('ig-4x5'), template: fixture };
+  const texts = (svg: string): string => [...svg.matchAll(/<text [^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join('\n');
+  for (const mode of ['compose', 'model'] as const) {
+    const svg = posterSvg({ ...input, text_mode: mode });
+    for (const v of Object.values(values)) assert.ok(svg.includes(v), `${mode}: ${v} not in the code layer`);
+    // The reserved QR image zone is a gap in both modes, never left to the model.
+    const { gaps } = renderPoster({ ...input, text_mode: mode });
+    assert.ok(gaps.includes('qr'), `${mode}: the QR zone stays a named gap`);
+    if (mode === 'model') {
+      // None of the approved copy lines is drawn by code in model mode.
+      const drawn = texts(svg);
+      assert.ok(!drawn.includes(TEST_DRAFT.headline), 'model mode leaves approved copy to the model');
+    }
+  }
+});
+
+// --- IM-13: one dominant brand colour, one accent ---------------------------
+
+// The legacy template picking a different dominant slot: a data-only change.
+function withDominant(t: Template, dominant: string): unknown {
+  const raw: any = structuredClone(t);
+  raw.id = 'fixture-dominant';
+  raw.picture.dominant = dominant;
+  return raw;
+}
+
+test('IM-13: a three-colour brand yields the selected dominant tint and exactly one accent', () => {
+  const colours = ['#336699', '#cc9944', '#44cc99'];
+  const input = { picture: { data: BRIGHT, mime_type: 'image/png' as const }, copy: TEST_DRAFT, text_mode: 'compose' as const, format: fmt('ig-4x5'), template: LEGACY, colours };
+  const svg = posterSvg(input);
+  // The dominant (brand.primary) tints the backing; exactly one accent — the
+  // next member colour, lightened — is spent on the CTA chip.
+  assert.ok(svg.includes('#1e2934'), 'the backing is the dominant colour dark tint');
+  assert.ok(svg.includes('fill="#ce9d4b"'), 'the chip carries the one accent');
+  // The third colour is never spent: swapping it changes nothing.
+  assert.equal(svg, posterSvg({ ...input, colours: ['#336699', '#cc9944', '#ff0000'] }), 'the one-accent limit');
+  // A template naming brand.secondary moves the dominant and the accent slot.
+  const svg2 = posterSvg({ ...input, template: parseTemplate(withDominant(LEGACY, 'brand.secondary')) });
+  assert.ok(svg2.includes('#362c1c'), 'the secondary-derived backing');
+  assert.ok(svg2.includes('fill="#538cc6"'), 'the accent follows the next colour');
+});

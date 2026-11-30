@@ -207,7 +207,7 @@ test('the drawer edits the brand profile; jobs carry it and a photo links to its
   await page.fill('#key-openai', KEY);
   await page.click('#product-add');
   const product = page.locator('#products-list .profile-item').first();
-  await product.locator('input').fill('招牌麻辣鍋');
+  await product.getByPlaceholder('Product name').fill('招牌麻辣鍋');
   await product.locator('textarea').fill('牛油\n花椒');
   await page.click('#audience-add');
   const segment = page.locator('#audience-list .profile-item').first();
@@ -307,7 +307,7 @@ const brandSetupGrows = async (pad: number) => {
   // A product the briefs name that has no photo becomes the one hint; linking a photo clears it.
   await page.click('#settings-btn');
   await page.click('#product-add');
-  await page.locator('#products-list .profile-item').first().locator('input').fill('hotpot');
+  await page.locator('#products-list .profile-item').first().getByPlaceholder('Product name').fill('hotpot');
   await page.click('#save-settings');
   await waitText(page, '#guide-next h4', /photo of hotpot/);
   // One suggestion only: the guide shows it, and no second copy of the advice exists.
@@ -591,6 +591,8 @@ test('a poster version can be recomposed, picture-revised and adopted', async ()
     'Instagram post (4:5)',
     'Story (9:16)',
     'Square post (1:1)',
+    'Business profile square (1:1)',
+    'Landscape canvas (3:2 picture, cropped)',
   ]);
 
   // The template picker: one card per active template, the default for
@@ -651,6 +653,55 @@ test('a poster version can be recomposed, picture-revised and adopted', async ()
   assert.equal(await page.isVisible('#final'), true);
   assert.match((await page.locator('#iversions .version-tab').nth(0).textContent()) ?? '', /adopted/);
   assert.equal(await page.getAttribute('#stage', 'data-stage'), 'adopted');
+  await context.close();
+});
+
+test('the change menu offers three numbered one-variable changes beside the free text (IM-17)', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+
+  await page.click('#settings-btn');
+  await page.fill('#brand-input', BRAND);
+  await page.fill('#key-openai', KEY);
+  await page.click('#save-settings');
+  await page.click('#close-drawer');
+  await page.selectOption('#provider-select', 'openai');
+
+  setTexts(GOOD);
+  await page.fill('#brief-input', 'Poster for the autumn mug launch.');
+  await page.click('#submit-btn');
+  await page.waitForSelector('#result:not([hidden])');
+  await page.locator('#versions .version-card').nth(0).locator('.v-approve').click();
+  await page.waitForSelector('#final:not([hidden])');
+  await page.click('#image-btn');
+  await page.waitForSelector('#poster:not([hidden])', { timeout: 20_000 });
+
+  // Exactly three numbered plain-language buttons, beside the free-text field.
+  const buttons = page.locator('#pic-suggestions .suggest-btn');
+  assert.equal(await buttons.count(), 3);
+  // The generated change-menu section orders the axes: light, composition, mood.
+  assert.deepEqual(await buttons.allTextContents(), ['1. Change the light', '2. Try another composition', '3. Try another mood']);
+  assert.equal(await page.isEditable('#pic-comment'), true);
+
+  // Each button, on the first version, is a single edit: one provider call
+  // whose comment is exactly the suggestion, carrying the approved copy.
+  for (let i = 0; i < 3; i += 1) {
+    await page.locator('#iversions .version-tab').nth(0).click();
+    const callsBefore = calls.length;
+    const [req] = await Promise.all([
+      page.waitForRequest((r) => r.url().includes('/v1/image-jobs') && r.method() === 'POST'),
+      page.locator('#pic-suggestions .suggest-btn').nth(i).click(),
+    ]);
+    await page.waitForFunction((n) => document.querySelectorAll('#iversions .version-tab').length === n, i + 2);
+    assert.equal(calls.slice(callsBefore).filter((c) => c.url.includes('/images/')).length, 1, `button ${i + 1} was not a single edit`);
+    const body = req.postDataJSON();
+    assert.match(body.comment, /^(Try another composition|Change the light|Try another mood): /);
+    assert.deepEqual(body.copy, body.previous.copy, 'the approved copy rides through unchanged');
+  }
   await context.close();
 });
 
@@ -876,7 +927,7 @@ test('a remaining mismatch shows as one plain line under the poster and never bl
   await page.fill('#key-openai', KEY);
   await page.click('#product-add');
   const product = page.locator('#products-list .profile-item').first();
-  await product.locator('input').fill('Harbor Fruit Tart');
+  await product.getByPlaceholder('Product name').fill('Harbor Fruit Tart');
   await product.locator('textarea').fill('3 strawberry halves\n1 mint leaf');
   await page.setInputFiles('#photos-input', { name: 'tart.png', mimeType: 'image/png', buffer: TEST_PICTURE });
   await page.waitForSelector('#photos-preview .photo-cell select');

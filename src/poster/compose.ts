@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { Resvg, type ResvgRenderOptions } from '@resvg/resvg-js';
 import type { CopyDraft, ImageMime, TextMode } from './contract.js';
 import { PosterError } from './errors.js';
+import { EXPERT_GUIDE } from './expertguide.js';
 import type { PosterFormat } from './formats.js';
 import { backingPaint, type Backing, type Box, type LogoCorner, type TextZone, type Template } from './templates.js';
 
@@ -273,9 +274,14 @@ function paintOf(input: ComposeInput): Paint {
   if (lead === undefined) return fallback;
   // The backing is the lead's dark tint; dark enough for the light text.
   const backing = hslToHex({ h: lead.h, s: clamp(lead.s * 0.55, 0, 0.65), l: 0.16 });
-  // The accent is the member's own accent when the list carries a second
-  // colour, else the lead's complement; kept light so dark type reads on it.
-  const own = colours.find((c, i) => i !== slot && hexToHsl(c) !== undefined);
+  // The accent is the member's own accent when the list carries one, else the
+  // lead's complement; kept light so dark type reads on it. The loaded
+  // dominant rule's limit (one complementary or contrast accent) bounds the
+  // candidate list.
+  const own = colours
+    .filter((_c, i) => i !== slot)
+    .slice(0, EXPERT_GUIDE.leadColour.accentLimit)
+    .find((c) => hexToHsl(c) !== undefined);
   const accentHsl = own === undefined ? { h: lead.h + 180, s: 0.62, l: 0.6 } : { ...hexToHsl(own), l: clamp((hexToHsl(own) ?? { l: 0.6 }).l, 0.55, 0.68) };
   const accent = hslToHex({ h: accentHsl.h ?? 0, s: accentHsl.s ?? 0.6, l: accentHsl.l ?? 0.6 });
   return { backing, text: TEXT_FILL, accent, chipText: backing };
@@ -441,7 +447,21 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
   const missing = (name: string): void => {
     if (!gaps.includes(name)) gaps.push(name);
   };
+  // A template variable's data source: 'copy' zones carry the approved words
+  // (compose mode draws them, model mode leaves them for the model), while
+  // 'tenant' zones carry exact tenant data — price, contact, legal — that
+  // code composites in every mode (IM-03, the composited-only text kinds).
+  const sourceOf = (name: string): string | undefined => input.template.variables.find((v) => v.name === name)?.source;
+  const tenantZones = zones.zones.filter((z): z is TextZone => z.kind === 'text' && sourceOf(z.var) === 'tenant');
   if (composing) for (const [name, b] of Object.entries(zones.backings)) parts.push(...backingSvg(name, b, W, H, paint.backing));
+  else {
+    // In model mode the only backings drawn are the ones the tenant zones
+    // sit on: the approved exact fields keep the code layer under them.
+    const named = new Set(tenantZones.map((z) => z.backing).filter((n): n is string => n !== null));
+    for (const [name, b] of Object.entries(zones.backings)) {
+      if (named.has(name)) parts.push(...backingSvg(name, b, W, H, paint.backing));
+    }
+  }
   for (const zone of zones.zones) {
     if (zone.kind === 'logo') {
       if (input.logo === undefined) {
@@ -461,7 +481,7 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
       // Image zones (a QR code, a menu photo) are reserved; no tenant image
       // source is wired yet, so the gap is listed.
       missing(zone.var);
-    } else if (zone.kind === 'text' && composing) {
+    } else if (zone.kind === 'text' && (composing || sourceOf(zone.var) === 'tenant')) {
       const repeatMax = input.template.variables.find((v) => v.name === zone.var)?.repeat?.max;
       const rows = rowsFor(zone, input, repeatMax, flags);
       if (rows.length === 0) {

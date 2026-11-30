@@ -28,15 +28,15 @@ import { cookiePair, FakeOidcProvider, freePort } from './fakes.js';
 import { pairedRole, refLabel, TEST_DRAFT, TEST_PICTURE, TEST_PICTURE_B64 } from './poster-image-helpers.js';
 
 // The fixture job's quality rows (IM-06/IM-21): a fresh compose-mode job with
-// no logo, and the 2:3 fixture picture against the asked 4:5 ratio — the
-// format row is FAIL because the fake returns a different ratio than asked.
+// no logo. The format row is PASS: whatever ratio the fake drew, the
+// compositor crops to the requested canvas, so the delivered poster matches.
 const QUALITY_BASE: Record<string, string> = {
   PRODUCT_FIDELITY: 'NOT_RUN',
   MANDATORY_BRAND_ELEMENTS: 'NEEDS_REVIEW',
   TEXT_FIDELITY: 'PASS',
   LANGUAGE_COMPLIANCE: 'PASS',
   FORBIDDEN_ELEMENTS: 'NOT_RUN',
-  FORMAT_COMPLIANCE: 'FAIL',
+  FORMAT_COMPLIANCE: 'PASS',
   PARENT_IMAGE_BINDING: 'NOT_RUN',
 };
 const qualityRows = (over: Record<string, string> = {}) =>
@@ -569,10 +569,12 @@ test('no description, no check: a photo without a linked described product makes
       },
     });
     // The contents check stays off without descriptions, but the per-run
-    // quality rows still record what ran (IM-06/IM-21).
+    // quality rows still record what ran (IM-06/IM-21): the photos carry no
+    // contents description to verify fidelity against, so the row is honest
+    // NEEDS_REVIEW rather than a verdict on unexercised evidence.
     for (const job of [plain, unlinked, emptyContents]) {
       assert.equal(job.status, 'done');
-      expectCheck(job.result.check, { status: 'unchecked', corrected: false, findings: [] });
+      expectCheck(job.result.check, { status: 'unchecked', corrected: false, findings: [] }, { PRODUCT_FIDELITY: 'NEEDS_REVIEW' });
     }
     assert.equal(rig.visionCalls.length, 0);
     assert.equal(rig.imageCalls.length, 3);

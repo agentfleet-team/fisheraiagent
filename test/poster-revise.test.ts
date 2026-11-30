@@ -225,7 +225,16 @@ test('recompose: a text-only revision makes zero model calls on every fake and k
       // A recompose never used photos, so it reports no photos gap.
       assert.deepEqual(job.result.gaps, ['logo']);
     }
-    assert.equal(h.calls.length, 1, 'a recompose called a provider');
+    // A colour-only revision recomposes too (IM-13): different brand
+    // colours and no comment still mean zero model calls and a re-rendered
+    // PNG on the same picture bytes.
+    const recoloured = await postImage(h, jobBody({ previous, brand_profile: { colours: ['#cc9944', '#336699'] } }), 'gemini', false);
+    assert.equal(recoloured.status, 202, `colour recompose got ${recoloured.status}`);
+    const job3 = await pollImage(h, recoloured.body.job_id);
+    assert.equal(job3.status, 'done');
+    assert.equal(job3.result.picture.data, previous.picture.data);
+    assert.notEqual(job3.result.png, job1.result.png);
+    assert.equal(h.calls.length, 1, 'a colour-only recompose called a provider');
     assert.equal(h.textCalls.count, 0, 'a recompose called the text model');
     const nodes = h.logs.map((l) => JSON.parse(l)).filter((l) => l.node === 'picture').map((l) => l.event);
     assert.deepEqual(nodes, ['node_start', 'node_end'], 'a picture node ran during a recompose');

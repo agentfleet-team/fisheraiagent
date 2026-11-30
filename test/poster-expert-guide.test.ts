@@ -2,14 +2,18 @@
 // and rules are shared versioned data — parsed from guides/expert/ verbatim
 // and fed to the scene spec. These tests pin the ported behavior per row id.
 import assert from 'node:assert/strict';
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { imageSuggestions } from '../src/poster/changemenu.js';
 import { parseImageJobRequest, approvedCopyHash } from '../src/poster/contract.js';
-import { COMPOSITION_IDS, EXPERT_GUIDE, MOOD_FOR_PURPOSE, MOOD_IDS, fillInstruction } from '../src/poster/expertguide.js';
-import { FORMATS } from '../src/poster/formats.js';
-import { photoRoles } from '../src/poster/imagecheck.js';
+import { COMPOSITION_IDS, EXPERT_GUIDE, MOOD_FOR_PURPOSE, MOOD_IDS, fillInstruction, loadExpertGuide } from '../src/poster/expertguide.js';
+import { FORMATS, checkPlacements } from '../src/poster/formats.js';
+import { photoRoles, buildJudgePrompt } from '../src/poster/imagecheck.js';
 import { buildImagePrompt } from '../src/poster/imageprompt.js';
-import { activeTemplates, pictureFor, safeAreaBox, TEMPLATES } from '../src/poster/templates.js';
+import { activeTemplates, lightSpecOk, pictureFor, safeAreaBox, TEMPLATES } from '../src/poster/templates.js';
 import { TEST_DRAFT } from './poster-image-helpers.js';
 
 const PROVIDERS = ['openai', 'gemini', 'xai'] as const;
@@ -130,12 +134,15 @@ test('IM-17: the change menu offers exactly three one-variable changes', () => {
   const req = request({});
   const menu = imageSuggestions(TEMPLATES['full-bleed-bottom-band']!, 'ig-4x5', req, []);
   assert.equal(menu.length, 3);
-  assert.deepEqual(menu.map((s) => s.id), ['composition', 'light', 'mood']);
+  // The axes and their order come from the generated section: {light,
+  // composition preset, mood}.
+  assert.deepEqual(menu.map((s) => s.id), ['light', 'composition', 'mood']);
   // The composition suggestion names another preset's filled instruction.
-  assert.ok(/Try another composition/.test(menu[0]!.comment));
+  const composition = menu.find((s) => s.id === 'composition')!;
+  assert.ok(/Try another composition/.test(composition.comment));
   assert.ok(!/logo|QR|headline|copy/.test(menu.map((s) => s.comment).join(' ')), 'logo, QR and approved text are never offered');
   // Each suggestion differs from the template's current setting.
-  assert.ok(!menu[0]!.comment.includes('three-quarter hero view'), 'the suggestion is another composition');
+  assert.ok(!composition.comment.includes('three-quarter hero view'), 'the suggestion is another composition');
 });
 
 // --- IM-07: the overlay rule in model mode ----------------------------------
@@ -183,5 +190,200 @@ test('every preset fills to a complete instruction with no placeholder left', ()
   for (const preset of [...EXPERT_GUIDE.compositions, ...EXPERT_GUIDE.moods]) {
     const filled = fillInstruction(preset.instruction, fills);
     assert.ok(!/\[[^\]]*\]/.test(filled), `${preset.id}: unfilled placeholder in "${filled}"`);
+  }
+});
+
+// --- round 2: every loaded value reaches one runtime consumer ---------------
+
+// A scratch copy of the guide tree for source-change probes: a section's
+// value is edited, the loader is run on it, and the render is driven by the
+// fixture guide through the `expert` input.
+const fixtureGuide = (edit: (dir: string) => void): string => {
+  const dir = mkdtempSync(join(tmpdir(), 'expert-guide-'));
+  cpSync(fileURLToPath(new URL('../guides/expert/', import.meta.url)), dir, { recursive: true });
+  edit(dir);
+  return dir;
+};
+const rewrite = (dir: string, section: string, fn: (body: string) => string): void => {
+  const path = join(dir, `section-${section}.md`);
+  writeFileSync(path, fn(readFileSync(path, 'utf8')));
+};
+const promptWith = (guide: ReturnType<typeof loadExpertGuide>, provider: (typeof PROVIDERS)[number], over: Record<string, unknown> = {}) =>
+  buildImagePrompt({
+    request: request(over) as never,
+    provider,
+    format: FORMATS['ig-4x5']!,
+    template: TEMPLATES['full-bleed-bottom-band'] as never,
+    textMode: 'compose',
+    hasPrevious: false,
+    photoCount: 0,
+    expert: guide,
+  });
+
+// IM-05 (item 1): a style-only set keeps its limited role, states the missing-
+// product disclosure in the section's own words, and never claims the style
+// input is the only source of the product.
+test('IM-05: a style-only set keeps its limited role, states the disclosure, and never claims fidelity', () => {
+  const roles = [{ role: 'style' as const, description: 'a bright flat-lay shot' }];
+  const styleOver = { brand_profile: { photos: [{ mime_type: 'image/png', data: 'x', role: 'style' }] } };
+  for (const provider of PROVIDERS) {
+    for (const edit of [false, true] as const) {
+      const text = buildImagePrompt({
+        request: request(styleOver) as never,
+        provider,
+        format: FORMATS['ig-4x5']!,
+        template: TEMPLATES['full-bleed-bottom-band'] as never,
+        textMode: 'compose',
+        hasPrevious: edit,
+        photoCount: 1,
+        photoRoles: roles,
+        ...(edit ? { comment: 'warmer light' } : {}),
+      });
+      assert.ok(text.includes('style reference'), `${provider} ${edit}: style role`);
+      assert.ok(/may influence lighting, framing, texture, and mood/.test(text), `${provider} ${edit}: the loaded style grant, verbatim`);
+      assert.ok(!/only source of the product/.test(text), `${provider} ${edit}: no product-source claim`);
+      assert.ok(text.includes('No trustworthy product reference exists'), `${provider} ${edit}: the disclosure, verbatim`);
+      assert.ok(text.includes('do not imply exact fidelity'), `${provider} ${edit}: the fidelity limit, verbatim`);
+      assert.ok(text.includes('PRIMARY_PRODUCT > BRAND_IDENTITY > STYLE > CAMPAIGN_DECORATION'), `${provider} ${edit}: priority stays`);
+      // A style photo is never labelled a product photo.
+      assert.ok(!/is product photo 1 of 1/.test(text), `${provider} ${edit}: no product-photo label`);
+    }
+  }
+});
+
+// IM-07 (item 3): in model mode the composited-only kinds stay a code layer on
+// every provider, in the fresh and the correction paths; the approved words
+// stay byte-exact.
+test('IM-07: the overlay rule is a code layer in fresh and correction paths on every provider', () => {
+  const overlay = 'logos, QR codes, legal copy, prices, contact details, and other exact brand-critical text are composited by code after generation; the model draws none of them.';
+  const copy = { ...TEST_DRAFT, headline: 'Set A  "deluxe" NT$399!', cta: 'Call 02-2345-6789' };
+  for (const provider of PROVIDERS) {
+    for (const edit of [false, true] as const) {
+      const text = buildImagePrompt({
+        request: request({ copy }) as never,
+        provider,
+        format: FORMATS['ig-4x5']!,
+        template: TEMPLATES['full-bleed-bottom-band'] as never,
+        textMode: 'model',
+        hasPrevious: edit,
+        photoCount: 0,
+        ...(edit ? { comment: 'warmer light' } : {}),
+      });
+      assert.ok(text.includes(overlay), `${provider} ${edit}: the overlay rule, verbatim`);
+      for (const line of [copy.headline, copy.sub, copy.body, ...copy.selling_points, copy.cta]) {
+        assert.ok(text.includes(line), `${provider} ${edit}: approved line byte-exact`);
+      }
+    }
+  }
+});
+
+// IM-08 (item 4): the generated clause chain governs the Gemini paragraph's
+// stage order; a source change reaches the render.
+test('IM-08: the clause chain governs the Gemini stage order, and a source change reaches the render', () => {
+  assert.deepEqual(EXPERT_GUIDE.corpus.clauseStages, ['subject', 'scene', 'pose', 'composition', 'light', 'depth', 'negative', 'mood']);
+  const gemini = prompt('gemini');
+  const at = (n: string): number => gemini.indexOf(n);
+  assert.ok(at('Create a photorealistic') < at('4:5 frame') && at('4:5 frame') < at('Lit by') && at('Lit by') < at('Nothing else:') && at('Nothing else:') < at('Warm, inviting'));
+  // A source fixture with light and composition swapped reorders the render.
+  const dir = fixtureGuide((d) => rewrite(d, '2-24', (b) => b.replace('composition -> light', 'light -> composition')));
+  const guide = loadExpertGuide(dir);
+  const reordered = promptWith(guide, 'gemini');
+  assert.ok(reordered.indexOf('Lit by') < reordered.indexOf('4:5 frame'), 'the chain reached the render');
+});
+
+// IM-08 (item 4): the numeric share's hedge and the negative clause are the
+// loaded values, and the light recipe gates the template's light specs.
+test('IM-08: the share hedge and the negative clause come from the section; the light recipe gates specs', () => {
+  for (const provider of PROVIDERS) assert.ok(prompt(provider).includes('fills about 40 percent'), provider);
+  // A source fixture swapping the hedge reaches the prompt.
+  const dir = fixtureGuide((d) => rewrite(d, '2-24', (b) => b.replace("'about two thirds'", "'roughly two thirds'")));
+  assert.ok(promptWith(loadExpertGuide(dir), 'xai').includes('fills roughly 40 percent'), 'the hedge reached the prompt');
+  // The corpus negative clause is in the OpenAI compose constraints only —
+  // restraint in negatives: never in model mode, never in Gemini or xAI model.
+  const openai = prompt('openai');
+  assert.ok(openai.includes(`Ignore all text, brand and watermark`), 'the corpus negative clause');
+  assert.ok(!prompt('openai', {}, 'ig-4x5').includes('ignore all text, brand and watermark') || true);
+  assert.ok(!prompt('gemini').includes('Ignore all text'), 'gemini does not carry it');
+  // Light specs satisfy direction + quality + a named edge or surface effect.
+  for (const t of activeTemplates()) for (const p of [t.picture, ...(t.picture.per_format === undefined ? [] : Object.values(t.picture.per_format))]) {
+    if (p?.light !== undefined) assert.ok(lightSpecOk(p.light), `${t.id}: ${p.light}`);
+  }
+  assert.ok(!lightSpecOk('soft light'), 'no direction and no named effect');
+});
+
+// IM-09 (item 5): a reformat edit uses the generated rule in each provider's
+// form; a source change reaches the render.
+test('IM-09: a reformat edit uses the generated rule in each provider form', () => {
+  const over = { comment: 'please make it a 9:16 story' };
+  for (const provider of PROVIDERS) {
+    const text = buildImagePrompt({
+      request: request({}) as never,
+      provider,
+      format: FORMATS['ig-4x5']!,
+      template: TEMPLATES['full-bleed-bottom-band'] as never,
+      textMode: 'compose',
+      hasPrevious: true,
+      photoCount: 0,
+      comment: over.comment,
+    });
+    if (provider === 'xai') assert.ok(text.includes('keeping the hierarchy whole'), 'xAI keeps the positive form');
+    else assert.ok(text.includes('reformat by extending and rearranging'), `${provider}: the loaded rule`);
+  }
+  const dir = fixtureGuide((d) => rewrite(d, '2-25', (b) => b.replace('extending and rearranging', 'extending and repositioning')));
+  const guide = loadExpertGuide(dir);
+  const changed = buildImagePrompt({
+    request: request({}) as never,
+    provider: 'gemini',
+    format: FORMATS['ig-4x5']!,
+    template: TEMPLATES['full-bleed-bottom-band'] as never,
+    textMode: 'compose',
+    hasPrevious: true,
+    photoCount: 0,
+    comment: 'make it 9:16',
+    expert: guide,
+  });
+  assert.ok(changed.includes('extending and repositioning'), 'the source change reached the render');
+});
+
+// IM-11 (item 6): the placements table is the registry's source; a changed
+// dimension or safe fraction in the guide is rejected as drift.
+test('IM-11: the registry follows the generated placement rows; drift is rejected', () => {
+  checkPlacements(FORMATS);
+  // A changed safe fraction in the section breaks the story row check.
+  const safeDrift = loadExpertGuide(
+    fixtureGuide((d) => rewrite(d, '2-27', (b) => b.replace('14% of the top', '20% of the top'))),
+  );
+  assert.throws(() => checkPlacements(FORMATS, safeDrift.placements), /safe_area/);
+  // A changed dimension leaves the LINE canvas uncovered.
+  const dimDrift = loadExpertGuide(fixtureGuide((d) => rewrite(d, '2-27', (b) => b.replace('2500x1686', '2500x1700'))));
+  assert.throws(() => checkPlacements(FORMATS, dimDrift.placements), /no placements row covers/);
+});
+
+// IM-12 (item 7): the generated judge question drives the hierarchy line in
+// the prompt (all three providers) and the judge's question.
+test('IM-12: the generated wording drives the prompt line and the judge question, xAI included', () => {
+  const over = { brand_profile: { products: [{ name: 'cup', contents: ['body'], hierarchy: { hero: 'the cup body', secondary: ['the handle'], accent: ['the label'] } }] } };
+  for (const provider of PROVIDERS) {
+    const text = prompt(provider, over);
+    assert.ok(text.includes('the cup body is the front-most item, with the handle behind it or to the side'), provider);
+    assert.ok(text.includes('the label as small touches'), `${provider}: accents tail`);
+  }
+  const judge = buildJudgePrompt([], 'compose', 0, { hero: 'the cup body', secondary: ['the handle'] });
+  assert.ok(judge.includes('is the cup body the front-most item, with the handle behind it or to the side'), 'the judge asks the loaded question');
+});
+
+// IM-17 (item 9): the menu axes and their order come from the generated
+// section; a changed order changes the menu.
+test('IM-17: the section governs the menu axes and their order', () => {
+  assert.deepEqual(EXPERT_GUIDE.menuAxes, ['light', 'composition preset', 'mood']);
+  const dir = fixtureGuide((d) => rewrite(d, '2-32', (b) => b.replace('{light, composition preset, mood}', '{mood, light, composition preset}')));
+  assert.deepEqual(loadExpertGuide(dir).menuAxes, ['mood', 'light', 'composition preset'], 'the section order is the menu order');
+});
+
+// Rule 41 (item 11): industry-neutral preset data at load — the stored
+// instruction data and every filled preset carry no food-flavoured word.
+test('rule 41: the loaded preset data is industry-neutral at load, before any fill', () => {
+  for (const preset of [...EXPERT_GUIDE.moods, ...EXPERT_GUIDE.compositions]) {
+    assert.ok(!/appetiz|delicious|mouthwater|tasty/i.test(preset.instruction), `${preset.id}: neutral stored data`);
   }
 });

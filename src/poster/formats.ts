@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { EXPERT_GUIDE, type PlacementRow } from './expertguide.js';
 
 // The format registry: a format is a canvas (pixels) and the picture ratio to
 // ask the model for. Everything else about a layout — zones, text sizes,
@@ -74,7 +75,40 @@ function loadFormats(): { formats: Record<string, PosterFormat>; defaultId: stri
       ...(entry.fit === undefined ? {} : { fit: entry.fit }),
     };
   }
+  checkPlacements(formats);
   return { formats, defaultId: parsed.default };
+}
+
+// Cross-check the registry against the loaded placements table (IM-11): every
+// format must trace to a placement row — by its aspect ratio or its exact
+// pixel size — and a row that names a safe area must match the fractions the
+// format stores, marked "roughly" as Meta's own word.
+export function checkPlacements(formats: Readonly<Record<string, PosterFormat>>, placements: readonly PlacementRow[] = EXPERT_GUIDE.placements): void {
+  const rows = placements;
+  for (const format of Object.values(formats)) {
+    const at = (msg: string): never => {
+      throw new Error(`format "${format.id}": ${msg}`);
+    };
+    const pixels = `${format.canvas.width}x${format.canvas.height}`;
+    const ratio = format.picture.aspect;
+    const matches = rows.filter(
+      (row) =>
+        row.ratio === ratio ||
+        (row.ratio === 'square' && ratio === '1:1') ||
+        row.ratio.includes(pixels) ||
+        row.pixels.includes(pixels),
+    );
+    if (matches.length === 0) at(`no placements row covers ratio ${ratio} or ${pixels}`);
+    for (const row of matches) {
+      const safe = /roughly (\d+)% of the top, (\d+)% of the bottom, and (\d+)% of each side/i.exec(row.other);
+      if (safe === null) continue;
+      const [top, bottom, side] = [Number(safe[1]) / 100, Number(safe[2]) / 100, Number(safe[3]) / 100];
+      const declared = format.safe_area;
+      if (declared === undefined || Math.abs(declared.top - top) > 1e-9 || Math.abs(declared.bottom - bottom) > 1e-9 || Math.abs(declared.side - side) > 1e-9) {
+        at(`safe_area does not match the "${row.placement}" row (${safe[0]})`);
+      }
+    }
+  }
 }
 
 const loaded = loadFormats();

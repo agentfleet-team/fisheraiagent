@@ -62,11 +62,29 @@ export function imageSuggestions(template: Template, formatId: string, request: 
   const pic = pictureFor(template, formatId);
   const fills = menuFills(request, roles);
   const moodId = MOOD_FOR_PURPOSE[template.purpose] ?? 'MATERIAL_FOCUS';
+  // The axes and their order come from the generated change-menu section
+  // ({light, composition preset, mood}); each axis builds one suggestion in
+  // the member's wording. Angle/crop map to the composition axis, prop to
+  // the mood axis, when the section's fallback list is the one loaded.
+  const builders: Record<string, () => ImageSuggestion | undefined> = {
+    composition: () => {
+      const preset = nextPreset(EXPERT_GUIDE.compositions, pic.composition);
+      return preset === undefined ? undefined : { id: 'composition', comment: `Try another composition: ${fillInstruction(preset.instruction, fills)}` };
+    },
+    'composition preset': () => builders['composition'](),
+    angle: () => builders['composition'](),
+    crop: () => builders['composition'](),
+    light: () => ({ id: 'light', comment: `Change the light: ${lightVariant(pic.light ?? PICTURE_GUIDE.realism.light_fallback)}` }),
+    mood: () => {
+      const preset = nextPreset(EXPERT_GUIDE.moods, moodId);
+      return preset === undefined ? undefined : { id: 'mood', comment: `Try another mood: ${fillInstruction(preset.instruction, fills)}` };
+    },
+    prop: () => builders['mood'](),
+  };
   const out: ImageSuggestion[] = [];
-  const composition = nextPreset(EXPERT_GUIDE.compositions, pic.composition);
-  if (composition !== undefined) out.push({ id: 'composition', comment: `Try another composition: ${fillInstruction(composition.instruction, fills)}` });
-  out.push({ id: 'light', comment: `Change the light: ${lightVariant(pic.light ?? PICTURE_GUIDE.realism.light_fallback)}` });
-  const mood = nextPreset(EXPERT_GUIDE.moods, moodId);
-  if (mood !== undefined) out.push({ id: 'mood', comment: `Try another mood: ${fillInstruction(mood.instruction, fills)}` });
+  for (const axis of EXPERT_GUIDE.menuAxes) {
+    const suggestion = builders[axis]?.();
+    if (suggestion !== undefined && !out.some((s) => s.id === suggestion.id)) out.push(suggestion);
+  }
   return out.slice(0, 3);
 }

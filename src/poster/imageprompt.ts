@@ -108,8 +108,17 @@ interface Scene {
   // a new format: verbatim for the phrasing-tolerant renderers, positive for xAI.
   reformat: string | undefined;
   reformatPositive: string | undefined;
-  // The hierarchy line (IM-12), when a product's tiers are tenant data.
+  // The hierarchy line (IM-12), when a product's tiers are tenant data: the
+  // loaded judge question, filled as a statement, plus the accents tail.
   hierarchy: string | undefined;
+  // What the style role grants, from the reference rule (IM-05).
+  styleTail: string;
+  // Whether any attached image actually pictures the product; a style-only
+  // set cannot ground product identity (item: honest missing-product state).
+  productRefs: boolean;
+  // The missing-product disclosure, verbatim from the reference rule, when
+  // attached images are all style references.
+  noProduct: string | undefined;
   refs: Ref[];
   // The member's change, when a previous picture is the first input.
   edit: string | undefined;
@@ -163,6 +172,9 @@ export interface ImagePromptInput {
   photoRoles?: readonly PhotoRole[];
   // The member's picture comment (a revision): one change.
   comment?: string;
+  // The loaded expert guide; tests pass a fixture guide to trace a section
+  // value into the render.
+  expert?: ExpertGuide;
 }
 
 const firstSentence = (s: string): string | undefined => {
@@ -185,13 +197,16 @@ function subjectNameOf(refs: readonly Ref[], brief: string | undefined): string 
 // control pattern: extend and rearrange, never crop the hierarchy away.
 const REFORMAT_RE = /reformat|resize|aspect|ratio|\bcrop\b|9:16|4:5|1:1|3:2|16:9|landscape|portrait|story|square|尺寸|比例|橫式|直式|裁切|換算/i;
 
-// The xAI phrasing of the reformat rule: positive only.
-const REFORMAT_POSITIVE = 'reformat by extending and rearranging, keeping the hierarchy intact';
+// The judge question, filled and turned from a question into a statement:
+// "is the hero the front-most item, with X behind it or to the side" becomes
+// "the hero is the front-most item, with X behind it or to the side".
+const hierarchyStatement = (filledQuestion: string): string =>
+  bare(filledQuestion).replace(/^is (.+?) the /i, '$1 is the ');
 
 function sceneOf(input: ImagePromptInput, guide: PictureGuide): Scene {
   const { request, format, template, textMode, hasPrevious, photoCount, comment, photoRoles = [] } = input;
   const pic = pictureFor(template, format.id);
-  const expert = EXPERT_GUIDE;
+  const expert = input.expert ?? EXPERT_GUIDE;
   const refs = refsOf(hasPrevious, photoCount, photoRoles);
   const brief = plain(request.brief ?? '');
   const change = comment === undefined ? undefined : plain(comment);
@@ -230,6 +245,14 @@ function sceneOf(input: ImagePromptInput, guide: PictureGuide): Scene {
   if (moodPreset === undefined) throw new PosterError('internal_error');
   const priority = refs.length > 0 ? expert.reference.priority : undefined;
   const reformat = change !== undefined && REFORMAT_RE.test(change);
+  const productRefs = refs.some((ref) => ref.kind === 'photo' || ref.kind === 'paired');
+  // The missing-product disclosure (the reference rule's own words): a set of
+  // style-only inputs cannot ground product identity; the job must say so.
+  const np = expert.reference.noProduct;
+  const noProduct =
+    refs.length > 0 && !productRefs
+      ? `${upperFirst(/no trustworthy product reference exists/i.exec(np)?.[0] ?? '')}; ${/do not imply exact fidelity/i.exec(np)?.[0] ?? ''}.`
+      : undefined;
   return {
     guide,
     aspect: format.picture.aspect,
@@ -250,11 +273,16 @@ function sceneOf(input: ImagePromptInput, guide: PictureGuide): Scene {
     priorityTail: priority === undefined ? undefined : (priority.split(':')[1] ?? '').replace(/\.$/, '').trim(),
     overlay: textMode === 'model' ? expert.overlayOnly : undefined,
     reformat: reformat ? expert.layout.reformat : undefined,
-    reformatPositive: reformat ? REFORMAT_POSITIVE : undefined,
+    reformatPositive: reformat ? expert.layout.reformatPositive : undefined,
     hierarchy:
       hier === undefined
         ? undefined
-        : `${hero} is the front-most item, with ${secondary} behind it or to the side, and ${accents} as small touches`,
+        : `${hierarchyStatement(
+            fillInstruction(expert.hierarchy.judgeQuestion, { hero: hero.replace(/^the /i, ''), 'the hero': hero, item: 'item', secondary }),
+          )}, and ${accents} ${expert.hierarchy.accentsTail}`,
+    styleTail: expert.reference.styleTail,
+    productRefs,
+    noProduct,
     refs,
     edit: hasPrevious ? change : undefined,
     redraw: hasPrevious ? undefined : change,
@@ -269,7 +297,7 @@ function sceneOf(input: ImagePromptInput, guide: PictureGuide): Scene {
 // --- shared sentences ----------------------------------------------------
 
 const composition = (s: Scene): string =>
-  `${s.aspect} frame: the product fills about ${s.frameShare} percent of the frame height, placed in the ${s.position} part of the frame`;
+  `${s.aspect} frame: the product fills ${s.expert.corpus.frameShareHedge} ${s.frameShare} percent of the frame height, placed in the ${s.position} part of the frame`;
 
 const keepList = (s: Scene): string => s.guide.edit.keep.join(', ');
 
@@ -288,17 +316,18 @@ const paletteSentence = (s: Scene): string | undefined => {
   return c === undefined ? undefined : `${c}.`;
 };
 
-// One role line per input image, each with exactly one job.
-function roleLine(label: string, ref: Ref, guide: PictureGuide): string {
-  if (ref.kind === 'previous') return `${label} is ${guide.references.previous}.`;
-  if (ref.kind === 'style') return `${label} is a style reference: it guides the lighting, framing, texture, and mood; the product's identity stays with the product photos.`;
+// One role line per input image, each with exactly one job. A style reference
+// gets what the loaded reference rule grants it — nothing more.
+function roleLine(label: string, ref: Ref, s: Scene): string {
+  if (ref.kind === 'previous') return `${label} is ${s.guide.references.previous}.`;
+  if (ref.kind === 'style') return `${label} is a style reference and ${s.styleTail}`;
   if (ref.kind === 'paired') {
-    return `${label} is ${ref.product}. It contains exactly: ${ref.items.join('; ')}. ${guide.references.paired_tail}`;
+    return `${label} is ${ref.product}. It contains exactly: ${ref.items.join('; ')}. ${s.guide.references.paired_tail}`;
   }
-  return `${label} is product photo ${ref.index} of ${ref.total}. ${guide.references.photo}`;
+  return `${label} is product photo ${ref.index} of ${ref.total}. ${s.guide.references.photo}`;
 }
 
-const labelled = (s: Scene, label: (n: number) => string): string[] => s.refs.map((ref) => roleLine(label(ref.n), ref, s.guide));
+const labelled = (s: Scene, label: (n: number) => string): string[] => s.refs.map((ref) => roleLine(label(ref.n), ref, s));
 
 // What each photo shows, in the member's words: material, packaging, setting.
 const detailLines = (s: Scene): string[] =>
@@ -381,14 +410,19 @@ function renderOpenai(s: Scene): string {
   const { realism, marks, references } = s.guide;
   const label = (n: number): string => `Image ${n}`;
   // One exception for the product's own label, stated once; every other
-  // surface stays plain. The negative list and the language rule close it.
-  const noText = `${upperFirst(marks.negatives.join(', '))}, ${marks.english_clause}.`;
-  const surfaces = s.hasPhotos ? `${marks.product_label} ${marks.no_object_marks_with_label}` : marks.no_object_marks;
+  // surface stays plain. The negative list, the corpus's negative clause and
+  // the language rule close it (compose mode only: the model draws the type
+  // in model mode, so an "ignore all text" clause cannot appear there).
+  const noText =
+    s.textMode === 'compose'
+      ? `${upperFirst(marks.negatives.join(', '))}, ${marks.english_clause}. ${upperFirst(s.expert.corpus.negativeClause)}.`
+      : `${upperFirst(marks.negatives.join(', '))}, ${marks.english_clause}.`;
+  const surfaces = s.productRefs ? `${marks.product_label} ${marks.no_object_marks_with_label}` : marks.no_object_marks;
   const constraints = [
     s.textMode === 'compose' ? noText : `${noText} The only type is the exact copy rendered below.`,
     surfaces,
     marks.qr_blank,
-    ...(s.hasPhotos ? [references.preserve_openai] : []),
+    ...(s.productRefs ? [references.preserve_openai] : []),
   ];
   const register = `${realism.register} ${realism.authentic} Avoid ${realism.avoid.join(', ')}.`;
   const lines: string[] = [];
@@ -400,17 +434,18 @@ function renderOpenai(s: Scene): string {
       'Images:',
       ...labelled(s, label),
       ...(s.priority === undefined ? [] : [s.priority]),
+      ...(s.noProduct === undefined ? [] : [upperFirst(s.noProduct)]),
       `Constraints: ${constraints.join(' ')}`,
       `Look: ${register}`,
     );
-    if (s.textMode === 'model') lines.push(setText(s), ...textLines(s), ...copyContext(s));
+    if (s.textMode === 'model') lines.push(`Overlay: ${s.overlay}`, setText(s), ...textLines(s), ...copyContext(s));
     return lines.join('\n');
   }
   lines.push(
-    `Result: one ${s.aspect} real photograph of ${s.subjectName}, the product filling about ${s.frameShare} percent of the frame height in the ${s.position} part, with the ${s.emptyPosition} ${s.emptyShare} percent of the frame left empty for type added later.`,
+    `Result: one ${s.aspect} real photograph of ${s.subjectName}, the product filling ${s.expert.corpus.frameShareHedge} ${s.frameShare} percent of the frame height in the ${s.position} part, with the ${s.emptyPosition} ${s.emptyShare} percent of the frame left empty for type added later.`,
     'Use: the picture of a poster; the type is added over the empty area.',
   );
-  if (s.refs.length > 0) lines.push('Images:', ...labelled(s, label), ...(s.priority === undefined ? [] : [s.priority]));
+  if (s.refs.length > 0) lines.push('Images:', ...labelled(s, label), ...(s.priority === undefined ? [] : [s.priority]), ...(s.noProduct === undefined ? [] : [upperFirst(s.noProduct)]));
   const details = detailLines(s);
   const colour = paletteSentence(s);
   lines.push(
@@ -445,13 +480,13 @@ function renderGemini(s: Scene): string {
   // Each attached image in the narrative's own voice: its role, and for a
   // paired product its exact contents; one exclusion for all of them.
   const roles = s.refs.map((ref) =>
-    ref.kind === 'paired' ? `${label(ref.n)} is ${ref.product}, containing exactly ${ref.items.join(' and ')}.` : roleLine(label(ref.n), ref, s.guide),
+    ref.kind === 'paired' ? `${label(ref.n)} is ${ref.product}, containing exactly ${ref.items.join(' and ')}.` : roleLine(label(ref.n), ref, s),
   );
   const priority = s.priority === undefined ? [] : [s.priority];
   const onlyListed = s.refs.some((ref) => ref.kind === 'paired') ? ['Show only the listed items, in these proportions, and add nothing else.'] : [];
   const shows = detailLines(s).map((line) => line.replace(/^([^:]+): (.*)$/, (_m, name: string, rest: string) => `${name} shows ${lowerFirst(rest)}`));
   const surfaces = [
-    s.hasPhotos
+    s.productRefs
       ? `${marks.positive_surfaces}, ${marks.surfaces_tail_label}, and ${marks.product_label_positive}.`
       : `${marks.positive_surfaces}, ${marks.surfaces_tail}.`,
     marks.qr_blank_positive,
@@ -465,40 +500,73 @@ function renderGemini(s: Scene): string {
       ...roles,
       ...onlyListed,
       ...priority,
+      ...(s.noProduct === undefined ? [] : [upperFirst(s.noProduct)]),
       `Keep ${keepList(s)} exactly the same.`,
       realism.register_positive,
       surfaces,
       ...(s.textMode === 'model' ? [setText(s)] : []),
       ...(typed === undefined ? [] : [typed]),
+      ...(s.overlay === undefined ? [] : [s.overlay]),
       closing,
     ].join(' ');
   }
   const colour = paletteSentence(s);
-  return [
-    `Create a photorealistic ${s.aspect} photograph of ${s.subjectName}, for use as the picture of a poster.`,
-    ...(s.refs.length > 0 ? ['Using the attached images as the only source of the product:', ...roles, ...onlyListed, ...priority, references.preserve_gemini] : []),
-    ...shows,
-    `The photograph shows ${s.subject}.`,
-    `The action and the place come from the member's brief: ${bare(s.brief)}. The brand's own words, for context, are: ${bare(s.brandText)}.`,
-    `${upperFirst(realism.backdrop_context)}.`,
-    `${s.composition === undefined ? '' : `${s.composition} `}${composition(s)}.`,
-    ...(s.hierarchy === undefined ? [] : [`${s.hierarchy}.`]),
-    s.textMode === 'compose'
-      ? `The ${s.emptyPosition} ${s.emptyShare} percent of the frame is a vast, empty, calm, evenly toned backdrop, leaving room for overlaid text.`
-      : setText(s),
-    ...(typed === undefined ? [] : [typed]),
-    lit(s),
-    ...(colour === undefined ? [] : [colour]),
-    realism.register_positive,
-    realism.camera_appearance,
-    s.depth,
-    realism.surface_cues,
-    surfaces,
-    ...(s.redraw === undefined ? [] : [`Requested change: ${sentence(s.redraw)}`]),
-    ...(s.overlay === undefined ? [] : [s.overlay]),
-    `${s.mood}.`,
-    closing,
-  ].join(' ');
+  // The clauses in the corpus's canonical order (subject -> scene -> pose ->
+  // composition -> light -> depth -> negative -> mood); a stage the chain does
+  // not name keeps its written position.
+  const stages = s.expert.corpus.clauseStages;
+  const order = (stage: string): number => {
+    const i = stages.indexOf(stage);
+    return i === -1 ? stages.length : i;
+  };
+  const parts: { stage: string; text: string }[] = [
+    { stage: 'subject', text: `Create a photorealistic ${s.aspect} photograph of ${s.subjectName}, for use as the picture of a poster.` },
+    ...(s.refs.length > 0
+      ? [
+          {
+            stage: 'subject',
+            text: [
+              s.productRefs ? 'Using the attached images as the only source of the product:' : 'Using the attached images:',
+              ...roles,
+              ...onlyListed,
+              ...priority,
+              ...(s.productRefs ? [references.preserve_gemini] : []),
+              ...(s.noProduct === undefined ? [] : [upperFirst(s.noProduct)]),
+            ].join(' '),
+          },
+        ]
+      : []),
+    ...shows.map((t) => ({ stage: 'scene', text: t })),
+    { stage: 'scene', text: `The photograph shows ${s.subject}.` },
+    { stage: 'scene', text: `The action and the place come from the member's brief: ${bare(s.brief)}. The brand's own words, for context, are: ${bare(s.brandText)}.` },
+    { stage: 'scene', text: `${upperFirst(realism.backdrop_context)}.` },
+    { stage: 'composition', text: `${s.composition === undefined ? '' : `${s.composition} `}${composition(s)}.` },
+    ...(s.hierarchy === undefined ? [] : [{ stage: 'composition', text: `${s.hierarchy}.` }]),
+    {
+      stage: 'composition',
+      text:
+        s.textMode === 'compose'
+          ? `The ${s.emptyPosition} ${s.emptyShare} percent of the frame is a vast, empty, calm, evenly toned backdrop, leaving room for overlaid text.`
+          : setText(s),
+    },
+    ...(typed === undefined ? [] : [{ stage: 'composition', text: typed }]),
+    { stage: 'light', text: lit(s) },
+    ...(colour === undefined ? [] : [{ stage: 'light', text: colour }]),
+    { stage: 'depth', text: realism.register_positive },
+    { stage: 'depth', text: realism.camera_appearance },
+    { stage: 'depth', text: s.depth },
+    { stage: 'depth', text: realism.surface_cues },
+    { stage: 'negative', text: surfaces },
+    ...(s.redraw === undefined ? [] : [{ stage: 'negative', text: `Requested change: ${sentence(s.redraw)}` }]),
+    ...(s.overlay === undefined ? [] : [{ stage: 'negative', text: s.overlay }]),
+    { stage: 'negative', text: closing },
+    { stage: 'mood', text: `${bare(s.mood)}.` },
+  ];
+  return parts
+    .map((part, index) => ({ ...part, index }))
+    .sort((a, b) => order(a.stage) - order(b.stage) || a.index - b.index)
+    .map((part) => part.text)
+    .join(' ');
 }
 
 // --- xAI: four to six short sentences in a fixed order, positive phrasing --
@@ -508,10 +576,11 @@ function renderGemini(s: Scene): string {
 // prose: the brief and brand text are folded into the subject sentence, the
 // approved copy is a clause of the last sentence in model mode and absent in
 // compose mode. Never more than six sentences.
-const SENTENCE_END = /[.!?。！？]+(?=\s|$)/g;
-// Sentences of a prompt; the approved text between straight quotes is exact
-// member text and does not count.
-const sentenceCount = (prompt: string): number => (prompt.replace(/"[^"]*"/g, '""').match(SENTENCE_END) ?? []).length;
+const SEGMENTER = new Intl.Segmenter('en', { granularity: 'sentence' });
+// Sentences of the complete rendered prompt, counted the way the check does:
+// every segment, so member punctuation inside the quoted approved copy is
+// measured, not guessed at.
+const sentenceCount = (prompt: string): number => [...SEGMENTER.segment(prompt)].filter((seg) => seg.segment.trim() !== '').length;
 
 const XAI_MAX_SENTENCES = 6;
 
@@ -534,27 +603,41 @@ function renderXai(s: Scene): string {
 function renderXaiWith(s: Scene, dropped: ReadonlySet<XaiSlot>): string {
   const { realism, marks, text } = s.guide;
   const label = (n: number): string => `<IMAGE_${n - 1}>`;
-  const marksPositive = `${marks.positive_surfaces}${s.hasPhotos ? `, and ${marks.product_label_positive}` : ''}, and ${lowerFirst(bare(marks.qr_blank_positive))}`;
+  const marksPositive = `${marks.positive_surfaces}${s.productRefs ? `, and ${marks.product_label_positive}` : ''}, and ${lowerFirst(bare(marks.qr_blank_positive))}`;
   const typed = s.textMode === 'model' ? `${text.inline_lead}: ${inlineText(s)}, with ${text.compact_model}.` : undefined;
   if (s.edit !== undefined) {
     const sources = s.refs.map((ref) =>
       ref.kind === 'previous'
         ? `${label(ref.n)} is ${s.guide.references.previous}`
-        : ref.kind === 'paired'
-          ? `${label(ref.n)} is ${clause(ref.product)}, containing exactly ${ref.items.map(clause).join(' and ')}`
-          : `${label(ref.n)} is product photo ${ref.index} of ${ref.total}`,
+        : ref.kind === 'style'
+          ? `${label(ref.n)} is a style reference and ${bare(s.styleTail)}`
+          : ref.kind === 'paired'
+            ? `${label(ref.n)} is ${clause(ref.product)}, containing exactly ${ref.items.map(clause).join(' and ')}`
+            : `${label(ref.n)} is product photo ${ref.index} of ${ref.total}`,
     );
+    const keep = `Keep ${keepList(s)} exactly as they are${s.reformatPositive === undefined ? '' : `, and ${s.reformatPositive}`}, as ${lowerFirst(realism.register_positive)}`;
+    const disclosure = s.productRefs ? [] : [bare(s.noProduct ?? '')];
+    const priority = s.priorityTail === undefined ? [] : [`priority ${s.priorityTail}`];
+    if (s.textMode === 'model') {
+      // Sentence budget: keep+sources share one sentence; marks, the text
+      // area and the overlay rule share another, so the typed line has room.
+      return [
+        sentence(`Change only this: ${bare(s.edit)}`),
+        `${[keep, ...sources, ...disclosure, ...priority].filter((c) => c !== '').join('; ')}.`,
+        `${upperFirst(marksPositive)}, with the text set in the ${s.emptyPosition} ${s.emptyShare} percent of the frame on a calm, evenly toned area${s.overlay === undefined ? '' : `, and ${bare(s.overlay)}`}.`,
+        ...(typed === undefined ? [] : [typed]),
+      ].join(' ');
+    }
     return [
       sentence(`Change only this: ${bare(s.edit)}`),
-      `Keep ${keepList(s)} exactly as they are${s.reformatPositive === undefined ? '' : `, and ${s.reformatPositive}`}, as ${lowerFirst(realism.register_positive)}`,
-      `${upperFirst(sources.join('; '))}.`,
+      `${keep}.`,
+      `${upperFirst([...sources, ...disclosure, ...priority].filter((c) => c !== '').join('; '))}.`,
       `${upperFirst(lowerFirst(marksPositive))}.`,
-      ...(s.textMode === 'model' ? [setText(s)] : []),
-      ...(typed === undefined ? [] : [typed]),
+      `${upperFirst(s.expert.corpus.negativeClause)}.`,
     ].join(' ');
   }
   const colour = paletteClause(s);
-  // Each photo in one sentence: its role, its contents (paired) or its
+  // Each photo in one clause: its role, its contents (paired) or its
   // description, then the one exclusion.
   // Interpolated member text (descriptions, product names, contents) joins as
   // one clause, so it cannot add sentences.
@@ -563,7 +646,7 @@ function renderXaiWith(s: Scene, dropped: ReadonlySet<XaiSlot>): string {
   const sources = s.refs.flatMap((ref) => {
     if (ref.kind === 'photo') return [`${label(ref.n)} is product photo ${ref.index} of ${ref.total}${describe(ref)}`];
     if (ref.kind === 'style') {
-      return [`${label(ref.n)} is a style reference that guides lighting, framing, texture and mood${describe(ref)}`];
+      return [`${label(ref.n)} is a style reference and ${bare(s.styleTail)}${describe(ref)}`];
     }
     if (ref.kind === 'paired') {
       return [`${label(ref.n)} is ${clause(ref.product)}, containing exactly ${ref.items.map(clause).join(' and ')}${describe(ref)}`];
@@ -571,21 +654,34 @@ function renderXaiWith(s: Scene, dropped: ReadonlySet<XaiSlot>): string {
     return [];
   });
   const paired = s.refs.some((ref) => ref.kind === 'paired');
+  const priorityTail = s.priorityTail === undefined ? '' : `; priority ${s.priorityTail}`;
+  const sourcesTail = s.productRefs
+    ? `they are the only source of the product, in its exact shape, colour, portion and count${paired ? ', and add nothing else' : ''}${priorityTail}`
+    : `${bare(s.noProduct ?? '')}${priorityTail}`;
+  const sourcesText = sources.length === 0 ? '' : `${upperFirst(sources.join('; '))}; ${sourcesTail}.`;
   const brief = s.brief === '(none given)' || dropped.has('brief') ? '' : `; the brief says ${clause(s.brief)}`;
   const brand = s.brandText === '(none given)' || dropped.has('brand') ? '' : `; brand text ${clause(s.brandText)}`;
   const redraw = s.redraw === undefined ? '' : `; requested change ${clause(s.redraw)}`;
-  const light = `${lit(s).replace(/\.$/, '')}${colour === undefined ? '' : `, and ${lowerFirst(colour)}`}, with ${lowerFirst(bare(s.mood))}.`;
+  const lightCore = `Lit by ${lowerFirst(bare(s.light))}${colour === undefined ? '' : `, and ${lowerFirst(colour)}`}, with ${lowerFirst(bare(s.mood))}`;
+  const look = `${bare(realism.register_positive)}, with ${lowerFirst(realism.grain_lead)}, and ${realism.backdrop_context}; ${lowerFirst(marksPositive)}.`;
+  if (s.textMode === 'model') {
+    // Sentence budget: the sources fold into the subject sentence; light,
+    // mood, composition, the text area and the overlay rule share one
+    // sentence, so the typed line has room.
+    return [
+      `A real photograph of ${clause(s.subjectName)}, ${s.subject}${brief}${brand}${redraw}${sources.length === 0 ? '' : `; ${sources.join('; ')}; ${sourcesTail}`}.`,
+      look,
+      `${lightCore}; ${composition(s)}${s.composition === undefined ? '' : `, ${lowerFirst(bare(s.composition))}`}${s.hierarchy === undefined ? '' : `, ${lowerFirst(bare(s.hierarchy))}`}, with the text set in the ${s.emptyPosition} ${s.emptyShare} percent of the frame on a calm, evenly toned area${s.overlay === undefined ? '' : `; ${bare(s.overlay)}`}.`,
+      ...(typed === undefined ? [] : [typed]),
+    ].join(' ');
+  }
   return [
     `A real photograph of ${clause(s.subjectName)}, ${s.subject}${brief}${brand}${redraw}.`,
-    ...(sources.length > 0
-      ? [`${upperFirst(sources.join('; '))}; they are the only source of the product, in its exact shape, colour, portion and count${paired ? ', and add nothing else' : ''}${s.priorityTail === undefined ? '' : `; priority ${s.priorityTail}`}.`]
-      : []),
-    `${bare(realism.register_positive)}, with ${lowerFirst(realism.grain_lead)}, and ${realism.backdrop_context}; ${lowerFirst(marksPositive)}.`,
-    light,
-    s.textMode === 'compose'
-      ? `${composition(s)}${s.composition === undefined ? '' : `, ${lowerFirst(bare(s.composition))}`}, and the ${s.emptyPosition} ${s.emptyShare} percent of the frame is a smooth, evenly toned, softly out-of-focus backdrop.`
-      : `${composition(s)}${s.composition === undefined ? '' : `, ${lowerFirst(bare(s.composition))}`}, with the text set in the ${s.emptyPosition} ${s.emptyShare} percent of the frame on a calm, evenly toned area, and the exact brand marks — logos, QR codes, prices, contact details — left for code.`,
-    ...(typed === undefined ? [] : [typed]),
+    ...(sourcesText === '' ? [] : [sourcesText]),
+    look,
+    `${lightCore}.`,
+    `${composition(s)}${s.composition === undefined ? '' : `, ${lowerFirst(bare(s.composition))}`}${s.hierarchy === undefined ? '' : `, ${lowerFirst(bare(s.hierarchy))}`}, and the ${s.emptyPosition} ${s.emptyShare} percent of the frame is a smooth, evenly toned, softly out-of-focus backdrop.`,
+    `${upperFirst(s.expert.corpus.negativeClause)}.`,
   ].join(' ');
 }
 

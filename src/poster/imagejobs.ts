@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { imageDims, renderPoster } from './compose.js';
+import { renderPoster } from './compose.js';
 import type {
   CheckFinding,
   ImageAsset,
@@ -18,7 +18,7 @@ import { resolveJobLayout, type Template } from './templates.js';
 import { splitChanges, tooManyChanges } from './changes.js';
 import { isComplexScene, referenceLimit, type ImageModel, type Picture } from './imagemodels.js';
 import { imageSuggestions } from './changemenu.js';
-import { askedAspect, PICTURE_GUIDE } from './pictureguide.js';
+import { PICTURE_GUIDE } from './pictureguide.js';
 import { logLine, type PosterLogSink } from './log.js';
 import { buildImagePrompt, PICTURE_PROMPT_VERSION } from './imageprompt.js';
 import {
@@ -31,6 +31,7 @@ import {
   parseJudgement,
   photoRoles,
   withIssues,
+  POSTER_TEXT,
   type PhotoRole,
   type CheckTarget,
 } from './imagecheck.js';
@@ -134,48 +135,58 @@ function hierarchyOf(request: ImageJobRequest): { hero: string; secondary: strin
   return undefined;
 }
 
-// The per-run quality rows (IM-06, IM-21): product fidelity from the paired
-// check, the delivered-vs-asked ratio, the logo, the drawn text against the
-// approved lines and the parent binding — each PASS, FAIL, NEEDS_REVIEW or
-// NOT_RUN.
+// The per-run quality rows (IM-06, IM-21): each row's verdict comes only from
+// evidence the run actually exercised — product fidelity needs an observed
+// product, the text rows need the judge's poster-text readback, the format
+// row compares the delivered poster with the requested canvas — each PASS,
+// FAIL, NEEDS_REVIEW or NOT_RUN.
 function qualityRows(input: {
-  provider: Provider;
-  aspect: [number, number];
-  asked: [number, number];
-  dims: { width: number; height: number };
   roles: readonly PhotoRole[];
+  // The product targets the judge actually got (paired products).
+  productTargets: readonly CheckTarget[];
+  // Whether a poster-text target was sent and the check ran.
+  textChecked: boolean;
   check: PictureCheck | undefined;
   hasLogo: boolean;
   textMode: 'compose' | 'model';
+  // The delivered poster's pixels, compared with the requested canvas.
+  delivered: { width: number; height: number };
+  canvas: { width: number; height: number };
   boundPrevious: boolean;
 }): QualityRow[] {
   const rows: QualityRow[] = [];
   const productRefs = input.roles.some((r) => r.role !== 'style');
   const checked = input.check !== undefined && input.check.status !== 'unchecked';
-  if (!productRefs) rows.push({ id: 'PRODUCT_FIDELITY', state: 'NEEDS_REVIEW' });
-  else if (checked) rows.push({ id: 'PRODUCT_FIDELITY', state: input.check?.status === 'clean' ? 'PASS' : 'FAIL' });
-  else rows.push({ id: 'PRODUCT_FIDELITY', state: 'NOT_RUN' });
+  const findings = input.check?.findings ?? [];
+  const productIssues = findings.some((f) => f.product !== POSTER_TEXT);
+  const textIssues = findings.some((f) => f.product === POSTER_TEXT);
+  // Fidelity needs an observed product: style-only inputs have none, an
+  // unlinked photo has no contents description to verify against.
+  if (!productRefs || input.productTargets.length === 0) rows.push({ id: 'PRODUCT_FIDELITY', state: 'NEEDS_REVIEW' });
+  else if (!checked) rows.push({ id: 'PRODUCT_FIDELITY', state: 'NOT_RUN' });
+  else rows.push({ id: 'PRODUCT_FIDELITY', state: productIssues ? 'FAIL' : 'PASS' });
   rows.push({ id: 'MANDATORY_BRAND_ELEMENTS', state: input.hasLogo ? 'PASS' : 'NEEDS_REVIEW' });
-  // The drawn type against the approved lines: compose sets it by code; in
-  // model mode the judge's poster-text finding is the evidence.
-  if (input.textMode === 'compose') {
-    rows.push({ id: 'TEXT_FIDELITY', state: 'PASS' });
-    rows.push({ id: 'LANGUAGE_COMPLIANCE', state: 'PASS' });
-  } else if (checked) {
-    rows.push({ id: 'TEXT_FIDELITY', state: input.check?.status === 'clean' ? 'PASS' : 'FAIL' });
-    rows.push({ id: 'LANGUAGE_COMPLIANCE', state: input.check?.status === 'clean' ? 'PASS' : 'FAIL' });
-  } else {
-    rows.push({ id: 'TEXT_FIDELITY', state: 'NOT_RUN' });
-    rows.push({ id: 'LANGUAGE_COMPLIANCE', state: 'NOT_RUN' });
-  }
+  // The drawn type against the approved lines, as its own rows: compose sets
+  // it by code; in model mode the judge's poster-text readback is the
+  // evidence (the same readback covers the wording, so each row carries its
+  // own verdict).
+  const textState = (): QualityRow['state'] => {
+    if (input.textMode === 'compose') return 'PASS';
+    if (!input.textChecked) return 'NOT_RUN';
+    return textIssues ? 'FAIL' : 'PASS';
+  };
+  rows.push({ id: 'TEXT_FIDELITY', state: textState() });
+  rows.push({ id: 'LANGUAGE_COMPLIANCE', state: textState() });
   if (checked) {
-    const marked = (input.check?.findings ?? []).some((f) => f.extra.some((e) => e.toLowerCase().startsWith('visible text or mark')));
+    const marked = findings.some((f) => f.extra.some((e) => e.toLowerCase().startsWith('visible text or mark')));
     rows.push({ id: 'FORBIDDEN_ELEMENTS', state: marked ? 'FAIL' : 'PASS' });
   } else rows.push({ id: 'FORBIDDEN_ELEMENTS', state: 'NOT_RUN' });
-  // The delivered ratio against what the provider was asked to draw (not the
-  // requested aspect — xAI answers 4:5 with 3:4, then code crops).
-  const [aw, ah] = input.asked;
-  const ok = Math.abs(input.dims.width / input.dims.height - aw / ah) <= 0.02;
+  // The delivered poster against the requested canvas: whatever the provider
+  // drew, the compositor crops and sizes to the format's canvas — the check
+  // is on the poster the member gets.
+  const { width, height } = input.delivered;
+  const { width: cw, height: ch } = input.canvas;
+  const ok = cw !== 0 && ch !== 0 && Math.abs(width / height - cw / ch) <= 0.02;
   rows.push({ id: 'FORMAT_COMPLIANCE', state: ok ? 'PASS' : 'FAIL' });
   rows.push({ id: 'PARENT_IMAGE_BINDING', state: input.boundPrevious ? 'PASS' : 'NOT_RUN' });
   return rows;
@@ -257,6 +268,19 @@ export class ImageJobStore {
       let promptVersion: PictureVersionRecord | undefined;
       let check: PictureCheck | undefined;
       let roles: PhotoRole[] = [];
+      // The check-side inputs for the quality rows; set only when the picture
+      // was drawn this run (a recompose keeps the stored check untouched).
+      let qualityInput:
+        | {
+            roles: readonly PhotoRole[];
+            productTargets: readonly CheckTarget[];
+            textChecked: boolean;
+            check: PictureCheck | undefined;
+            hasLogo: boolean;
+            textMode: 'compose' | 'model';
+            boundPrevious: boolean;
+          }
+        | undefined;
       if (request.previous !== undefined && recompose) {
         // Text/layout revision: recompose on the stored picture bytes. Zero
         // model calls — there is no picture node.
@@ -324,10 +348,24 @@ export class ImageJobStore {
           throw err;
         }
         // check: compare the picture with the contents descriptions of the
-        // paired products; one self-correction at most, then stop.
+        // paired products; one self-correction at most, then stop. A
+        // hierarchy without any paired product still gets the question — the
+        // hero's product joins the targets when it has contents.
         const typed = textMode === 'model' ? textTarget(request.copy) : undefined;
-        const targets = [...checkTargets(roles), ...(typed === undefined ? [] : [typed])];
-        if (targets.length > 0 && this.deps.visionFactory !== undefined) {
+        const hier = hierarchyOf(request);
+        const productTargets = checkTargets(roles);
+        if (hier !== undefined) {
+          const hp = (request.brand_profile?.products ?? []).find((p) => p.hierarchy?.hero !== undefined);
+          if (
+            hp !== undefined &&
+            hp.contents.length > 0 &&
+            !productTargets.some((t) => t.product.trim().toLowerCase() === hp.name.trim().toLowerCase())
+          ) {
+            productTargets.push({ product: hp.name, contents: hp.contents });
+          }
+        }
+        const targets = [...productTargets, ...(typed === undefined ? [] : [typed])];
+        if ((targets.length > 0 || hier !== undefined) && this.deps.visionFactory !== undefined) {
           const outcome = await this.checkAndCorrect(
             { request, format, template, textMode, refs, roles, targets, picture: generated, apiKey },
             node,
@@ -335,19 +373,15 @@ export class ImageJobStore {
           generated = outcome.picture;
           check = outcome.check;
         }
-        // The per-run quality rows ride on the check record (IM-06, IM-21).
-        const quality = qualityRows({
-          provider: request.provider,
-          aspect: [0, 0],
-          asked: askedAspect(request.provider, format.picture.aspect),
-          dims: imageDims(generated.data),
+        qualityInput = {
           roles,
+          productTargets,
+          textChecked: check !== undefined && typed !== undefined,
           check,
           hasLogo: request.logo !== undefined,
           textMode,
           boundPrevious: request.previous !== undefined && sourcePrevious,
-        });
-        check = { status: 'unchecked', corrected: false, findings: [], ...check, quality };
+        };
       }
       // compose: code places the logo and (in compose mode) the text.
       const compose = node('compose');
@@ -372,6 +406,17 @@ export class ImageJobStore {
       } catch (err) {
         compose.fail(err);
         throw err;
+      }
+      // The per-run quality rows ride on the check record (IM-06, IM-21); the
+      // format row compares the delivered poster with the requested canvas,
+      // so it is computed after composition.
+      if (qualityInput !== undefined) {
+        const quality = qualityRows({
+          ...qualityInput,
+          delivered: { width: poster.width, height: poster.height },
+          canvas: format.canvas,
+        });
+        check = { status: 'unchecked', corrected: false, findings: [], ...check, quality };
       }
       const gaps: string[] = [];
       if (request.logo === undefined) gaps.push('logo');

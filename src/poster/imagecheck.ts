@@ -1,4 +1,5 @@
 import { checkFindingSchema, type CheckFinding, type CopyDraft, type ImageJobRequest } from './contract.js';
+import { EXPERT_GUIDE, fillInstruction } from './expertguide.js';
 
 // The check node's pure parts (intent rule 32, #159): which product photo is
 // paired with which contents description, the question the vision model is
@@ -99,7 +100,12 @@ export function buildJudgePrompt(
     ...(hierarchy === undefined
       ? []
       : [
-          `Judge the visual hierarchy too: is ${hierarchy.hero} the front-most item, with ${hierarchy.secondary.join(' and ') || 'the supporting items'} behind it or to the side? A supporting item that covers or out-sizes ${hierarchy.hero} goes in "extra" on its product, written "${HERO_PREFIX}: <what>".`,
+          `Judge the visual hierarchy too: ${fillInstruction(EXPERT_GUIDE.hierarchy.judgeQuestion, {
+            hero: hierarchy.hero.replace(/^the /i, ''),
+            'the hero': `the ${hierarchy.hero.replace(/^the /i, '')}`,
+            item: 'item',
+            secondary: hierarchy.secondary.join(' and ') || 'the supporting items',
+          })}? A supporting item that covers or out-sizes ${hierarchy.hero} goes in "extra" on its product, written "${HERO_PREFIX}: <what>".`,
         ]),
     `Also report any visible letters, numbers, stamps, embossing, labels, logos or brand marks on any object in the picture, including food and packaging. Add each as an "extra" entry of the product it is on, or of the first product when it is on no listed product, written "${MARK_PREFIX}: <what and where>". This rule overrides the limit above: it covers every object, the background and props too.${productLabels ? ' The one exception is lettering a product carries on its own label or packaging in the reference photos: when the picture shows that label unchanged, it is not a mark. A label that differs from the reference photo, or any stamp, embossing or added lettering on that product, is a mark and goes in "extra".' : ''}${typed ? ` The one exception is the type of the product named "${POSTER_TEXT}": those lines are meant to be in the picture.` : ''}`,
     ...(typed

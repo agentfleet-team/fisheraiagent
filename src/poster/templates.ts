@@ -3,7 +3,7 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { FORMATS, SLUG, type PosterFormat } from './formats.js';
-import { COMPOSITION_IDS } from './expertguide.js';
+import { COMPOSITION_IDS, EXPERT_GUIDE } from './expertguide.js';
 
 // Poster templates are versioned data (#136, intent rules 36-40). One JSON
 // file per template in templates/ is shared by every tenant; both engines
@@ -206,6 +206,19 @@ export function backingPaint(b: Backing): Box {
   return [x, y, w, Math.min(1 - y, h + b.feather)];
 }
 
+// The corpus light recipe, applied to the light specs the prompts carry:
+// every facet the recipe names (direction, quality, a named edge or surface
+// effect) must be visibly present in the spec, or the picture prompt would
+// promise a light it does not describe.
+export function lightSpecOk(spec: string): boolean {
+  const recipe = EXPERT_GUIDE.corpus.light;
+  const s = spec.toLowerCase();
+  if (/direction/.test(recipe) && !/\b(left|right|above|below|top|bottom|front|back|side|behind|overhead|north|south|east|west)\b/.test(s)) return false;
+  if (/quality/.test(recipe) && !/\b(soft|hard|diffus\w*|warm|cool|bright|gentle|natural|golden|harsh|flat|even|directional|daylight)\w*\b/.test(s)) return false;
+  if (/edge|surface/.test(recipe) && !/\b(highlight|shadow|edge|glow|sheen|reflect\w*|rim|falloff|surface)\w*\b/.test(s)) return false;
+  return true;
+}
+
 // Cross-field rules: the template's promises (text never on the product, text
 // inside the empty area, every variable declared) hold for every format.
 function check(t: Template): void {
@@ -230,6 +243,12 @@ function check(t: Template): void {
     if (pos === emp) fail(`picture.position and picture.empty_area.position must differ in format "${formatId}"`);
   }
   if (t.picture.position === t.picture.empty_area.position) fail('picture.position and picture.empty_area.position must differ');
+  // Every light spec that can reach a prompt must satisfy the corpus light
+  // recipe (direction, quality, a named edge or surface effect).
+  if (t.picture.light !== undefined && !lightSpecOk(t.picture.light)) fail('picture.light does not satisfy the corpus light recipe');
+  for (const [formatId, over] of Object.entries(t.picture.per_format ?? {})) {
+    if (over?.light !== undefined && !lightSpecOk(over.light)) fail(`picture.per_format "${formatId}" light does not satisfy the corpus light recipe`);
+  }
   if (t.status === 'active' && Object.keys(t.formats).length === 0) fail('an active template needs at least one format');
   for (const [formatId, fz] of Object.entries(t.formats)) {
     const at = (msg: string): never => fail(`format "${formatId}": ${msg}`);
@@ -258,6 +277,11 @@ function check(t: Template): void {
       if (v === undefined) at(`zone "${z.id}" reads undeclared variable "${z.var}"`);
       if (z.kind === 'text') {
         if (z.min_pt > z.size_pt) at(`zone "${z.id}" min_pt is above size_pt`);
+        // A chip draws the accent colour; the lead-colour rule names where
+        // the accent may be spent (price, keyword, CTA).
+        if (z.style === 'chip' && !EXPERT_GUIDE.leadColour.accentVars.includes(z.var)) {
+          at(`chip zone "${z.id}" spends the accent on "${z.var}", which the accent-spend rule does not allow`);
+        }
         if (overlaps(z.box, picture.box)) at(`text zone "${z.id}" overlaps the picture box`);
         if (!inside(z.box, empty)) at(`text zone "${z.id}" is outside the empty area`);
         if (safe !== undefined && !inside(z.box, safe)) at(`text zone "${z.id}" reaches into the placement's unsafe area`);
