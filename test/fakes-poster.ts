@@ -555,3 +555,7 @@ export function fakeVisionProviderFetch(options: FakeVisionProviderOptions, mode
     });
   };
 }
+
+// The member-visible selling point a model FAB object becomes.
+export const pointsOf = (v: { selling_points: readonly { feature: string; benefit: string }[] }): string[] =>
+  v.selling_points.map((p) => `${p.feature}: ${p.benefit}`);

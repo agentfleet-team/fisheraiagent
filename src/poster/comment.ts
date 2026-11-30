@@ -13,13 +13,16 @@
 // direction, alone or beside replacements, goes to the model and the
 // replacements still win over the model's change.
 import { draftSchema, type AssumptionField, type Assumptions, type CopyDraft, type Purpose, type Question } from './contract.js';
-import { normalizeQuestions } from './contract.js';
+import { isOpenField, normalizeQuestions, type OpenField } from './contract.js';
 
 export interface ParsedComment {
   // Copy field → the member's replacement text, applied verbatim.
   replacements: Partial<CopyDraft>;
   // Assumption field → the member's answer, applied as given.
   answers: Map<AssumptionField, string>;
+  // Open detail (offer, price, period) → the member's answer. It goes to the
+  // model as direction; the question leaves the pending list.
+  openAnswers: Map<OpenField, string>;
   // The lines that are neither: the direction the model revises on.
   direction: string;
 }
@@ -73,7 +76,14 @@ function setReplacement(replacements: Partial<CopyDraft>, field: keyof CopyDraft
 export function parseComment(comment: string, questions: readonly Question[]): ParsedComment {
   const replacements: Partial<CopyDraft> = {};
   const answers = new Map<AssumptionField, string>();
+  const openAnswers = new Map<OpenField, string>();
   const direction: string[] = [];
+  const answer = (q: Question, text: string): void => {
+    if (isOpenField(q.field)) {
+      openAnswers.set(q.field, text);
+      direction.push(`${q.field}: ${text}`);
+    } else answers.set(q.field, text);
+  };
   for (const line of comment.split('\n')) {
     const trimmed = line.trim();
     if (trimmed === '') continue;
@@ -85,7 +95,7 @@ export function parseComment(comment: string, questions: readonly Question[]): P
       if (/^\d{1,2}$/.test(head)) {
         const q = questions[Number(head) - 1];
         if (q !== undefined) {
-          answers.set(q.field, colon[2].trim());
+          answer(q, colon[2].trim());
           continue;
         }
       }
@@ -96,13 +106,13 @@ export function parseComment(comment: string, questions: readonly Question[]): P
     if (numbered !== null) {
       const q = questions[Number(numbered[1]) - 1];
       if (q !== undefined) {
-        answers.set(q.field, numbered[2].trim());
+        answer(q, numbered[2].trim());
         continue;
       }
     }
     direction.push(trimmed);
   }
-  return { replacements, answers, direction: direction.join('\n') };
+  return { replacements, answers, openAnswers, direction: direction.join('\n') };
 }
 
 // Words the member uses for the three purposes, mapped back to the purpose
