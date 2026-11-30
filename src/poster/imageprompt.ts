@@ -1,5 +1,6 @@
 import type { CopyDraft, ImageJobRequest } from './contract.js';
 import type { PosterFormat } from './formats.js';
+import type { PhotoRole } from './imagecheck.js';
 
 // Picture prompts: the one place that words what the image model is asked to
 // draw. Shape follows the image-prompt lessons (the link below): a short,
@@ -25,6 +26,8 @@ export const PICTURE_PROMPT_VERSION: Readonly<PicturePromptVersion> = {
 // fixed margin above it.
 const SUBJECT_MARGIN_PCT = 8;
 
+const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
+
 const none = (value: string | undefined): string => (value === undefined || value === '' ? '(none given)' : value);
 
 const copyBlock = (copy: CopyDraft): string[] => [
@@ -48,7 +51,10 @@ const sources = (request: ImageJobRequest): string[] => [
 
 // The image inputs, in the order code attaches them: the previous picture
 // (revisions only), then every product photo. Each gets one role line.
-function referenceLines(hasPrevious: boolean, photoCount: number): string[] {
+// A photo whose product has a contents description gets the paired role line
+// (intent rule 32): the product, its items, and the limit to those items. A
+// photo without one keeps the generic line.
+function referenceLines(hasPrevious: boolean, photoCount: number, roles: readonly PhotoRole[]): string[] {
   const lines: string[] = [];
   let n = 0;
   if (hasPrevious) {
@@ -57,6 +63,13 @@ function referenceLines(hasPrevious: boolean, photoCount: number): string[] {
   }
   for (let i = 1; i <= photoCount; i += 1) {
     n += 1;
+    const role = roles[i - 1];
+    if (role?.product !== undefined && role.contents !== undefined) {
+      lines.push(
+        `Reference ${n} is ${oneLine(role.product)}. It contains exactly: ${role.contents.map(oneLine).join('; ')}. Show only these items, in these proportions; add nothing else.`,
+      );
+      continue;
+    }
     lines.push(
       `Input image ${n} is product photo ${i} of ${photoCount}. It is the only source of the product's shape, colour, portion and arrangement. Draw the product exactly as this photo shows it. Add no object the photo, the brief or the brand text does not show.`,
     );
@@ -89,12 +102,15 @@ export interface ImagePromptInput {
   // Whether the previous picture is the first input image (a revision).
   hasPrevious: boolean;
   photoCount: number;
+  // One role per product photo, in attach order; a missing entry is an
+  // unpaired photo.
+  photoRoles?: readonly PhotoRole[];
   // The member's picture comment (a revision).
   comment?: string;
 }
 
 export function buildImagePrompt(input: ImagePromptInput): string {
-  const { request, format, textMode, hasPrevious, photoCount, comment } = input;
+  const { request, format, textMode, hasPrevious, photoCount, comment, photoRoles = [] } = input;
   const g = geometry(format);
   const aspect = format.picture.aspect;
   const revising = comment !== undefined;
@@ -105,7 +121,7 @@ export function buildImagePrompt(input: ImagePromptInput): string {
   } else {
     lines.push(`Make one ${aspect} photograph.`);
   }
-  lines.push(...referenceLines(hasPrevious, photoCount));
+  lines.push(...referenceLines(hasPrevious, photoCount, photoRoles));
   // subject, scene, composition, light, depth, negative, mood
   lines.push(
     'Subject and arrangement: the product the brief and the brand text describe, one hero subject, on a plain surface with at most one supporting prop that the sources name.',
