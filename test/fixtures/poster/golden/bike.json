@@ -2,12 +2,45 @@
   "brief": "Post for Northgate Bike Repair on the feed. Same-day repairs for commuters. Tone: confident and friendly.",
   "brand_text": "Northgate Bike Repair fixes commuter bikes the same day when they arrive before noon. The shop checks brakes, chain and tires on every bike. Riders can wait in the shop or leave the bike and collect it later.",
   "model_output": {
-    "purpose": { "value": "social", "given": false },
-    "audience": { "value": "commuters who ride to work", "given": true },
-    "platform": { "value": "the shop's social feed", "given": false },
+    "purpose": {
+      "value": "social",
+      "given": false
+    },
+    "audience": {
+      "value": "commuters who ride to work",
+      "given": true
+    },
+    "platform": {
+      "value": "the shop's social feed",
+      "given": false
+    },
+    "brief": {
+      "proposition": {
+        "value": "Broken this morning, rolling by tonight.",
+        "given": false
+      },
+      "offer": {
+        "value": "",
+        "given": false
+      },
+      "period": {
+        "value": "",
+        "given": false
+      },
+      "proof": {
+        "items": [],
+        "given": false
+      }
+    },
     "questions": [
-      { "field": "purpose", "text": "Should this post sell, get shared or tell the brand story?" },
-      { "field": "platform", "text": "Which feed is this post for?" }
+      {
+        "field": "purpose",
+        "text": "Should this post sell, get shared or tell the brand story?"
+      },
+      {
+        "field": "platform",
+        "text": "Which feed is this post for?"
+      }
     ],
     "versions": [
       {
@@ -15,49 +48,118 @@
         "sub": "Same-day repairs for commuter bikes",
         "body": "Bring your bike to Northgate Bike Repair before noon and ride home the same day. We check the brakes, the chain and the tires on every bike.",
         "selling_points": [
-          "Same-day repair when you arrive before noon",
-          "Brakes, chain and tires checked on every bike",
-          "Wait in the shop or collect it later"
+          {
+            "feature": "fixes commuter bikes the same day when they arrive before noon",
+            "benefit": "you ride home on your own bike",
+            "source": "BRAND",
+            "quote": "fixes commuter bikes the same day when they arrive before noon"
+          },
+          {
+            "feature": "checks brakes, chain and tires on every bike",
+            "benefit": "nothing is missed",
+            "source": "BRAND",
+            "quote": "checks brakes, chain and tires on every bike"
+          },
+          {
+            "feature": "wait in the shop or leave the bike and collect it later",
+            "benefit": "pick the way that suits your day",
+            "source": "BRAND",
+            "quote": "Riders can wait in the shop or leave the bike and collect it later"
+          }
         ],
         "cta": "Share this with a commuter",
         "angle": "the commute saved",
         "feeling": "relief on a busy day",
-        "life_forces": [5],
-        "considered": [5, 2, 7],
-        "headline_leads": 5
+        "life_forces": [
+          5
+        ],
+        "considered": [
+          5,
+          2,
+          7
+        ],
+        "headline_leads": 5,
+        "hook": "self-identification",
+        "formula": "4U"
       },
       {
         "headline": "Every bike gets the full check",
         "sub": "Brakes, chain and tires, every time",
         "body": "At Northgate Bike Repair the check never changes: brakes, chain and tires on every bike. Arrive before noon and the repair is done the same day.",
         "selling_points": [
-          "Brakes checked",
-          "Chain checked",
-          "Tires checked",
-          "Same day when you arrive before noon"
+          {
+            "feature": "checks brakes",
+            "benefit": "a safe stop every time",
+            "source": "BRAND",
+            "quote": "checks brakes, chain and tires on every bike"
+          },
+          {
+            "feature": "chain",
+            "benefit": "a smooth ride",
+            "source": "BRAND",
+            "quote": "checks brakes, chain and tires on every bike"
+          },
+          {
+            "feature": "tires",
+            "benefit": "a steady ride",
+            "source": "BRAND",
+            "quote": "checks brakes, chain and tires on every bike"
+          }
         ],
         "cta": "Save this for your next repair",
         "angle": "the thorough check",
         "feeling": "trust in steady work",
-        "life_forces": [3],
-        "considered": [3, 2, 5],
-        "headline_leads": 3
+        "life_forces": [
+          3
+        ],
+        "considered": [
+          3,
+          2,
+          5
+        ],
+        "headline_leads": 3,
+        "hook": "question",
+        "formula": "BAB"
       },
       {
         "headline": "Know a rider with a squeaky chain?",
         "sub": "Point them to same-day repairs",
         "body": "A friend on a commuter bike can bring it to Northgate Bike Repair before noon and ride home the same day. They can wait in the shop or collect the bike later.",
         "selling_points": [
-          "Same-day repair before noon",
-          "Wait or collect it later",
-          "Every bike checked"
+          {
+            "feature": "the same day when they arrive before noon",
+            "benefit": "back on the road fast",
+            "source": "BRAND",
+            "quote": "fixes commuter bikes the same day when they arrive before noon"
+          },
+          {
+            "feature": "wait in the shop or leave the bike and collect it later",
+            "benefit": "pick the way that suits your day",
+            "source": "BRAND",
+            "quote": "Riders can wait in the shop or leave the bike and collect it later"
+          },
+          {
+            "feature": "on every bike",
+            "benefit": "nothing is missed",
+            "source": "BRAND",
+            "quote": "checks brakes, chain and tires on every bike"
+          }
         ],
         "cta": "Tag the rider who needs us",
         "angle": "help a friend out",
         "feeling": "looking out for someone",
-        "life_forces": [8, 7],
-        "considered": [8, 7, 2],
-        "headline_leads": 8
+        "life_forces": [
+          8,
+          7
+        ],
+        "considered": [
+          8,
+          7,
+          2
+        ],
+        "headline_leads": 8,
+        "hook": "supplied-number",
+        "formula": "PAS"
       }
     ]
   }

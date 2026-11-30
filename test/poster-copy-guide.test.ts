@@ -8,7 +8,7 @@ import { createCopyModel } from '../src/poster/models.js';
 import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
 import { parseJudgment, JUDGE_SYSTEM_PROMPT } from '../src/poster/judge.js';
 import { INTERNAL_TERMS, frameNames } from '../src/poster/vocabulary.js';
-import { fakeProviderFetch, type FakeCall } from './fakes-poster.js';
+import { fakeProviderFetch, pointsOf, type FakeCall } from './fakes-poster.js';
 import { COPY_GUIDE_BLOCK, COPY_PROMPT_VERSION, GUIDE_DATA_VERSIONS } from '../src/poster/copyprompt.js';
 import { BLIND_SPOTS } from '../src/poster/guide/blindspots.js';
 import { FRAME_LIBRARY } from '../src/poster/guide/frames.js';
@@ -170,8 +170,8 @@ test('guide: the draft and revise prompts carry the ported content, and the vers
   for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) {
     assert.ok(system.includes(COPY_GUIDE_BLOCK));
   }
-  assert.equal(COPY_PROMPT_VERSION, 'copy-guide-v1a');
-  assert.deepEqual(Object.keys(GUIDE_DATA_VERSIONS).sort(), ['blindspots', 'frames', 'lf8']);
+  assert.equal(COPY_PROMPT_VERSION, 'copy-guide-v1b');
+  assert.deepEqual(Object.keys(GUIDE_DATA_VERSIONS).sort(), ['blindspots', 'expert', 'frames', 'lf8']);
   for (const v of Object.values(GUIDE_DATA_VERSIONS)) assert.match(v, /-v\d/);
 });
 
@@ -253,7 +253,8 @@ test('S20: a considered, aligned lead passes; an out-of-shortlist or secondary l
 });
 
 test('S20: a revision that names drivers is held to the same check', () => {
-  const { angle, feeling, life_forces: _l, considered: _c, headline_leads: _h, ...previous } = ORIGINAL;
+  const { angle, feeling, life_forces: _l, considered: _c, headline_leads: _h, hook: _hkprevious, formula: _fmprevious, selling_points: _spprevious, ...previousRest } = ORIGINAL;
+  const previous = { ...previousRest, selling_points: pointsOf(ORIGINAL) };
   const revise = (patch: Record<string, unknown>) =>
     checkRevision(JSON.stringify({ changes: { cta: 'Order a tin today' }, ...patch }), {
       ...DRAFT_SOURCES,
@@ -294,7 +295,8 @@ test('member output: internal terms in generated copy are refused, the member\'s
     brief: `${GOLDEN.brief} Our shop is called Aida.`,
   });
   assert.equal(own.ok, true, 'a term the member wrote in the brief stays');
-  const { angle, feeling, life_forces: _l, considered: _c, headline_leads: _h, ...previous } = ORIGINAL;
+  const { angle, feeling, life_forces: _l, considered: _c, headline_leads: _h, hook: _hkprevious, formula: _fmprevious, selling_points: _spprevious, ...previousRest } = ORIGINAL;
+  const previous = { ...previousRest, selling_points: pointsOf(ORIGINAL) };
   const revise = (changes: Record<string, string>, replacements = {}) =>
     checkRevision(JSON.stringify({ changes }), {
       ...DRAFT_SOURCES,
@@ -339,7 +341,8 @@ test('S20 judged: self-consistent romance tags on the comfort headline fail; ali
 });
 
 test('S20 judged: a revision that declares drivers supplies both claims and passes the judge', () => {
-  const { angle, feeling, life_forces: _l, considered: _c, headline_leads: _h, ...previous } = ORIGINAL;
+  const { angle, feeling, life_forces: _l, considered: _c, headline_leads: _h, hook: _hkprevious, formula: _fmprevious, selling_points: _spprevious, ...previousRest } = ORIGINAL;
+  const previous = { ...previousRest, selling_points: pointsOf(ORIGINAL) };
   const revise = (patch: Record<string, unknown>, headlineDesire?: number) =>
     checkRevision(JSON.stringify(patch), {
       ...DRAFT_SOURCES,
@@ -479,7 +482,8 @@ test('member output: framework names in copy and in assumptions are refused; ord
     true,
     'a term the member wrote stays',
   );
-  const { angle, feeling, life_forces: _l, considered: _c, headline_leads: _h, ...previous } = ORIGINAL;
+  const { angle, feeling, life_forces: _l, considered: _c, headline_leads: _h, hook: _hkprevious, formula: _fmprevious, selling_points: _spprevious, ...previousRest } = ORIGINAL;
+  const previous = { ...previousRest, selling_points: pointsOf(ORIGINAL) };
   const revise = (changes: Record<string, string>, extra: Record<string, unknown> = {}, patch: Record<string, unknown> = {}) =>
     checkRevision(JSON.stringify({ changes, ...patch }), {
       ...DRAFT_SOURCES,

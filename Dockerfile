@@ -25,5 +25,7 @@ COPY fonts ./fonts
 # Poster format layout data (canvas, boxes, margins, sizes) for the compose node.
 COPY formats ./formats
 COPY templates ./templates
+# Expert guide sections (script-copied text) the copy engine reads as data.
+COPY guides ./guides
 ENTRYPOINT ["node"]
 CMD ["dist/server.js"]

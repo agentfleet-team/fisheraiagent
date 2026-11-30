@@ -146,7 +146,7 @@ export const draftSchema = z
     headline: z.string().trim().min(1).max(120),
     sub: z.string().trim().min(1).max(240),
     body: z.string().trim().min(1).max(2000),
-    selling_points: z.array(z.string().trim().min(1).max(200)).min(3).max(6),
+    selling_points: z.array(z.string().trim().min(1).max(200)).max(6),
     cta: z.string().trim().min(1).max(80),
   })
   .strict();
@@ -164,8 +164,7 @@ const jobCopySchema = z
     selling_points: z.array(z.string().trim().min(1).max(200)).max(6).default([]),
     cta: z.string().trim().max(80).default(''),
   })
-  .strict()
-  .refine((c) => c.selling_points.length === 0 || c.selling_points.length >= 3, { message: 'selling points: 3 to 6' });
+  .strict();
 
 // A version the member sees (#155): the five copy fields plus `angle`, a
 // plain-language label for the approach ("store visit with friends"), and

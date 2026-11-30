@@ -7,7 +7,7 @@ import { isReviseRequest, normalizeQuestions, type Assumptions, type CopyResult,
 import { errorView, PosterError, posterCodeOf, type PosterErrorCode, type PosterErrorView } from './errors.js';
 import { logLine, type PosterLogFields, type PosterLogSink, type PosterNode } from './log.js';
 import type { CopyModel } from './models.js';
-import { buildDraftPrompt, buildRepairPrompt, buildRevisePrompt, buildReviseRepairPrompt, SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE } from './prompt.js';
+import { brandSourceText, buildDraftPrompt, buildRepairPrompt, buildRevisePrompt, buildReviseRepairPrompt, SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE } from './prompt.js';
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'failed';
 
@@ -117,7 +117,7 @@ export class CopyJobStore {
         job_id: id,
         provider: request.provider,
         purpose: made.assumptions.purpose.value,
-        frames: made.strategies.map((s) => `${s.frame.toLowerCase()}:${s.life_forces.join(',')}`).join('|'),
+        frames: made.strategies.map((s) => `${s.frame.toLowerCase()}:${s.life_forces.join(',')}:${(s.hook ?? '').toLowerCase()}:${(s.formula ?? '').toLowerCase()}`).join('|'),
       });
     } catch (err) {
       const code = posterCodeOf(err);
@@ -238,7 +238,7 @@ function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogConte
         const headlineDesires = parsed === undefined ? undefined : await judge(parsed.versions.map((v) => v.headline));
         return checkDraft(output, {
           brief: request.brief,
-          brandText: request.brand_text,
+          brandText: brandSourceText(request),
           givenPurpose: request.purpose,
           headlineDesires,
         });
@@ -306,7 +306,7 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
         return checkRevision(output, {
           headlineDesire: judged,
           brief: request.brief,
-          brandText: request.brand_text,
+          brandText: brandSourceText(request),
           comment: request.comment,
           previous: request.previous,
           angle: request.angle,

@@ -18,11 +18,12 @@ import {
   type ReviseRequest,
 } from '../src/poster/contract.js';
 import { parseComment } from '../src/poster/comment.js';
-import { COPY_GUIDE_BLOCK, COPY_PROMPT_VERSION, PURPOSE_GUIDE } from '../src/poster/copyprompt.js';
+import { COPY_GUIDE_BLOCK, COPY_PROMPT_VERSION } from '../src/poster/copyprompt.js';
+import { FRAME_OF, NINE } from '../src/poster/guide/expert.js';
 import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE } from '../src/poster/prompt.js';
-import { fakeProviderFetch, type FakeCall } from './fakes-poster.js';
+import { fakeProviderFetch, pointsOf, type FakeCall } from './fakes-poster.js';
 
 const GOLDEN_DIR = new URL('./fixtures/poster/golden/', import.meta.url);
 const GOLDEN = readdirSync(GOLDEN_DIR)
@@ -104,7 +105,7 @@ async function reviseJob(request: Omit<ReviseRequest, 'brand_text' | 'provider'>
 // block without a new id (and a new pin) fails here, so a version id always
 // names one text.
 const PINNED: Record<string, string> = {
-  'copy-guide-v1a': '0303f5e9fa49b5005a856b8bf40579ccc0b607a24290c93bcb3d880971c90df4',
+  'copy-guide-v1b': 'd2f4b6f1bb6532b15e3e43d7bc49f26a93bca2b74d66259dd88f7892bd5326b3',
 };
 
 test('prompt version: one id names one block text', () => {
@@ -116,9 +117,9 @@ test('prompt: the draft and revise prompts hold the one shared block with all th
   for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) {
     assert.ok(system.includes(COPY_GUIDE_BLOCK));
   }
-  for (const g of Object.values(PURPOSE_GUIDE)) {
-    assert.ok(COPY_GUIDE_BLOCK.includes(g.frame), g.frame);
-    for (const verb of g.cta_verbs.slice(0, 3)) assert.ok(COPY_GUIDE_BLOCK.includes(verb), verb);
+  for (const [purpose, frame] of Object.entries(FRAME_OF)) {
+    assert.ok(COPY_GUIDE_BLOCK.includes(frame), frame);
+    for (const verb of NINE.ctaVerbs[purpose as keyof typeof FRAME_OF].slice(0, 3)) assert.ok(COPY_GUIDE_BLOCK.includes(verb), verb);
   }
   assert.ok(COPY_GUIDE_BLOCK.includes('Life Force 8'));
 });
@@ -149,7 +150,8 @@ const goldenVersion = (i: number, over: Record<string, unknown>): string =>
   goldenOutput({ versions: JSON.parse(FIRST.output).versions.map((v: Record<string, unknown>, j: number) => (j === i ? { ...v, ...over } : v)) });
 // The five copy fields of a model version — what a `previous` holds.
 const asDraft = (i: number) => {
-  const { angle: _a, feeling: _f, life_forces: _l, considered: _c, headline_leads: _h, ...draft } = JSON.parse(FIRST.output).versions[i];
+  const { angle: _a, feeling: _f, life_forces: _l, considered: _c, headline_leads: _h, hook: _hkdraft, formula: _fmdraft, selling_points: _spdraft, ...draftRest } = JSON.parse(FIRST.output).versions[i];
+  const draft = { ...draftRest, selling_points: pointsOf(JSON.parse(FIRST.output).versions[i]) };
   return draftSchema.parse(draft);
 };
 
@@ -426,7 +428,8 @@ test('numbered answer: an answer marks the field given and the question leaves t
 // --- revisions keep the labels -----------------------------------------------
 
 const PREV_VERSION = JSON.parse(FIRST.output).versions[0] as Record<string, unknown>;
-const { life_forces: _lf, considered: _lc, headline_leads: _lh, angle: PREV_ANGLE, feeling: PREV_FEELING, ...PREV_DRAFT } = PREV_VERSION;
+const { life_forces: _lf, considered: _lc, headline_leads: _lh, hook: _lhk, formula: _lfm, selling_points: _lsp, angle: PREV_ANGLE, feeling: PREV_FEELING, ...PREV_DRAFT_REST } = PREV_VERSION;
+const PREV_DRAFT = { ...PREV_DRAFT_REST, selling_points: pointsOf(PREV_VERSION as { selling_points: { feature: string; benefit: string }[] }) };
 const revSources = {
   ...sources,
   comment: 'Punch up the headline.',

@@ -3,11 +3,41 @@
   "brand_text": "Brightpath Tutoring pairs each student with one tutor who stays with them all term. Tutors send parents a short progress note after every lesson. The first trial lesson is free.",
   "purpose": "brand",
   "model_output": {
-    "purpose": { "value": "brand", "given": true },
-    "audience": { "value": "parents", "given": true },
-    "platform": { "value": "a flyer sent home with students", "given": false },
+    "purpose": {
+      "value": "brand",
+      "given": true
+    },
+    "audience": {
+      "value": "parents",
+      "given": true
+    },
+    "platform": {
+      "value": "a flyer sent home with students",
+      "given": false
+    },
+    "brief": {
+      "proposition": {
+        "value": "Give your child a steady start.",
+        "given": false
+      },
+      "offer": {
+        "value": "",
+        "given": false
+      },
+      "period": {
+        "value": "",
+        "given": false
+      },
+      "proof": {
+        "items": [],
+        "given": false
+      }
+    },
     "questions": [
-      { "field": "platform", "text": "Where will this flyer run?" }
+      {
+        "field": "platform",
+        "text": "Where will this flyer run?"
+      }
     ],
     "versions": [
       {
@@ -15,48 +45,118 @@
         "sub": "One tutor who stays with your child all term",
         "body": "Brightpath Tutoring pairs each student with one tutor for the whole term. After every lesson the tutor sends you a short progress note, so you always know how your child is doing.",
         "selling_points": [
-          "One tutor all term",
-          "A short progress note after every lesson",
-          "The first trial lesson is free"
+          {
+            "feature": "one tutor who stays with them all term",
+            "benefit": "a face the student knows",
+            "source": "BRAND",
+            "quote": "pairs each student with one tutor who stays with them all term"
+          },
+          {
+            "feature": "A short progress note after every lesson",
+            "benefit": "something you can count on",
+            "source": "BRAND",
+            "quote": "A short progress note after every lesson"
+          },
+          {
+            "feature": "The first trial lesson is free",
+            "benefit": "something you can count on",
+            "source": "BRAND",
+            "quote": "The first trial lesson is free"
+          }
         ],
         "cta": "Book the free trial lesson",
         "angle": "a steady start",
         "feeling": "care for your child",
-        "life_forces": [7, 3],
-        "considered": [7, 3, 2],
-        "headline_leads": 7
+        "life_forces": [
+          7,
+          3
+        ],
+        "considered": [
+          7,
+          3,
+          2
+        ],
+        "headline_leads": 7,
+        "hook": "self-identification",
+        "formula": "4U"
       },
       {
         "headline": "One tutor, the whole term",
         "sub": "The same person, every lesson",
         "body": "We are Brightpath Tutoring: one tutor stays with each student all term, and after every lesson you get a short progress note. The first trial lesson is free.",
         "selling_points": [
-          "The same tutor all term",
-          "A progress note after every lesson",
-          "A free first trial lesson"
+          {
+            "feature": "one tutor who stays with them all term",
+            "benefit": "a face the student knows",
+            "source": "BRAND",
+            "quote": "pairs each student with one tutor who stays with them all term"
+          },
+          {
+            "feature": "a short progress note after every lesson",
+            "benefit": "parents stay in the loop",
+            "source": "BRAND",
+            "quote": "Tutors send parents a short progress note after every lesson"
+          },
+          {
+            "feature": "The first trial lesson is free",
+            "benefit": "try it before you commit",
+            "source": "BRAND",
+            "quote": "The first trial lesson is free"
+          }
         ],
         "cta": "Meet your child's tutor",
         "angle": "one steady tutor",
         "feeling": "trust that lasts",
-        "life_forces": [7],
-        "considered": [7, 2, 5],
-        "headline_leads": 7
+        "life_forces": [
+          7
+        ],
+        "considered": [
+          7,
+          2,
+          5
+        ],
+        "headline_leads": 7,
+        "hook": "question",
+        "formula": "BAB"
       },
       {
         "headline": "Always know how your child is doing",
         "sub": "A short progress note after every lesson",
-        "body": "Brightpath Tutoring is built on one idea: you should always know how your child is doing. One tutor stays with each student all term and writes a short progress note after every lesson. The first trial lesson is free.",
+        "body": "One tutor stays with each student all term and writes a short progress note after every lesson. The first trial lesson is free.",
         "selling_points": [
-          "A progress note after every lesson",
-          "One tutor all term",
-          "The first trial lesson is free"
+          {
+            "feature": "a short progress note after every lesson",
+            "benefit": "parents stay in the loop",
+            "source": "BRAND",
+            "quote": "Tutors send parents a short progress note after every lesson"
+          },
+          {
+            "feature": "one tutor who stays with them all term",
+            "benefit": "a face the student knows",
+            "source": "BRAND",
+            "quote": "pairs each student with one tutor who stays with them all term"
+          },
+          {
+            "feature": "The first trial lesson is free",
+            "benefit": "something you can count on",
+            "source": "BRAND",
+            "quote": "The first trial lesson is free"
+          }
         ],
         "cta": "Discover Brightpath Tutoring",
         "angle": "the name behind the notes",
         "feeling": "quiet reassurance",
-        "life_forces": [3],
-        "considered": [3, 2, 5],
-        "headline_leads": 3
+        "life_forces": [
+          3
+        ],
+        "considered": [
+          3,
+          2,
+          5
+        ],
+        "headline_leads": 3,
+        "hook": "supplied-number",
+        "formula": "PAS"
       }
     ]
   }
