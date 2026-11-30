@@ -112,6 +112,20 @@ const readProfileRecord = (page: Page) =>
       }),
   );
 
+const readPosterRecord = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<{ versions: { check?: { status: string } }[]; adopted: number }>((resolve, reject) => {
+        const open = indexedDB.open('poster-brand', 1);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const req = open.result.transaction('kv').objectStore('kv').get('posterVersions');
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        };
+      }),
+  );
+
 test('an invited member signs in, stores brand text and a key, and gets a draft', async () => {
   oidc.email = 'alice@example.com';
   const context = await browser.newContext({ locale: 'en-US' });
@@ -613,6 +627,7 @@ test('a poster version can be recomposed, picture-revised and adopted', async ()
   assert.equal(calls.length, callsBefore);
 
   // The chain persists: a reload restores the versions and the adopted tag.
+  await page.waitForFunction(() => document.documentElement.dataset.posterAdopted === '1');
   await page.reload();
   await page.waitForSelector(READY);
   assert.equal(await page.locator('#iversions .version-tab').count(), 4);
@@ -867,7 +882,8 @@ test('a remaining mismatch shows as one plain line under the poster and never bl
   assert.equal(calls.slice(before).filter((c) => c.url.includes('/images/')).length, 2, 'one regeneration, no more');
   assert.equal(await page.isVisible('#poster-check'), true);
   assert.equal((await page.textContent('#poster-check')) ?? '', 'May not match: extra lemon slice');
-  const stored = JSON.parse((await page.evaluate(() => localStorage.getItem('poster.imageVersions'))) ?? '[]');
+  await page.waitForFunction(() => document.documentElement.dataset.posterSaved === '1');
+  const stored = (await readPosterRecord(page)).versions;
   assert.equal(stored[0]?.check?.status, 'mismatch');
   await page.screenshot({ path: join(SHOTS, 'poster-check-line.png'), fullPage: true });
   await context.close();
@@ -934,4 +950,179 @@ test('failed save followed immediately by Generate never submits an unsaved bran
   const versions = store.versions.map(({ version }) => version);
   assert.deepEqual(versions, [1]);
   assert.deepEqual(requests, [], 'Generate must not post an unsaved profile version after the write aborts');
+});
+
+// #175: poster versions survive a reload (they are saved in IndexedDB like
+// the brand profile), and Generate after a reload makes a new version.
+test('poster versions survive a reload and Generate after the reload adds a new one', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US', acceptDownloads: true });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  await page.click('#settings-btn');
+  await page.fill('#brand-input', BRAND);
+  await page.fill('#key-openai', KEY);
+  await page.click('#save-settings');
+  await page.click('#close-drawer');
+  await page.selectOption('#provider-select', 'openai');
+  setTexts(GOOD);
+  await page.fill('#brief-input', 'Poster for the autumn mug launch.');
+  await page.click('#submit-btn');
+  await page.waitForSelector('#result:not([hidden])');
+  await page.locator('#versions .version-card').nth(0).locator('.v-approve').click();
+  await page.waitForSelector('#final:not([hidden])');
+  const tabs = (n: number) => page.waitForFunction((k) => document.querySelectorAll('#iversions .version-tab').length === k, n);
+  // A full localStorage, as with real pictures of 1-2 MB each: versions must not depend on it.
+  await page.evaluate(() => { const f = 'x'.repeat(100_000); let i = 0; try { for (;;) localStorage.setItem('filler' + i++, f); } catch { /* full */ } });
+  await page.click('#image-btn');
+  await tabs(1);
+  await page.fill('#e-headline', 'Edited headline');
+  await page.click('#recompose-btn');
+  await tabs(2);
+  await page.fill('#pic-comment', 'make the background warmer');
+  await page.click('#picture-revise-btn');
+  await tabs(3);
+  // Committed state is the truth: wait for the storage to hold all three.
+  await page.waitForFunction(() => document.documentElement.dataset.posterSaved === '3');
+
+  await page.reload();
+  await page.waitForSelector(READY);
+  await tabs(3);
+  assert.match((await page.textContent('#poster-version')) ?? '', /v3 · ig-4x5/);
+  assert.equal(await page.inputValue('#e-headline'), 'Edited headline');
+
+  const callsBefore = calls.length;
+  await page.click('#image-btn');
+  await tabs(4);
+  assert.match((await page.textContent('#poster-version')) ?? '', /v4 · ig-4x5/);
+  assert.equal(await page.isHidden('#status'), true);
+  assert.equal(calls.slice(callsBefore).filter((c) => c.url.includes('/images/')).length, 1);
+  await page.waitForFunction(() => document.documentElement.dataset.posterSaved === '4');
+  await page.reload();
+  await page.waitForSelector(READY);
+  await tabs(4);
+  assert.match((await page.textContent('#poster-version')) ?? '', /v4 · ig-4x5/);
+
+  // Clearing the saved settings also clears the saved posters.
+  page.on('dialog', (d) => void d.accept());
+  await page.click('#settings-btn');
+  await page.click('#clear-settings');
+  await page.waitForFunction(() => document.documentElement.dataset.posterSaved === '0');
+  await page.reload();
+  await page.waitForSelector(READY);
+  assert.equal(await page.locator('#iversions .version-tab').count(), 0);
+  await context.close();
+});
+
+test('two tabs retain their separately committed poster versions on reload (#175)', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US', acceptDownloads: true });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  await page.click('#settings-btn');
+  await page.fill('#brand-input', BRAND);
+  await page.fill('#key-openai', KEY);
+  await page.click('#save-settings');
+  await page.click('#close-drawer');
+  await page.selectOption('#provider-select', 'openai');
+  setTexts(GOOD);
+  await page.fill('#brief-input', 'Poster for the autumn mug launch.');
+  await page.click('#submit-btn');
+  await page.waitForSelector('#result:not([hidden])');
+  await page.locator('#versions .version-card').nth(0).locator('.v-approve').click();
+  await page.waitForSelector('#final:not([hidden])');
+  const saved = (tab: Page, count: number) =>
+    tab.waitForFunction((n) => document.documentElement.dataset.posterSaved === String(n), count);
+  await page.click('#image-btn');
+  await saved(page, 1);
+  const tabB = await context.newPage();
+  await tabB.goto(base);
+  await tabB.waitForSelector(READY);
+  await tabB.click('#image-btn');
+  await saved(tabB, 2);
+  await tabB.fill('#e-headline', 'Unique headline committed by tab B');
+  await tabB.click('#recompose-btn');
+  await saved(tabB, 3);
+  await page.click('#image-btn');
+  await saved(page, 4);
+  await tabB.reload();
+  await tabB.waitForSelector(READY);
+  const tabs = tabB.locator('#iversions .version-tab');
+  assert.equal(await tabs.count(), 4);
+  await tabs.nth(2).click();
+  assert.equal(await tabB.inputValue('#e-headline'), 'Unique headline committed by tab B');
+  await context.close();
+});
+
+test('two tabs keep every brand profile version each one saved (#175)', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  await page.click('#settings-btn');
+  await page.fill('#key-openai', KEY);
+  await page.fill('#brand-input', BRAND);
+  await page.click('#save-settings');
+  await waitText(page, '#know-version', /version 1/);
+  const tabB = await context.newPage();
+  await tabB.goto(base);
+  await tabB.waitForSelector(READY);
+  await tabB.click('#settings-btn');
+  await tabB.fill('#brand-input', BRAND + '\nSaved by tab B, first.');
+  await tabB.click('#save-settings');
+  await waitText(tabB, '#know-version', /version 2/);
+  await tabB.fill('#brand-input', BRAND + '\nSaved by tab B, second.');
+  await tabB.click('#save-settings');
+  await waitText(tabB, '#know-version', /version 3/);
+  await page.fill('#brand-input', BRAND + '\nSaved by tab A, later.');
+  await page.click('#save-settings');
+  await waitText(page, '#know-version', /version 4/);
+  await tabB.reload();
+  await tabB.waitForSelector(READY);
+  const { store } = await readProfileRecord(tabB);
+  assert.deepEqual(store.versions.map(({ version }) => version), [1, 2, 3, 4]);
+  await context.close();
+});
+
+test('poster notes are plain words, and versions an older page kept in localStorage move to IndexedDB (#175)', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  const copy = JSON.parse(GOOD).versions[0];
+  const version = {
+    png: TEST_PICTURE_B64,
+    picture: { mime_type: 'image/png', data: TEST_PICTURE_B64 },
+    width: 1,
+    height: 1,
+    gaps: ['logo'],
+    copy: { headline: copy.headline, sub: copy.sub, body: copy.body, selling_points: copy.selling_points, cta: copy.cta },
+    approved_hash: 'a'.repeat(64),
+    format: 'ig-4x5',
+    layout: 'full-bleed-bottom-band',
+    flags: ['too_many:points', 'too_long:cta', 'cut:headline'],
+    text_mode: 'compose',
+    comment: null,
+    parent: null,
+  };
+  await page.evaluate((v) => localStorage.setItem('poster.imageVersions', JSON.stringify([v])), version);
+  await page.reload();
+  await page.waitForSelector(READY);
+  await page.waitForFunction(() => document.documentElement.dataset.posterSaved === '1');
+  assert.equal(
+    await page.textContent('#poster-gaps'),
+    'Good to know (the poster is still made): no logo added yet; Selling points: only some fit this template, the rest were left out; Call to action: shortened to fit; Headline: trimmed to fit',
+  );
+  assert.doesNotMatch((await page.textContent('#poster-gaps')) ?? '', /too_|cut:|_/);
+  assert.equal(await page.evaluate(() => localStorage.getItem('poster.imageVersions')), null);
+  assert.equal((await readPosterRecord(page)).versions.length, 1);
+  await context.close();
 });
