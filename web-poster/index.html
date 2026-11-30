@@ -112,15 +112,46 @@
             <option value="compose" data-i18n="textModeCompose">By code</option>
             <option value="model" data-i18n="textModeModel">By the model</option>
           </select>
+          <label for="format-select" data-i18n="formatLabel">Format</label>
+          <select id="format-select"></select>
           <button id="image-btn" type="button" class="primary" data-i18n="generateImage">Generate poster</button>
         </div>
       </section>
       <section id="poster" hidden>
-        <h2 data-i18n="posterTitle">Poster</h2>
+        <h2><span data-i18n="posterTitle">Poster</span> <span id="poster-version" class="hint"></span></h2>
+        <nav id="iversions" aria-label="Poster versions"></nav>
         <p id="poster-gaps" class="hint" hidden></p>
         <img id="poster-img" alt="">
         <div class="form-row">
-          <button id="poster-download" type="button" class="primary" data-i18n="downloadPng">Download PNG</button>
+          <button id="adopt-btn" type="button" class="primary" data-i18n="adopt">Adopt this version</button>
+        </div>
+        <div class="poster-revise">
+          <h3 data-i18n="reviseTextTitle">Text and layout</h3>
+          <p class="hint" data-i18n="reviseTextHint">Edit the copy or pick a format — the poster is recomposed with no model call.</p>
+          <div class="edit-grid">
+            <label for="e-headline" data-i18n="eHeadline">Headline</label>
+            <input id="e-headline" type="text" maxlength="120">
+            <label for="e-sub" data-i18n="eSub">Sub</label>
+            <input id="e-sub" type="text" maxlength="240">
+            <label for="e-points" data-i18n="ePoints">Selling points (one per line, 3–6)</label>
+            <textarea id="e-points" rows="4"></textarea>
+            <label for="e-body" data-i18n="eBody">Body</label>
+            <textarea id="e-body" rows="3" maxlength="2000"></textarea>
+            <label for="e-cta" data-i18n="eCta">Call to action</label>
+            <input id="e-cta" type="text" maxlength="80">
+            <label for="e-format" data-i18n="formatLabel">Format</label>
+            <select id="e-format"></select>
+          </div>
+          <p id="model-text-hint" class="hint" hidden data-i18n="modelTextHint">The model drew this version's text — a copy change needs a picture revision.</p>
+          <div class="form-row">
+            <button id="recompose-btn" type="button" data-i18n="recompose">Recompose</button>
+          </div>
+          <h3 data-i18n="revisePictureTitle">Picture</h3>
+          <p class="hint" data-i18n="revisePictureHint">Describe what to change in the picture — the model redraws it, the copy stays.</p>
+          <textarea id="pic-comment" rows="2" maxlength="1000" aria-label="Picture revision comment"></textarea>
+          <div class="form-row">
+            <button id="picture-revise-btn" type="button" data-i18n="revisePicture">Revise picture</button>
+          </div>
         </div>
       </section>
     </div>

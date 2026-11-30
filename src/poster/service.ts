@@ -20,6 +20,7 @@ import {
   type Provider,
 } from './contract.js';
 import { errorView, type PosterErrorCode } from './errors.js';
+import { FORMAT_IDS, FORMATS } from './formats.js';
 import { ImageJobStore } from './imagejobs.js';
 import type { ImageModel } from './imagemodels.js';
 import { CopyJobStore } from './jobs.js';
@@ -221,7 +222,8 @@ export function createPosterService(options: PosterServiceOptions): Server {
       return;
     }
     // Assets decode and sniff at the boundary: oversized, undecodable or
-    // mime-mismatched bytes are refused before a job exists.
+    // mime-mismatched bytes are refused before a job exists. The previous
+    // version's picture is checked like an upload.
     const assets = [...(request.logo === undefined ? [] : [request.logo]), ...(request.photos ?? [])];
     for (const asset of assets) {
       const data = Buffer.from(asset.data, 'base64');
@@ -232,13 +234,46 @@ export function createPosterService(options: PosterServiceOptions): Server {
         return;
       }
     }
-    const apiKey = keyOf(req, request.provider);
+    if (request.previous !== undefined) {
+      const previousData = Buffer.from(request.previous.picture.data, 'base64');
+      if (
+        previousData.length === 0 ||
+        previousData.length > MAX_PHOTO_BYTES ||
+        sniffMime(previousData) !== request.previous.picture.mime_type
+      ) {
+        failValidate('invalid_request', request.provider);
+        sendError(res, 400, 'invalid_request');
+        return;
+      }
+      // A revision keeps the version's own text mode: switching it is a new
+      // poster, not a revision.
+      if (request.text_mode !== undefined && request.text_mode !== request.previous.text_mode) {
+        failValidate('invalid_request', request.provider);
+        sendError(res, 400, 'invalid_request');
+        return;
+      }
+      // In model mode the text is drawn into the picture itself, so a
+      // recompose can only change the layout; a changed copy needs the
+      // model and must go through a picture revision.
+      if (
+        request.comment === undefined &&
+        request.previous.text_mode === 'model' &&
+        request.approved_hash !== request.previous.approved_hash
+      ) {
+        failValidate('invalid_request', request.provider);
+        sendError(res, 400, 'invalid_request');
+        return;
+      }
+    }
+    // A recompose makes no model call and needs no key.
+    const recompose = request.previous !== undefined && request.comment === undefined;
+    const apiKey = recompose ? '' : keyOf(req, request.provider);
     if (apiKey === undefined) {
       failValidate('invalid_request', request.provider);
       sendError(res, 400, 'invalid_request');
       return;
     }
-    if (apiKey === '') {
+    if (!recompose && apiKey === '') {
       failValidate('missing_key', request.provider);
       sendError(res, 400, 'missing_key');
       return;
@@ -281,6 +316,10 @@ export function createPosterService(options: PosterServiceOptions): Server {
       send(res, 200, {
         stages: STAGES,
         text_modes: TEXT_MODES,
+        formats: FORMAT_IDS.map((id) => {
+          const f = FORMATS[id];
+          return { id, label: f.label, layout: f.layout, width: f.canvas.width, height: f.canvas.height };
+        }),
         providers: PROVIDERS.map((id) => ({
           id,
           model: options.models[id],

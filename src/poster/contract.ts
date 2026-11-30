@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { isFormatId } from './formats.js';
 
 // The copy job contract. Every input is explicit: a later stage can keep the
 // brief and the brand text on the server without changing this shape.
@@ -15,9 +16,10 @@ export const KEY_HEADERS: Readonly<Record<Provider, string>> = {
   xai: 'x-xai-key',
 };
 
-// Stage of the page (intent rule 6). Stage 2 adds 'image' once a poster exists.
-export type Stage = 'empty' | 'copy' | 'approved' | 'image';
-export const STAGES: readonly Stage[] = ['empty', 'copy', 'approved', 'image'];
+// Stage of the page (intent rule 6). Stage 2 adds 'image' once a poster
+// exists and 'adopted' once the member marks a poster version as final.
+export type Stage = 'empty' | 'copy' | 'approved' | 'image' | 'adopted';
+export const STAGES: readonly Stage[] = ['empty', 'copy', 'approved', 'image', 'adopted'];
 
 export const MAX_BRIEF_CHARS = 4000;
 export const MAX_BRAND_TEXT_CHARS = 50_000;
@@ -93,18 +95,57 @@ export const assetSchema = z
   .strict();
 export type ImageAsset = z.infer<typeof assetSchema>;
 
+const hashSchema = z.string().regex(/^[0-9a-f]{64}$/, 'a sha256 hex of the approved copy');
+
+// One poster version as the page holds it (the version chain lives in the
+// browser; the server stores nothing). `picture` is the raw picture the
+// image model returned — not the composed PNG — so a recompose or an edit
+// call can reuse it byte for byte. A revision request sends the previous
+// version whole.
+export const imageVersionSchema = z
+  .object({
+    picture: assetSchema,
+    copy: draftSchema,
+    approved_hash: hashSchema,
+    format: z.string().min(1).max(40),
+    layout: z.string().min(1).max(40),
+    text_mode: z.enum(['compose', 'model']),
+    // The picture comment that produced this version, and the 1-based
+    // index of the version it was based on; null on the first version.
+    comment: z.string().max(MAX_COMMENT_CHARS).nullable(),
+    parent: z.number().int().min(0).nullable(),
+  })
+  .strict();
+export type ImageVersion = z.infer<typeof imageVersionSchema>;
+
 export const imageJobRequestSchema = z
   .object({
     copy: draftSchema,
-    approved_hash: z.string().regex(/^[0-9a-f]{64}$/, 'approved_hash is the sha256 hex of the approved copy'),
+    approved_hash: hashSchema,
     brief: z.string().trim().max(MAX_BRIEF_CHARS).optional(),
     brand_text: z.string().max(MAX_BRAND_TEXT_CHARS),
     provider: z.enum(['gemini', 'openai', 'xai']),
     text_mode: z.enum(['compose', 'model']).optional(),
+    // A format id from formats/poster.json; a revision inherits the
+    // previous version's format when absent.
+    format: z
+      .string()
+      .min(1)
+      .max(40)
+      .refine(isFormatId, { message: 'unknown format' })
+      .optional(),
     logo: assetSchema.optional(),
     photos: z.array(assetSchema).max(MAX_PHOTOS).optional(),
+    // Stage 2b revisions: `previous` alone recomposes with zero model
+    // calls (the member changed copy or format); `previous` + `comment`
+    // sends the previous picture to the provider's edit route.
+    previous: imageVersionSchema.optional(),
+    comment: z.string().trim().min(1).max(MAX_COMMENT_CHARS).optional(),
   })
-  .strict();
+  .strict()
+  .refine((r) => r.comment === undefined || r.previous !== undefined, {
+    message: 'a picture revision needs the previous version',
+  });
 
 export type ImageJobRequest = z.infer<typeof imageJobRequestSchema>;
 

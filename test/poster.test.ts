@@ -778,8 +778,15 @@ test('config: lists the stages and the three providers with their key headers', 
   const h = await startService(['alice@example.com']);
   try {
     const body: any = await (await fetch(`${h.base}/v1/config`)).json();
-    assert.deepEqual(body.stages, ['empty', 'copy', 'approved', 'image']);
+    assert.deepEqual(body.stages, ['empty', 'copy', 'approved', 'image', 'adopted']);
     assert.deepEqual(body.text_modes, ['compose', 'model']);
+    assert.deepEqual(
+      body.formats.map((f: any) => [f.id, f.layout, f.width, f.height]),
+      [
+        ['ig-4x5', 'lower-third', 1080, 1350],
+        ['story-9x16', 'lower-third', 1080, 1920],
+      ],
+    );
     assert.deepEqual(
       body.providers.map((p: any) => [p.id, p.model, p.image_model, p.key_header]),
       [

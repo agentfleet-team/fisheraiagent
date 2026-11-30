@@ -249,12 +249,87 @@ test('an approved copy becomes a poster the member can download', async () => {
   assert.ok(imageCall);
   assert.ok(!imageCall.body.includes(KEY));
 
-  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#poster-download')]);
-  assert.equal(download.suggestedFilename(), 'poster-v1.png');
+  // Adopt marks the version and downloads it — no provider call.
+  const callsBeforeAdopt = calls.length;
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#adopt-btn')]);
+  assert.equal(download.suggestedFilename(), 'poster-v1-ig-4x5.png');
   const downloadPath = await download.path();
   assert.ok(downloadPath);
   // A real PNG came back.
   assert.deepEqual([...readFileSync(downloadPath).subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  assert.equal(await page.getAttribute('#stage', 'data-stage'), 'adopted');
+  assert.equal(calls.length, callsBeforeAdopt);
+  await context.close();
+});
+
+test('a poster version can be recomposed, picture-revised and adopted', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US', acceptDownloads: true });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector('#job-form:not([hidden])');
+
+  await page.click('#settings-btn');
+  await page.fill('#brand-input', BRAND);
+  await page.fill('#key-openai', KEY);
+  await page.click('#save-settings');
+  await page.click('#close-drawer');
+  await page.selectOption('#provider-select', 'openai');
+
+  setTexts(GOOD);
+  await page.fill('#brief-input', 'Poster for the autumn mug launch.');
+  await page.click('#submit-btn');
+  await page.waitForSelector('#result:not([hidden])');
+  await page.click('#approve-btn');
+  await page.waitForSelector('#final:not([hidden])');
+
+  // The format picker is fed from /v1/config.
+  assert.deepEqual(await page.locator('#format-select option').allTextContents(), [
+    'Instagram post (4:5)',
+    'Story (9:16)',
+  ]);
+
+  await page.click('#image-btn');
+  await page.waitForSelector('#poster:not([hidden])', { timeout: 20_000 });
+  assert.equal(await page.locator('#iversions .version-tab').count(), 1);
+
+  // A text revision recomposes with zero provider calls.
+  await page.fill('#e-headline', 'Edited headline');
+  let callsBefore = calls.length;
+  await page.click('#recompose-btn');
+  await page.waitForFunction(() => document.querySelectorAll('#iversions .version-tab').length === 2);
+  assert.equal(calls.length, callsBefore);
+  assert.equal(await page.inputValue('#e-headline'), 'Edited headline');
+
+  // A picture revision calls the image provider once, through the page.
+  await page.fill('#pic-comment', 'make the background warmer');
+  await page.click('#picture-revise-btn');
+  await page.waitForFunction(() => document.querySelectorAll('#iversions .version-tab').length === 3);
+  assert.equal(calls.slice(callsBefore).filter((c) => c.url.includes('/images/')).length, 1);
+
+  // Changing the format picker without recomposing, then revising the
+  // picture, keeps the revised version's own format.
+  await page.selectOption('#e-format', 'story-9x16');
+  await page.fill('#pic-comment', 'add a soft glow');
+  await page.click('#picture-revise-btn');
+  await page.waitForFunction(() => document.querySelectorAll('#iversions .version-tab').length === 4);
+  assert.match((await page.textContent('#poster-version')) ?? '', /v4 · ig-4x5/);
+
+  // Pick v1 back and adopt it: the download name carries the version and format.
+  await page.locator('#iversions .version-tab').nth(0).click();
+  callsBefore = calls.length;
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#adopt-btn')]);
+  assert.equal(download.suggestedFilename(), 'poster-v1-ig-4x5.png');
+  assert.equal(calls.length, callsBefore);
+
+  // The chain persists: a reload restores the versions and the adopted tag.
+  await page.reload();
+  await page.waitForSelector('#job-form:not([hidden])');
+  assert.equal(await page.locator('#iversions .version-tab').count(), 4);
+  assert.equal(await page.isVisible('#final'), true);
+  assert.match((await page.locator('#iversions .version-tab').nth(0).textContent()) ?? '', /adopted/);
+  assert.equal(await page.getAttribute('#stage', 'data-stage'), 'adopted');
   await context.close();
 });
 

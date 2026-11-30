@@ -3,15 +3,17 @@ import { fileURLToPath } from 'node:url';
 import { Resvg, type ResvgRenderOptions } from '@resvg/resvg-js';
 import type { CopyDraft, ImageMime, TextMode } from './contract.js';
 import { PosterError } from './errors.js';
+import type { PosterFormat } from './formats.js';
 
 // The compose node: one SVG layout rendered to PNG by resvg — the renderer
 // runs in the Linux ARM64 container through the @resvg/resvg-js prebuilt
-// binary. The picture fills the canvas, the logo is placed by code with its
-// alpha kept and no frame, and the text is drawn from the bundled OFL Noto
-// Sans TC static instances (layout defaults from X1 #128: logo top-left,
-// text over the lower part of the poster). The font files are static
-// instances of the variable font because resvg does not apply a variable
-// font's weight axis.
+// binary. The canvas and every layout number come from the format record in
+// formats/poster.json (#131): the picture is cover-cropped to the canvas,
+// the logo is placed by code with its alpha kept and no frame, and the text
+// is drawn from the bundled OFL Noto Sans TC static instances (layout
+// defaults from X1 #128: logo top-left, text over the lower part of the
+// poster). The font files are static instances of the variable font because
+// resvg does not apply a variable font's weight axis.
 
 const FONT_DIR = fileURLToPath(new URL('../../fonts/', import.meta.url));
 export const FONT_FILES = [join(FONT_DIR, 'noto-sans-tc-regular.ttf'), join(FONT_DIR, 'noto-sans-tc-bold.ttf')];
@@ -131,15 +133,14 @@ export function wrapText(text: string, size: number, maxWidth: number): string[]
   return lines;
 }
 
-// Layout units of the X1 reference canvas (848x1264, a 2:3 poster); every
-// size and gap scales by s = H/REF_H and again by the fit factor when the
-// block would overflow the text zone.
-const REF_H = 1264;
-const LOGO_BOX = { x: 36, y: 36, side: 120 };
-const MARGIN = 64;
-const BOTTOM = 56;
-const TEXT_ZONE = 0.46;
+// Typographic ratios (line heights, the cta chip's padding and radius as
+// fractions of its size) stay in code; the absolute pixel values come from
+// the format record. FIT_MIN bounds the shrink factor when the copy
+// overflows the text zone.
 const FIT_MIN = 0.45;
+const CTA_PAD_X = 0.75;
+const CTA_PAD_Y = 0.4;
+const CTA_RADIUS = 0.33;
 
 interface Line {
   text: string;
@@ -157,14 +158,20 @@ interface TextLayout {
 }
 
 // The approved copy as poster lines, bottom-anchored: headline (bold, large),
-// sub, one bullet per selling point, body, then the cta chip.
-function layoutText(copy: CopyDraft, s: number, maxWidth: number): TextLayout {
-  const spec = (size: number, weight: number, lh: number) => ({ size: size * s, weight, lh });
+// sub, one bullet per selling point, body, then the cta chip. Sizes and gaps
+// are the format's pixels times the fit factor.
+function layoutText(copy: CopyDraft, format: PosterFormat, fit: number, maxWidth: number): TextLayout {
+  const spec = (size: number, weight: number, lh: number) => ({ size: size * fit, weight, lh });
+  const g = format.gaps;
   const parts = [
-    { text: copy.headline, ...spec(64, 700, 1.25), gap: 0 },
-    { text: copy.sub, ...spec(32, 400, 1.4), gap: 20 * s },
-    ...copy.selling_points.map((point, i) => ({ text: `・${point}`, ...spec(26, 400, 1.5), gap: (i === 0 ? 18 : 6) * s })),
-    { text: copy.body, ...spec(26, 400, 1.5), gap: 18 * s },
+    { text: copy.headline, ...spec(format.sizes.headline, 700, 1.25), gap: 0 },
+    { text: copy.sub, ...spec(format.sizes.sub, 400, 1.4), gap: g.sub * fit },
+    ...copy.selling_points.map((point, i) => ({
+      text: `・${point}`,
+      ...spec(format.sizes.body, 400, 1.5),
+      gap: (i === 0 ? g.points_first : g.points) * fit,
+    })),
+    { text: copy.body, ...spec(format.sizes.body, 400, 1.5), gap: g.body * fit },
   ];
   const lines: Line[] = [];
   for (const p of parts) {
@@ -172,7 +179,8 @@ function layoutText(copy: CopyDraft, s: number, maxWidth: number): TextLayout {
       lines.push({ text, size: p.size, weight: p.weight, advance: (i === 0 ? p.gap : 0) + p.size * p.lh });
     }
   }
-  return { lines, blockHeight: lines.reduce((h, l) => h + l.advance, 0), ctaHeight: 30 * s * 1.4 + 24 * s };
+  const ctaSize = format.sizes.cta * fit;
+  return { lines, blockHeight: lines.reduce((h, l) => h + l.advance, 0), ctaHeight: ctaSize * 1.4 + 2 * ctaSize * CTA_PAD_Y };
 }
 
 export interface ComposeInput {
@@ -180,6 +188,7 @@ export interface ComposeInput {
   copy: CopyDraft;
   logo?: { data: Buffer; mime_type: ImageMime };
   text_mode: TextMode;
+  format: PosterFormat;
 }
 
 export interface ComposedPoster {
@@ -191,9 +200,10 @@ export interface ComposedPoster {
 // The SVG layout. Exported so tests can inspect the structure (no frame on
 // the logo, text layers only in compose mode).
 export function posterSvg(input: ComposeInput): string {
-  const { width: W, height: H } = imageDims(input.picture.data);
-  if (W < 100 || H < 100) throw new PosterError('compose_failed');
-  const s = H / REF_H;
+  const dims = imageDims(input.picture.data);
+  if (dims.width < 100 || dims.height < 100) throw new PosterError('compose_failed');
+  const f = input.format;
+  const { width: W, height: H } = f.canvas;
   const parts: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`,
     `<image href="data:${input.picture.mime_type};base64,${input.picture.data.toString('base64')}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/>`,
@@ -202,29 +212,29 @@ export function posterSvg(input: ComposeInput): string {
     // The logo keeps its pixels and its alpha: contained in the top-left box
     // and centered there — no frame, border or box around it (X1 finding:
     // the outline seen in X1 came from the fixture logo, not the compose).
-    const b = LOGO_BOX;
+    const b = f.logo;
     parts.push(
-      `<image href="data:${input.logo.mime_type};base64,${input.logo.data.toString('base64')}" x="${b.x * s}" y="${b.y * s}" width="${b.side * s}" height="${b.side * s}" preserveAspectRatio="xMidYMid meet"/>`,
+      `<image href="data:${input.logo.mime_type};base64,${input.logo.data.toString('base64')}" x="${b.x}" y="${b.y}" width="${b.side}" height="${b.side}" preserveAspectRatio="xMidYMid meet"/>`,
     );
   }
   if (input.text_mode === 'compose') {
-    const m = MARGIN * s;
+    const m = f.margin;
     const maxWidth = W - 2 * m;
-    // First pass at scale s, then one global fit factor so an overlong copy
-    // shrinks as a block instead of being cut.
-    let lay = layoutText(input.copy, s, maxWidth);
-    const zone = H * TEXT_ZONE;
+    // First pass at the format's sizes, then one global fit factor so an
+    // overlong copy shrinks as a block instead of being cut.
+    let lay = layoutText(input.copy, f, 1, maxWidth);
+    const zone = H * f.text_zone;
     let fit = 1;
     if (lay.blockHeight + lay.ctaHeight > zone) {
       fit = Math.max(FIT_MIN, zone / (lay.blockHeight + lay.ctaHeight));
-      lay = layoutText(input.copy, s * fit, maxWidth);
+      lay = layoutText(input.copy, f, fit, maxWidth);
     }
-    const ctaSize = 30 * s * fit;
-    const padX = 24 * s;
+    const ctaSize = f.sizes.cta * fit;
+    const padX = ctaSize * CTA_PAD_X;
     const ctaLines = wrapText(input.copy.cta, ctaSize, maxWidth - 2 * padX);
     const chipW = Math.min(maxWidth, Math.max(...ctaLines.map((l) => textWidth(l, ctaSize))) + 2 * padX);
-    const chipH = ctaLines.length * ctaSize * 1.4 + 12 * s * fit;
-    const top = Math.max(H * 0.3, H - BOTTOM * s - lay.blockHeight - chipH - 22 * s);
+    const chipH = ctaLines.length * ctaSize * 1.4 + ctaSize * CTA_PAD_Y;
+    const top = Math.max(H * 0.3, H - f.bottom - lay.blockHeight - chipH - f.gaps.cta * fit);
     // Scrim under the text so the copy reads on any picture.
     parts.push(
       '<defs><linearGradient id="scrim" x1="0" y1="0" x2="0" y2="1">' +
@@ -241,8 +251,8 @@ export function posterSvg(input: ComposeInput): string {
       );
     }
     // CTA chip: coral box, navy text, width fitted to the text.
-    y += 22 * s;
-    parts.push(`<rect x="${m}" y="${y}" width="${chipW}" height="${chipH}" rx="${10 * s}" fill="#ee886f"/>`);
+    y += f.gaps.cta * fit;
+    parts.push(`<rect x="${m}" y="${y}" width="${chipW}" height="${chipH}" rx="${ctaSize * CTA_RADIUS}" fill="#ee886f"/>`);
     for (const line of ctaLines) {
       y += ctaSize * 1.4;
       parts.push(

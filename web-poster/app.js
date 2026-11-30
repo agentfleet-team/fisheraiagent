@@ -52,6 +52,22 @@
       posterTitle: 'Poster',
       posterGaps: 'Missing inputs (the poster still renders): ',
       downloadPng: 'Download PNG',
+      adopt: 'Adopt this version',
+      adoptedTag: 'adopted',
+      reviseTextTitle: 'Text and layout',
+      reviseTextHint: 'Edit the copy or pick a format — the poster is recomposed with no model call.',
+      revisePictureTitle: 'Picture',
+      revisePictureHint: 'Describe what to change in the picture — the model redraws it, the copy stays.',
+      recompose: 'Recompose',
+      recomposing: 'Recomposing the poster…',
+      revisePicture: 'Revise picture',
+      formatLabel: 'Format',
+      eHeadline: 'Headline',
+      eSub: 'Sub',
+      ePoints: 'Selling points (one per line, 3–6)',
+      eBody: 'Body',
+      eCta: 'Call to action',
+      modelTextHint: "The model drew this version's text — a copy change needs a picture revision.",
       needApprove: 'Approve a copy version first.',
       needComment: 'Write what to change first.',
       needKey: 'Add the API key for the chosen model in Settings first.',
@@ -125,6 +141,22 @@
       posterTitle: '海報',
       posterGaps: '缺少的素材（海報仍會產生）：',
       downloadPng: '下載 PNG',
+      adopt: '採用此版本',
+      adoptedTag: '已採用',
+      reviseTextTitle: '文字與版面',
+      reviseTextHint: '修改文案或選擇版型 — 重新排版不呼叫模型。',
+      revisePictureTitle: '圖片',
+      revisePictureHint: '描述畫面要改的內容 — 模型會重繪圖片，文案不變。',
+      recompose: '重新排版',
+      recomposing: '正在重新排版……',
+      revisePicture: '修改圖片',
+      formatLabel: '版型',
+      eHeadline: '主標題',
+      eSub: '副標題',
+      ePoints: '賣點（每行一項，3–6 項）',
+      eBody: '內文',
+      eCta: '行動呼籲',
+      modelTextHint: '此版本的文字由模型繪製 — 修改文案請用「修改圖片」。',
       needApprove: '請先定稿一份文案。',
       needComment: '請先寫下要修改的內容。',
       needKey: '請先在設定中輸入所選模型的 API 金鑰。',
@@ -184,6 +216,9 @@
   const LS_LOGO = 'poster.logo';
   const LS_PHOTOS = 'poster.photos';
   const LS_TEXT_MODE = 'poster.textMode';
+  const LS_FORMAT = 'poster.format';
+  const LS_IVERSIONS = 'poster.imageVersions';
+  const LS_ADOPTED = 'poster.adopted';
   const lsKey = (id) => `poster.key.${id}`;
   const POLL_MS = 1500;
 
@@ -210,8 +245,17 @@
   const posterImg = $('poster-img');
   const posterGaps = $('poster-gaps');
   const textModeSelect = $('text-mode-select');
+  const formatSelect = $('format-select');
+  const eFormat = $('e-format');
   const imageBtn = $('image-btn');
+  const adoptBtn = $('adopt-btn');
+  const recomposeBtn = $('recompose-btn');
+  const pictureReviseBtn = $('picture-revise-btn');
+  const picComment = $('pic-comment');
   let posterUrl = '';
+  let imageVersions = []; // [{png, picture, width, height, gaps, copy, approved_hash, format, layout, text_mode, comment, parent}]
+  let iselected = -1;
+  let adopted = -1;
 
   let config = { providers: [], limits: { max_brand_text_chars: 50000, max_comment_chars: 1000 } };
   let versions = []; // [{draft, comment, from}] — comment and the 1-based parent version, null for a fresh draft
@@ -335,6 +379,8 @@
     localStorage.removeItem(LS_APPROVED);
     localStorage.removeItem(LS_LOGO);
     localStorage.removeItem(LS_PHOTOS);
+    localStorage.removeItem(LS_IVERSIONS);
+    localStorage.removeItem(LS_ADOPTED);
     for (const id of PROVIDER_IDS) localStorage.removeItem(lsKey(id));
     logo = null;
     photos = [];
@@ -434,6 +480,17 @@
     if (last && config.providers.some((p) => p.id === last)) providerSelect.value = last;
     const lastMode = localStorage.getItem(LS_TEXT_MODE);
     if (lastMode === 'compose' || lastMode === 'model') textModeSelect.value = lastMode;
+    for (const sel of [formatSelect, eFormat]) {
+      sel.replaceChildren();
+      for (const f of config.formats ?? []) {
+        const option = document.createElement('option');
+        option.value = f.id;
+        option.textContent = f.label;
+        sel.append(option);
+      }
+    }
+    const lastFormat = localStorage.getItem(LS_FORMAT);
+    if (lastFormat && (config.formats ?? []).some((f) => f.id === lastFormat)) formatSelect.value = lastFormat;
     briefInput.value = localStorage.getItem(LS_BRIEF) || '';
     versions = loadVersions();
     approved = loadApproved();
@@ -442,8 +499,15 @@
       renderVersions();
       renderDraft(versions[selected].draft);
     }
-    if (approved >= 0) {
-      renderFinal();
+    imageVersions = loadImageVersions();
+    adopted = loadAdopted();
+    renderFinal();
+    if (imageVersions.length > 0) {
+      iselected = imageVersions.length - 1;
+      renderIVersions();
+      showImageVersion(iselected);
+      stageBox.dataset.stage = adopted >= 0 ? 'adopted' : 'image';
+    } else if (approved >= 0) {
       stageBox.dataset.stage = 'approved';
     } else if (versions.length > 0) {
       stageBox.dataset.stage = 'copy';
@@ -454,6 +518,7 @@
   }
   providerSelect.addEventListener('change', () => localStorage.setItem(LS_PROVIDER, providerSelect.value));
   textModeSelect.addEventListener('change', () => localStorage.setItem(LS_TEXT_MODE, textModeSelect.value));
+  formatSelect.addEventListener('change', () => localStorage.setItem(LS_FORMAT, formatSelect.value));
 
   // Versions in this browser -------------------------------------------
   const isDraft = (d) =>
@@ -496,9 +561,13 @@
   }
 
   function clearPoster() {
+    imageVersions = [];
+    iselected = -1;
+    adopted = -1;
     posterBox.hidden = true;
     posterImg.removeAttribute('src');
     posterGaps.hidden = true;
+    $('iversions').replaceChildren();
     if (posterUrl) {
       URL.revokeObjectURL(posterUrl);
       posterUrl = '';
@@ -729,6 +798,163 @@
     }
   }
 
+  async function submitImageJob(payload, auth) {
+    const headers = { 'content-type': 'application/json' };
+    if (auth) headers[auth.entry.key_header] = auth.key;
+    const res = await fetch('/v1/image-jobs', { method: 'POST', headers, body: JSON.stringify(payload) });
+    const body = await res.json().catch(() => ({}));
+    return res.status === 202
+      ? pollImageJob(body.job_id)
+      : { status: 'failed', error: body?.error ?? { code: 'internal_error' } };
+  }
+
+  // --- poster versions (stage 2b) ----------------------------------------
+  // The chain lives in this browser like the copy versions: each record
+  // keeps the raw picture the model returned (the compose input), the copy,
+  // hash, format, layout and text_mode, plus the comment and the 1-based
+  // parent index. A revision sends the previous version back in the job
+  // body; the service stores nothing.
+  const isImageVersion = (v) =>
+    v &&
+    typeof v === 'object' &&
+    isDraft(v.copy) &&
+    isAsset(v.picture) &&
+    typeof v.png === 'string' &&
+    typeof v.format === 'string' &&
+    typeof v.layout === 'string' &&
+    (v.text_mode === 'compose' || v.text_mode === 'model') &&
+    (v.comment === null || typeof v.comment === 'string') &&
+    (v.parent === null || Number.isInteger(v.parent));
+
+  function loadImageVersions() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LS_IVERSIONS) || '[]');
+      return Array.isArray(raw) ? raw.filter(isImageVersion) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function loadAdopted() {
+    const n = Number.parseInt(localStorage.getItem(LS_ADOPTED) || '', 10);
+    return n >= 1 && n <= imageVersions.length ? n - 1 : -1;
+  }
+
+  const saveImageVersions = () => {
+    try {
+      localStorage.setItem(LS_IVERSIONS, JSON.stringify(imageVersions));
+    } catch {
+      // Quota exceeded: the versions still work for this session.
+    }
+  };
+
+  // The API wants the previous version whole on a revision.
+  const versionForWire = (v) => ({
+    picture: v.picture,
+    copy: v.copy,
+    approved_hash: v.approved_hash,
+    format: v.format,
+    layout: v.layout,
+    text_mode: v.text_mode,
+    comment: v.comment,
+    parent: v.parent,
+  });
+
+  const EDIT_FIELDS = ['e-headline', 'e-sub', 'e-points', 'e-body', 'e-cta'];
+
+  function renderIVersions() {
+    const nav = $('iversions');
+    nav.replaceChildren();
+    imageVersions.forEach((v, i) => {
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = 'version-tab';
+      tab.textContent = `v${i + 1}${i === adopted ? ` (${t('adoptedTag')})` : ''}`;
+      if (v.comment) tab.title = v.comment;
+      if (i === iselected) {
+        tab.classList.add('selected');
+        tab.setAttribute('aria-current', 'true');
+      }
+      tab.addEventListener('click', () => showImageVersion(i));
+      nav.append(tab);
+    });
+  }
+
+  function showImageVersion(i) {
+    iselected = i;
+    renderIVersions();
+    const v = imageVersions[i];
+    const bytes = Uint8Array.from(atob(v.png), (c) => c.charCodeAt(0));
+    if (posterUrl) URL.revokeObjectURL(posterUrl);
+    posterUrl = URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+    posterImg.src = posterUrl;
+    posterImg.alt = draftAsMarkdown(v.copy);
+    $('poster-version').textContent = `v${i + 1} · ${v.format}`;
+    if (Array.isArray(v.gaps) && v.gaps.length) {
+      posterGaps.hidden = false;
+      posterGaps.textContent = t('posterGaps') + v.gaps.join(', ');
+    } else {
+      posterGaps.hidden = true;
+    }
+    $('e-headline').value = v.copy.headline;
+    $('e-sub').value = v.copy.sub;
+    $('e-points').value = v.copy.selling_points.join('\n');
+    $('e-body').value = v.copy.body;
+    $('e-cta').value = v.copy.cta;
+    // In model mode the text is drawn into the picture itself, so code
+    // cannot edit it — only the format can be recomposed.
+    const modelMode = v.text_mode === 'model';
+    for (const id of EDIT_FIELDS) $(id).disabled = modelMode;
+    $('model-text-hint').hidden = !modelMode;
+    eFormat.value = v.format;
+    posterBox.hidden = false;
+  }
+
+  function readEditDraft() {
+    const points = $('e-points')
+      .value.split('\n')
+      .map((s) => s.trim())
+      .filter((s) => s !== '');
+    const copy = {
+      headline: $('e-headline').value.trim(),
+      sub: $('e-sub').value.trim(),
+      body: $('e-body').value.trim(),
+      selling_points: points,
+      cta: $('e-cta').value.trim(),
+    };
+    if (!copy.headline || !copy.sub || !copy.body || !copy.cta) return null;
+    if (points.length < 3 || points.length > 6) return null;
+    return copy;
+  }
+
+  function addImageVersion(result, meta) {
+    imageVersions.push({
+      png: result.png,
+      picture: result.picture,
+      width: result.width,
+      height: result.height,
+      gaps: Array.isArray(result.gaps) ? result.gaps : [],
+      copy: meta.copy,
+      approved_hash: meta.approved_hash,
+      format: result.format,
+      layout: result.layout,
+      text_mode: meta.text_mode,
+      comment: meta.comment,
+      parent: meta.parent,
+    });
+    iselected = imageVersions.length - 1;
+    saveImageVersions();
+    showImageVersion(iselected);
+    posterBox.scrollIntoView({ block: 'nearest' });
+  }
+
+  const setImageBusy = (on) => {
+    imageBtn.disabled = on;
+    adoptBtn.disabled = on;
+    recomposeBtn.disabled = on;
+    pictureReviseBtn.disabled = on;
+  };
+
   imageBtn.addEventListener('click', async () => {
     if (busy) return;
     if (approved < 0 || approved >= versions.length) {
@@ -752,22 +978,23 @@
       brand_text: brandText(),
       provider: auth.provider,
       text_mode: textModeSelect.value,
+      format: formatSelect.value,
       ...(logo ? { logo } : {}),
       ...(photos.length ? { photos } : {}),
     };
     setBusy(true);
-    imageBtn.disabled = true;
+    setImageBusy(true);
     showStatus(t('drawing'));
     try {
-      const res = await fetch('/v1/image-jobs', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', [auth.entry.key_header]: auth.key },
-        body: JSON.stringify(payload),
-      });
-      const body = await res.json().catch(() => ({}));
-      const job = res.status === 202 ? await pollImageJob(body.job_id) : { status: 'failed', error: body?.error ?? { code: 'internal_error' } };
+      const job = await submitImageJob(payload, auth);
       if (job.status === 'done' && job.result) {
-        showPoster(job.result);
+        addImageVersion(job.result, {
+          copy: draft,
+          approved_hash,
+          text_mode: textModeSelect.value,
+          comment: null,
+          parent: null,
+        });
         stageBox.dataset.stage = 'image';
         hideStatus();
       } else {
@@ -777,32 +1004,124 @@
       showStatus(t('errNetwork'), { error: true });
     } finally {
       setBusy(false);
-      imageBtn.disabled = false;
+      setImageBusy(false);
     }
   });
 
-  function showPoster(result) {
-    const bytes = Uint8Array.from(atob(result.png), (c) => c.charCodeAt(0));
-    if (posterUrl) URL.revokeObjectURL(posterUrl);
-    posterUrl = URL.createObjectURL(new Blob([bytes], { type: result.mime_type || 'image/png' }));
-    posterImg.src = posterUrl;
-    posterImg.alt = draftAsMarkdown(versions[approved].draft);
-    if (Array.isArray(result.gaps) && result.gaps.length) {
-      posterGaps.hidden = false;
-      posterGaps.textContent = t('posterGaps') + result.gaps.join(', ');
-    } else {
-      posterGaps.hidden = true;
+  // Text/layout revision: recompose on the version's stored picture bytes —
+  // zero model calls, so the request carries no key.
+  recomposeBtn.addEventListener('click', async () => {
+    if (busy || iselected < 0) return;
+    const v = imageVersions[iselected];
+    const copy = v.text_mode === 'model' ? v.copy : readEditDraft();
+    if (!copy) {
+      showStatus(t('errInvalidRequest'), { error: true });
+      return;
     }
-    posterBox.hidden = false;
-    posterBox.scrollIntoView({ block: 'nearest' });
-  }
+    let approved_hash;
+    try {
+      approved_hash = await approvedHash(copy);
+    } catch {
+      showStatus(t('errInternal'), { error: true });
+      return;
+    }
+    const payload = {
+      copy,
+      approved_hash,
+      brief: briefInput.value.trim() || undefined,
+      brand_text: brandText(),
+      provider: providerSelect.value,
+      format: eFormat.value,
+      previous: versionForWire(v),
+      ...(logo ? { logo } : {}),
+    };
+    const parent = iselected + 1;
+    setBusy(true);
+    setImageBusy(true);
+    showStatus(t('recomposing'));
+    try {
+      const job = await submitImageJob(payload, null);
+      if (job.status === 'done' && job.result) {
+        addImageVersion(job.result, { copy, approved_hash, text_mode: v.text_mode, comment: null, parent });
+        stageBox.dataset.stage = 'image';
+        hideStatus();
+      } else {
+        showStatus(codeMessage(job?.error?.code), { error: true });
+      }
+    } catch {
+      showStatus(t('errNetwork'), { error: true });
+    } finally {
+      setBusy(false);
+      setImageBusy(false);
+    }
+  });
 
-  $('poster-download').addEventListener('click', () => {
-    if (!posterUrl) return;
+  // Picture revision: the comment and the previous picture go to the
+  // provider's edit route; the copy, logo and layout are reused unchanged.
+  pictureReviseBtn.addEventListener('click', async () => {
+    if (busy || iselected < 0) return;
+    const comment = picComment.value.trim();
+    if (!comment) {
+      showStatus(t('needComment'), { error: true });
+      return;
+    }
+    const auth = providerAuth();
+    if (!auth) return;
+    const v = imageVersions[iselected];
+    const payload = {
+      copy: v.copy,
+      approved_hash: v.approved_hash,
+      brief: briefInput.value.trim() || undefined,
+      brand_text: brandText(),
+      provider: auth.provider,
+      format: v.format,
+      previous: versionForWire(v),
+      comment,
+      ...(logo ? { logo } : {}),
+      ...(photos.length ? { photos } : {}),
+    };
+    const parent = iselected + 1;
+    setBusy(true);
+    setImageBusy(true);
+    showStatus(t('drawing'));
+    try {
+      const job = await submitImageJob(payload, auth);
+      if (job.status === 'done' && job.result) {
+        addImageVersion(job.result, {
+          copy: v.copy,
+          approved_hash: v.approved_hash,
+          text_mode: v.text_mode,
+          comment,
+          parent,
+        });
+        picComment.value = '';
+        stageBox.dataset.stage = 'image';
+        hideStatus();
+      } else {
+        showStatus(codeMessage(job?.error?.code), { error: true });
+      }
+    } catch {
+      showStatus(t('errNetwork'), { error: true });
+    } finally {
+      setBusy(false);
+      setImageBusy(false);
+    }
+  });
+
+  // Adopt: the member marks a version as final and the page downloads its
+  // PNG. Browser-side — no model call, no API call.
+  adoptBtn.addEventListener('click', () => {
+    if (iselected < 0) return;
+    adopted = iselected;
+    localStorage.setItem(LS_ADOPTED, String(adopted + 1));
+    renderIVersions();
+    const v = imageVersions[adopted];
     const a = document.createElement('a');
     a.href = posterUrl;
-    a.download = `poster-v${approved + 1}.png`;
+    a.download = `poster-v${adopted + 1}-${v.format}.png`;
     a.click();
+    stageBox.dataset.stage = 'adopted';
+    hideStatus();
   });
 
   void start();

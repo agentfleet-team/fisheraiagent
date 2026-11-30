@@ -22,5 +22,7 @@ COPY web ./web
 COPY web-poster ./web-poster
 # OFL Noto Sans TC static instances for the poster compose node (resvg).
 COPY fonts ./fonts
+# Poster format layout data (canvas, boxes, margins, sizes) for the compose node.
+COPY formats ./formats
 ENTRYPOINT ["node"]
 CMD ["dist/server.js"]

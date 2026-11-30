@@ -9,6 +9,23 @@ git tags on `main`.
 
 ### Added
 
+- Poster tool, stage 2b (agentfleet-team/fisheraiagent#131): a poster
+  version can be revised any number of times and the member adopts any
+  version as the final PNG. An image job's result gains `picture` (the raw
+  model picture, base64), `format` and `layout`, so the page keeps a
+  version chain in the browser and sends `previous` — the whole record —
+  back on a revision. `previous` alone recomposes (edited copy or a new
+  format, zero model calls, no key header needed, picture bytes
+  identical); `previous` + `comment` sends the previous picture first on
+  the provider's edit route and recomposes on the new picture. Adopting a
+  version is browser-side — a `poster-v<N>-<format>.png` download, no
+  call. The canvas, logo box, text zone, margins and font sizes moved out
+  of code into `formats/poster.json` (`ig-4x5` 1080x1350 and `story-9x16`
+  1080x1920; adding a format is a data change), and the picture is
+  cover-cropped to the canvas, never regenerated for a format change.
+  `GET /v1/config` lists the formats; `comment` without `previous`, a
+  `text_mode` switch on a revision and a changed copy on a `model`-mode
+  recompose are `invalid_request`.
 - Poster tool, stage 2a (agentfleet-team/fisheraiagent#130): from the
   approved copy, `POST /v1/image-jobs` draws the poster and returns the PNG.
   The member uploads the logo and product photos in Settings (held in the
