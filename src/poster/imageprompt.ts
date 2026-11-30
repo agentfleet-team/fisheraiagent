@@ -49,14 +49,6 @@ const sentence = (s: string): string => {
 };
 const bare = (s: string): string => oneLine(s).replace(/[.!?。！？]+$/, '');
 
-const copyOf = (copy: CopyDraft): CopyDraft => ({
-  headline: plain(copy.headline),
-  sub: plain(copy.sub),
-  body: plain(copy.body),
-  selling_points: copy.selling_points.map(plain),
-  cta: plain(copy.cta),
-});
-
 const copyBlock = (copy: CopyDraft): string[] => [
   '<approved_copy>',
   `headline: ${copy.headline}`,
@@ -186,7 +178,8 @@ function sceneOf(input: ImagePromptInput, guide: PictureGuide): Scene {
     hasPhotos: photoCount > 0,
     brief: brief === '' ? '(none given)' : brief,
     brandText: strip(request.brand_text) === '' ? '(none given)' : strip(request.brand_text),
-    copy: copyOf(request.copy),
+    // The approved copy reaches every renderer byte for byte.
+    copy: request.copy,
   };
 }
 
@@ -422,7 +415,30 @@ function renderGemini(s: Scene): string {
 // prose: the brief and brand text are folded into the subject sentence, the
 // approved copy is a clause of the last sentence in model mode and absent in
 // compose mode. Never more than six sentences.
+const SENTENCE_END = /[.!?。！？]+(?=\s|$)/g;
+// Sentences of a prompt; the approved text between straight quotes is exact
+// member text and does not count.
+const sentenceCount = (prompt: string): number => (prompt.replace(/"[^"]*"/g, '""').match(SENTENCE_END) ?? []).length;
+
+const XAI_MAX_SENTENCES = 6;
+
+// Optional slots, dropped in this order while the prompt is over budget.
+type XaiSlot = 'brand' | 'descriptions' | 'brief';
+const XAI_DROP_ORDER: readonly XaiSlot[] = ['brand', 'descriptions', 'brief'];
+
 function renderXai(s: Scene): string {
+  const budget = XAI_MAX_SENTENCES;
+  const dropped = new Set<XaiSlot>();
+  let prompt = renderXaiWith(s, dropped);
+  for (const slot of XAI_DROP_ORDER) {
+    if (sentenceCount(prompt) <= budget) break;
+    dropped.add(slot);
+    prompt = renderXaiWith(s, dropped);
+  }
+  return prompt;
+}
+
+function renderXaiWith(s: Scene, dropped: ReadonlySet<XaiSlot>): string {
   const { realism, marks, text } = s.guide;
   const label = (n: number): string => `<IMAGE_${n - 1}>`;
   const marksPositive = `${marks.positive_surfaces}${s.hasPhotos ? `, and ${marks.product_label_positive}` : ''}, and ${lowerFirst(bare(marks.qr_blank_positive))}`;
@@ -432,7 +448,7 @@ function renderXai(s: Scene): string {
       ref.kind === 'previous'
         ? `${label(ref.n)} is ${s.guide.references.previous}`
         : ref.kind === 'paired'
-          ? `${label(ref.n)} is ${ref.product}, containing exactly ${ref.items.join(' and ')}`
+          ? `${label(ref.n)} is ${clause(ref.product)}, containing exactly ${ref.items.map(clause).join(' and ')}`
           : `${label(ref.n)} is product photo ${ref.index} of ${ref.total}`,
     );
     return [
@@ -447,20 +463,24 @@ function renderXai(s: Scene): string {
   const colour = paletteClause(s);
   // Each photo in one sentence: its role, its contents (paired) or its
   // description, then the one exclusion.
+  // Interpolated member text (descriptions, product names, contents) joins as
+  // one clause, so it cannot add sentences.
+  const describe = (ref: { description?: string }): string =>
+    ref.description === undefined || dropped.has('descriptions') ? '' : `, ${lowerFirst(clause(ref.description))}`;
   const sources = s.refs.flatMap((ref) => {
-    if (ref.kind === 'photo') return [`${label(ref.n)} is product photo ${ref.index} of ${ref.total}${ref.description === undefined ? '' : `, ${lowerFirst(bare(ref.description))}`}`];
+    if (ref.kind === 'photo') return [`${label(ref.n)} is product photo ${ref.index} of ${ref.total}${describe(ref)}`];
     if (ref.kind === 'paired') {
-      return [`${label(ref.n)} is ${ref.product}, containing exactly ${ref.items.join(' and ')}${ref.description === undefined ? '' : `, ${lowerFirst(bare(ref.description))}`}`];
+      return [`${label(ref.n)} is ${clause(ref.product)}, containing exactly ${ref.items.map(clause).join(' and ')}${describe(ref)}`];
     }
     return [];
   });
   const paired = s.refs.some((ref) => ref.kind === 'paired');
-  const brief = s.brief === '(none given)' ? '' : `; the brief says ${clause(s.brief)}`;
-  const brand = s.brandText === '(none given)' ? '' : `; brand text ${clause(s.brandText)}`;
+  const brief = s.brief === '(none given)' || dropped.has('brief') ? '' : `; the brief says ${clause(s.brief)}`;
+  const brand = s.brandText === '(none given)' || dropped.has('brand') ? '' : `; brand text ${clause(s.brandText)}`;
   const redraw = s.redraw === undefined ? '' : `; requested change ${clause(s.redraw)}`;
   const light = `${lit(s).replace(/\.$/, '')}${colour === undefined ? '' : `, and ${lowerFirst(colour)}`}.`;
   return [
-    `A real photograph of ${s.subjectName}, ${s.subject}${brief}${brand}${redraw}.`,
+    `A real photograph of ${clause(s.subjectName)}, ${s.subject}${brief}${brand}${redraw}.`,
     ...(sources.length > 0
       ? [`${upperFirst(sources.join('; '))}; they are the only source of the product, in its exact shape, colour, portion and count${paired ? ', and add nothing else' : ''}.`]
       : []),
@@ -480,8 +500,12 @@ const RENDERERS: Record<Provider, (scene: Scene) => string> = {
 };
 
 export function buildImagePrompt(input: ImagePromptInput, guide: PictureGuide = PICTURE_GUIDE): string {
-  const prompt = RENDERERS[input.provider](sceneOf(input, guide));
-  // A placeholder in the final prompt gets drawn: stop before the provider call.
-  if (PLACEHOLDER.test(prompt)) throw new PosterError('internal_error');
+  const scene = sceneOf(input, guide);
+  const prompt = RENDERERS[input.provider](scene);
+  // A placeholder in the final prompt gets drawn: stop before the provider
+  // call. The approved copy is exempt: it is the member's exact text.
+  const approved = [scene.copy.headline, scene.copy.sub, scene.copy.body, ...scene.copy.selling_points, scene.copy.cta].filter((v) => v !== '');
+  const probe = approved.reduce((text, value) => text.split(value).join(''), prompt);
+  if (PLACEHOLDER.test(probe)) throw new PosterError('internal_error');
   return prompt;
 }

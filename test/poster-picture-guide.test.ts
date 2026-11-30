@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Resvg } from '@resvg/resvg-js';
-import { splitChanges } from '../src/poster/changes.js';
+import { splitChanges, tooManyChanges } from '../src/poster/changes.js';
 import { decodeRaster, renderPoster } from '../src/poster/compose.js';
 import { approvedCopyHash, parseImageJobRequest, PROVIDERS, type Provider } from '../src/poster/contract.js';
 import { PosterError } from '../src/poster/errors.js';
@@ -361,22 +361,28 @@ test('variants: OpenAI and xAI send n and keep every output; Gemini makes indepe
 
 // --- edits: one change per provider edit ---------------------------------------
 
-test('a picture comment splits into its changes; more than the limit fold into the last', () => {
-  assert.deepEqual(splitChanges('make the light warmer', 3), ['make the light warmer']);
-  assert.deepEqual(splitChanges('make the light warmer; move the product left', 3), ['make the light warmer', 'move the product left']);
-  assert.deepEqual(splitChanges('1. warmer light\n2) product to the left', 3), ['warmer light', 'product to the left']);
-  assert.deepEqual(splitChanges('Make the light warmer. Move the cup left.', 3), ['Make the light warmer', 'Move the cup left.'].map((s, i) => (i === 0 ? 'Make the light warmer.' : s)));
-  assert.deepEqual(splitChanges('make the cup 1.5 times larger', 3), ['make the cup 1.5 times larger'], 'a decimal is not a sentence end');
-  assert.deepEqual(splitChanges('a; b; c; d; e', 3), ['a', 'b', 'c d e']);
-  // Negative control: the splitter does not return one item for two lines.
-  assert.notEqual(splitChanges('a\nb', 3).length, 1);
+test('a picture comment is one change unless the member lists items; punctuation never splits', () => {
+  assert.deepEqual(splitChanges('make the light warmer'), ['make the light warmer']);
+  assert.deepEqual(splitChanges('make the light warmer; move the product left'), ['make the light warmer; move the product left']);
+  assert.deepEqual(splitChanges('Change the label to "Wash; dry flat".'), ['Change the label to "Wash; dry flat".']);
+  assert.deepEqual(splitChanges('Make the light warmer. Move the cup left.'), ['Make the light warmer. Move the cup left.']);
+  assert.deepEqual(splitChanges('1. warmer light\n2) product to the left'), ['warmer light', 'product to the left']);
+  assert.deepEqual(splitChanges('- warmer light\n- product to the left'), ['warmer light', 'product to the left']);
+  // A single numbered line, or a list mixed with prose, is one change.
+  assert.deepEqual(splitChanges('1. warmer light'), ['1. warmer light']);
+  assert.equal(splitChanges('warmer light\n2) product left').length, 1);
+  // A list over the limit is refused, never merged into one instruction.
+  assert.ok(tooManyChanges('- a\n- b\n- c\n- d', 3));
+  assert.ok(!tooManyChanges('- a\n- b\n- c', 3));
+  // Negative control: the splitter does not return one item for two list lines.
+  assert.notEqual(splitChanges('- a\n- b').length, 1);
 });
 
 test('a comment with two changes runs two edits, each on the picture the one before drew', async () => {
   for (const provider of PROVIDERS) {
     const { job, calls } = await runJob(
       provider,
-      { photos: [asset(PIC_B)], previous: previousVersion(), comment: 'make the light warmer; move the cup left' },
+      { photos: [asset(PIC_B)], previous: previousVersion(), comment: '- make the light warmer\n- move the cup left' },
       { images: [b64(PIC_B), b64(PIC_C)] },
     );
     assert.equal(job.status, 'done', JSON.stringify(job.error));
@@ -641,14 +647,16 @@ test('a placeholder in member text never reaches a provider; genuine xAI tokens 
   const PLACEHOLDER = /\{[^}]*\}|\[[^\]]*\]/;
   const draft = { ...TEST_DRAFT, headline: 'Cup [BRAND NAME]', cta: 'Order {argument}' };
   const over = { copy: draft, brief: 'A ceramic cup on a table. [BRAND NAME] {argument}', brand_text: 'Studio [x] {y}' };
+  // The approved copy is the member's exact text: it is kept, and exempt from the strip.
+  const withoutCopy = (text: string): string => [draft.headline, draft.cta].reduce((acc, v) => acc.split(v).join(''), text);
   for (const provider of PROVIDERS) {
     for (const textMode of ['compose', 'model'] as const) {
-      const fresh = prompt(provider, { textMode, photoCount: 2 }, over);
+      const fresh = withoutCopy(prompt(provider, { textMode, photoCount: 2 }, over));
       assert.ok(!PLACEHOLDER.test(fresh), `${provider} ${textMode}: ${PLACEHOLDER.exec(fresh)?.[0]}`);
-      const edit = prompt(provider, { textMode, photoCount: 1, hasPrevious: true, comment: 'make {argument} warmer [BRAND NAME]' }, over);
+      const edit = withoutCopy(prompt(provider, { textMode, photoCount: 1, hasPrevious: true, comment: 'make {argument} warmer [BRAND NAME]' }, over));
       assert.ok(!PLACEHOLDER.test(edit), `${provider} ${textMode} edit`);
       assert.ok(edit.includes('make warmer'), edit);
-      const redraw = prompt(provider, { textMode, comment: 'put it on [a table]' }, over);
+      const redraw = withoutCopy(prompt(provider, { textMode, comment: 'put it on [a table]' }, over));
       assert.ok(!PLACEHOLDER.test(redraw), `${provider} ${textMode} redraw`);
     }
   }
@@ -798,21 +806,31 @@ test('the product label exception reads the same in the generator and the judge;
   const gemini = prompt('gemini', { photoCount: 1 });
   const sentenceWithLabel = gemini.split(/(?<=\.)\s/).find((s) => s.includes('already carries')) ?? '';
   assert.ok(!/no lettering/.test(sentenceWithLabel), 'the label permission is not contradicted in its own sentence');
-  const judge = buildJudgePrompt([{ product: 'poster text', contents: ['x'] }], 'model', true);
-  assert.ok(/already carries on its own label/.test(judge));
-  assert.ok(!/already carries on its own label/.test(buildJudgePrompt([{ product: 'poster text', contents: ['x'] }], 'model', false)), 'no photos, no label exception');
+  const judge = buildJudgePrompt([{ product: 'poster text', contents: ['x'] }], 'model', 1);
+  assert.ok(/carries on its own label/.test(judge));
+  assert.ok(!/carries on its own label/.test(buildJudgePrompt([{ product: 'poster text', contents: ['x'] }], 'model', 0)), 'no photos, no label exception');
 });
 
-test('an edit is one change unless the member lists several; "and" joins instructions only', () => {
-  assert.deepEqual(splitChanges('Make the lighting warmer', 3), ['Make the lighting warmer']);
-  assert.deepEqual(splitChanges('Add salt and pepper to the table', 3), ['Add salt and pepper to the table']);
-  assert.deepEqual(splitChanges('Make the lighting warmer and remove the cup on the left', 3), ['Make the lighting warmer', 'remove the cup on the left']);
-  assert.deepEqual(splitChanges('Make the lighting warmer; remove the cup on the left', 3), ['Make the lighting warmer', 'remove the cup on the left']);
-  assert.equal(splitChanges('Warm light; remove the cup; lift the crop; turn the box', 3).length, 3);
+test('an edit is one request per change: a quoted semicolon stays whole, a list sends one call per item, an overflow is refused', async () => {
+  for (const provider of PROVIDERS) {
+    const quoted = await runJob(provider, { previous: previousVersion(), comment: 'Change the label to "Wash; dry flat".' });
+    assert.equal(quoted.calls.length, 1, provider);
+    assert.ok(wire(quoted.calls[0]).prompt.includes('"Wash; dry flat"'), provider);
+    const list = await runJob(provider, { previous: previousVersion(), comment: '- warm the light\n- remove the cup\n- lift the crop' }, { images: [b64(PIC_B), b64(PIC_C), b64(PIC_A)] });
+    assert.equal(list.calls.length, 3, provider);
+    list.calls.forEach((call, i) => {
+      const text = wire(call).prompt;
+      const mine = ['warm the light', 'remove the cup', 'lift the crop'];
+      mine.forEach((m, j) => assert.equal(text.includes(m), i === j, `${provider} call ${i} holds only change ${i}`));
+    });
+    const over = await runJob(provider, { previous: previousVersion(), comment: '- a one\n- a two\n- a three\n- a four' });
+    assert.equal(over.job.status, 'failed', provider);
+    assert.equal(over.calls.length, 0, provider);
+  }
 });
 
 test('Gemini: the second edit continues the interaction that drew the first', async () => {
-  const { job, calls } = await runJob('gemini', { previous: previousVersion(), comment: 'make the light warmer; move the cup left' }, { images: [b64(PIC_B), b64(PIC_C)] });
+  const { job, calls } = await runJob('gemini', { previous: previousVersion(), comment: '- make the light warmer\n- move the cup left' }, { images: [b64(PIC_B), b64(PIC_C)] });
   assert.equal(job.status, 'done', JSON.stringify(job.error));
   const [one, two] = [wire(calls[0]).body, wire(calls[1]).body];
   assert.equal(one.previous_interaction_id, undefined, 'the first edit starts from the stored picture');
@@ -847,4 +865,65 @@ test('a fixed region of a picture revision keeps the original pixels and takes t
   assert.equal(at(kept, width - 1, height - 1), at(plain, width - 1, height - 1), 'outside: the edit');
   // A region without a picture revision is refused.
   assert.equal(parseImageJobRequest({ ...request('openai'), fixed_regions: regions }), undefined);
+});
+
+// --- R4 / R9 (round 4): sentence budget of the final xAI prompt; verbatim approved text ----
+
+test('xAI: member text with interior full stops cannot add sentences to the final prompt', () => {
+  const role = {
+    product: 'Teal ceramic cups',
+    contents: ['2 teal ceramic cups', '1 kraft box'],
+    description: 'Glazed ceramic cups. Two cups sit on an oak table. Each has a matte rim.',
+  };
+  for (const textMode of ['compose', 'model'] as const) {
+    const text = prompt('xai', { textMode, photoCount: 1, photoRoles: [role] }, { brief: 'Two cups sit on an oak table. Warm morning.', brand_text: 'Ceramic studio. Since 1999.' });
+    const n = sentenceCount(text);
+    assert.ok(n >= 4 && n <= 6, `${textMode}: ${n} sentences: ${text}`);
+    for (const detail of ['Glazed ceramic cups', 'Two cups sit on an oak table', 'Each has a matte rim']) assert.ok(text.toLowerCase().includes(detail.toLowerCase()), `${textMode} keeps "${detail}"`);
+  }
+  // Negative control: the counter sees a seeded extra sentence.
+  assert.equal(sentenceCount('One. Two. Three.'), 3);
+});
+
+test('xAI: over the budget, optional slots are dropped in a fixed order', () => {
+  const many = Array.from({ length: 3 }, (_v, i) => ({ description: `Detail ${i}. More ${i}. Even more ${i}.` }));
+  const text = prompt('xai', { photoCount: 3, photoRoles: many }, { brief: 'A. B. C.', brand_text: 'D. E. F.' });
+  assert.ok(sentenceCount(text) <= 6, text);
+});
+
+test('approved text reaches every renderer byte for byte: double space and quotes survive', () => {
+  const exact = 'Try  "Chrysanthemum" Tea';
+  const copy = { ...TEST_DRAFT, headline: exact, cta: 'Order\tnow' };
+  for (const provider of PROVIDERS) {
+    const model = prompt(provider, { textMode: 'model' }, { copy });
+    assert.ok(model.includes(exact) && model.includes('Order\tnow'), provider);
+    const compose = prompt(provider, { textMode: 'compose' }, { copy });
+    assert.ok(provider !== 'openai' || compose.includes(exact), provider);
+  }
+  // Negative control: a collapsed copy of the text is not the approved text.
+  assert.ok(!'Try "Chrysanthemum" Tea'.includes(exact));
+});
+
+test('the judge receives the reference photos; the unchanged product label is exempt, an altered one is flagged', async () => {
+  const seen: { images: number; prompt: string }[] = [];
+  const store = new ImageJobStore({
+    modelFactory: () => async () => ({ data: Buffer.from(TEST_PICTURE_B64, 'base64'), mime_type: 'image/png' }),
+    visionFactory: () => async ({ images, prompt: judge }) => {
+      seen.push({ images: images.length, prompt: judge });
+      return '{"products":[]}';
+    },
+    logSink: () => undefined,
+  });
+  const req = request('openai', { text_mode: 'model', photos: [asset(TEST_PICTURE)] });
+  const out = store.submit('alice', req, KEYS.openai);
+  assert.equal(out.kind, 'accepted');
+  const id = out.kind === 'accepted' ? out.jobId : '';
+  for (let i = 0; i < 200 && store.get('alice', id)?.status !== 'done' && store.get('alice', id)?.status !== 'failed'; i += 1) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(store.get('alice', id)?.status, 'done', JSON.stringify(store.get('alice', id)));
+  assert.equal(seen[0]?.images, 2, 'the generated picture and the one reference photo');
+  const judge = seen[0]?.prompt ?? '';
+  assert.ok(/shows that label unchanged, it is not a mark/.test(judge));
+  assert.ok(/differs from the reference photo, or any stamp, embossing or added lettering on that product, is a mark/.test(judge));
+  assert.ok(/except a product label shown unchanged from the reference photos/.test(judge), 'the later model-copy rule carries the exception');
+  assert.ok(/lists lines of type the picture must show exactly/.test(judge), 'the approved text stays independently checked');
 });

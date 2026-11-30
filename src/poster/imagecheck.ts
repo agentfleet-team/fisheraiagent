@@ -46,7 +46,7 @@ export function photoRoles(request: ImageJobRequest): PhotoRole[] {
 export const POSTER_TEXT = 'poster text';
 
 export function textTarget(copy: CopyDraft): CheckTarget | undefined {
-  const contents = [copy.headline, copy.sub, copy.body, ...copy.selling_points, copy.cta].map((l) => l.trim()).filter((l) => l !== '');
+  const contents = [copy.headline, copy.sub, copy.body, ...copy.selling_points, copy.cta].filter((l) => l.trim() !== '');
   return contents.length === 0 ? undefined : { product: POSTER_TEXT, contents };
 }
 
@@ -74,17 +74,18 @@ export const JUDGE_SYSTEM =
 export function buildJudgePrompt(
   targets: readonly CheckTarget[],
   textMode: 'compose' | 'model' = 'compose',
-  productLabels = true,
+  referenceCount = 0,
 ): string {
+  const productLabels = referenceCount > 0;
   const typed = textMode === 'model' && targets.some((t) => t.product === POSTER_TEXT);
   const lines = [
-    'Look at the attached picture. For each product below, the contents description lists exactly what the product holds or shows.',
+    `Look at the first attached picture${productLabels ? `; the ${referenceCount} attached image${referenceCount === 1 ? '' : 's'} after it ${referenceCount === 1 ? 'is a reference photo' : 'are reference photos'} of the real product, not part of the picture to judge` : ''}. For each product below, the contents description lists exactly what the product holds or shows.`,
     'Report, per product: "missing" (listed items that are not visible), "extra" (visible items that are on or in the product but are not listed), "count_issues" (an item shown with a different number than listed).',
     'Judge only the listed products. Ignore the background, the surface and props that are not part of a product. Use empty lists when nothing differs. Each entry is a short plain phrase.',
-    `Also report any visible letters, numbers, stamps, embossing, labels, logos or brand marks on any object in the picture, including food and packaging. Add each as an "extra" entry of the product it is on, or of the first product when it is on no listed product, written "${MARK_PREFIX}: <what and where>". This rule overrides the limit above: it covers every object, the background and props too.${productLabels ? ' The one exception is lettering a product already carries on its own label or packaging as the reference photo shows it: that is not a mark. Everything else, including any stamp, embossing or added lettering on that product, is.' : ''}${typed ? ` The one exception is the type of the product named "${POSTER_TEXT}": those lines are meant to be in the picture.` : ''}`,
+    `Also report any visible letters, numbers, stamps, embossing, labels, logos or brand marks on any object in the picture, including food and packaging. Add each as an "extra" entry of the product it is on, or of the first product when it is on no listed product, written "${MARK_PREFIX}: <what and where>". This rule overrides the limit above: it covers every object, the background and props too.${productLabels ? ' The one exception is lettering a product carries on its own label or packaging in the reference photos: when the picture shows that label unchanged, it is not a mark. A label that differs from the reference photo, or any stamp, embossing or added lettering on that product, is a mark and goes in "extra".' : ''}${typed ? ` The one exception is the type of the product named "${POSTER_TEXT}": those lines are meant to be in the picture.` : ''}`,
     ...(typed
       ? [
-          `The product named "${POSTER_TEXT}" lists lines of type the picture must show exactly, character for character. A listed line that is absent, or shown with any different spelling, goes in "missing" (write the listed line). Any other visible type, including the wrong spelling you saw, goes in "extra".`,
+          `The product named "${POSTER_TEXT}" lists lines of type the picture must show exactly, character for character. A listed line that is absent, or shown with any different spelling, goes in "missing" (write the listed line). Any other visible type, including the wrong spelling you saw, goes in "extra"${productLabels ? ', except a product label shown unchanged from the reference photos' : ''}.`,
         ]
       : []),
     'Answer as JSON: {"products":[{"product":"<name>","missing":[],"extra":[],"count_issues":[]}]}',

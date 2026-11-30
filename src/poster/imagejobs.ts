@@ -13,7 +13,7 @@ import type {
 import { errorView, PosterError, posterCodeOf, type PosterErrorView } from './errors.js';
 import { DEFAULT_FORMAT_ID, FORMATS, type PosterFormat } from './formats.js';
 import { resolveJobLayout, type Template } from './templates.js';
-import { splitChanges } from './changes.js';
+import { splitChanges, tooManyChanges } from './changes.js';
 import { isComplexScene, referenceLimit, type ImageModel, type Picture } from './imagemodels.js';
 import { PICTURE_GUIDE } from './pictureguide.js';
 import { logLine, type PosterLogSink } from './log.js';
@@ -232,7 +232,9 @@ export class ImageJobStore {
             // A picture revision is one edit per change: each change draws on
             // the picture the one before it produced; the photos follow.
             let current: Picture = decodeAsset(request.previous.picture);
-            const changes = splitChanges(request.comment ?? '', PICTURE_GUIDE.edit.max_changes);
+            const changes = splitChanges(request.comment ?? '');
+            // More changes than the limit are refused, never merged into one call.
+            if (tooManyChanges(request.comment ?? '', PICTURE_GUIDE.edit.max_changes)) throw new PosterError('invalid_request');
             for (const change of changes) {
               current = await model({
                 prompt: promptFor(true, change),
@@ -338,8 +340,10 @@ export class ImageJobStore {
       if (vision === undefined) throw new PosterError('internal_error');
       const text = await vision({
         system: JUDGE_SYSTEM,
-        prompt: buildJudgePrompt(input.targets, input.textMode, input.refs.length > 0),
-        images: [picture],
+        prompt: buildJudgePrompt(input.targets, input.textMode, input.refs.length),
+        // The reference photos follow the generated picture, so the judge can
+        // tell a label the product already carries from one the model added.
+        images: [picture, ...input.refs],
       });
       const findings = parseJudgement(text, input.targets);
       if (findings === undefined) throw new PosterError('bad_model_output');
