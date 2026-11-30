@@ -67,7 +67,7 @@ test('revise contract: comment needs previous; previous needs its fields', () =>
 // --- formats are data -----------------------------------------------------
 
 test('formats: every entry in the data file renders its own canvas size', () => {
-  assert.deepEqual(Object.keys(FORMATS).sort(), ['ig-4x5', 'square-1x1', 'story-9x16']);
+  assert.deepEqual(Object.keys(FORMATS).sort(), ['gbp-square', 'ig-4x5', 'line-landscape', 'square-1x1', 'story-9x16']);
   for (const id of FORMAT_IDS) {
     const poster = renderPoster({
       picture: { data: TEST_PICTURE, mime_type: 'image/png' },
@@ -225,7 +225,16 @@ test('recompose: a text-only revision makes zero model calls on every fake and k
       // A recompose never used photos, so it reports no photos gap.
       assert.deepEqual(job.result.gaps, ['logo']);
     }
-    assert.equal(h.calls.length, 1, 'a recompose called a provider');
+    // A colour-only revision recomposes too (IM-13): different brand
+    // colours and no comment still mean zero model calls and a re-rendered
+    // PNG on the same picture bytes.
+    const recoloured = await postImage(h, jobBody({ previous, brand_profile: { colours: ['#cc9944', '#336699'] } }), 'gemini', false);
+    assert.equal(recoloured.status, 202, `colour recompose got ${recoloured.status}`);
+    const job3 = await pollImage(h, recoloured.body.job_id);
+    assert.equal(job3.status, 'done');
+    assert.equal(job3.result.picture.data, previous.picture.data);
+    assert.notEqual(job3.result.png, job1.result.png);
+    assert.equal(h.calls.length, 1, 'a colour-only recompose called a provider');
     assert.equal(h.textCalls.count, 0, 'a recompose called the text model');
     const nodes = h.logs.map((l) => JSON.parse(l)).filter((l) => l.node === 'picture').map((l) => l.event);
     assert.deepEqual(nodes, ['node_start', 'node_end'], 'a picture node ran during a recompose');
@@ -490,7 +499,7 @@ test('config: lists the active templates for the picker with purposes and a zone
     for (const required of ['full-bleed-bottom-band', 'hero-top-band']) assert.ok(body.templates.some((t: any) => t.id === required), required);
     const t = body.templates.find((x: any) => x.id === 'hero-top-band');
     assert.equal(t.purpose, 'conversion');
-    assert.deepEqual(t.formats.sort(), ['ig-4x5', 'square-1x1', 'story-9x16']);
+    assert.deepEqual(t.formats.sort(), ['gbp-square', 'ig-4x5', 'line-landscape', 'square-1x1', 'story-9x16']);
     assert.ok(t.thumb.zones.some((z: any) => z.kind === 'picture'));
     assert.equal(body.templates.find((x: any) => x.default_for_purpose).id, 'full-bleed-bottom-band');
   } finally {

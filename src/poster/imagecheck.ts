@@ -1,4 +1,5 @@
 import { checkFindingSchema, type CheckFinding, type CopyDraft, type ImageJobRequest } from './contract.js';
+import { EXPERT_GUIDE, hierarchyQuestion, type ExpertGuide } from './expertguide.js';
 
 // The check node's pure parts (intent rule 32, #159): which product photo is
 // paired with which contents description, the question the vision model is
@@ -15,6 +16,9 @@ export interface PhotoRole {
   contents?: string[];
   // What the photo shows, in the member's words (material, packaging, setting).
   description?: string;
+  // 'style' marks the photo as a style reference (IM-05): it may influence
+  // lighting, framing, texture and mood, never product identity.
+  role?: 'product' | 'style';
 }
 
 export interface CheckTarget {
@@ -33,6 +37,8 @@ export function photoRoles(request: ImageJobRequest): PhotoRole[] {
   return (request.photos ?? []).map((photo) => {
     const name = 'product' in photo && typeof photo.product === 'string' ? photo.product : undefined;
     const description = 'description' in photo && typeof photo.description === 'string' ? { description: photo.description } : {};
+    const style = 'role' in photo && photo.role === 'style';
+    if (style) return { role: 'style', ...description };
     if (name === undefined) return description;
     const product = products.find((p) => same(p.name, name));
     if (product === undefined || product.contents.length === 0) return description;
@@ -69,12 +75,22 @@ export const MARK_PREFIX = 'visible text or mark';
 export const JUDGE_SYSTEM =
   'You compare one picture with written contents descriptions and report differences. You answer with one JSON object and nothing else.';
 
+// The hierarchy finding's prefix (IM-21): the judge reports a supporting
+// item that blocks or out-sizes the hero as an "extra" entry on the hero's
+// product, phrased like the mark prefix.
+export const HERO_PREFIX = 'hero blocked';
+
 // `productLabels`: the job sent product photos, so the lettering a product's
 // own label already carries is allowed (the picture prompt says the same).
+// `hierarchy`: the product's named tiers (IM-12); the judge answers the
+// question that worked: is the hero the front-most item, with the secondary
+// behind it or to the side.
 export function buildJudgePrompt(
   targets: readonly CheckTarget[],
   textMode: 'compose' | 'model' = 'compose',
   referenceCount = 0,
+  hierarchy?: { hero: string; secondary: string[]; product?: string },
+  guide: ExpertGuide = EXPERT_GUIDE,
 ): string {
   const productLabels = referenceCount > 0;
   const typed = textMode === 'model' && targets.some((t) => t.product === POSTER_TEXT);
@@ -82,13 +98,21 @@ export function buildJudgePrompt(
     `Look at the first attached picture${productLabels ? `; the ${referenceCount} attached image${referenceCount === 1 ? '' : 's'} after it ${referenceCount === 1 ? 'is a reference photo' : 'are reference photos'} of the real product, not part of the picture to judge` : ''}. For each product below, the contents description lists exactly what the product holds or shows.`,
     'Report, per product: "missing" (listed items that are not visible), "extra" (visible items that are on or in the product but are not listed), "count_issues" (an item shown with a different number than listed).',
     'Judge only the listed products. Ignore the background, the surface and props that are not part of a product. Use empty lists when nothing differs. Each entry is a short plain phrase.',
-    `Also report any visible letters, numbers, stamps, embossing, labels, logos or brand marks on any object in the picture, including food and packaging. Add each as an "extra" entry of the product it is on, or of the first product when it is on no listed product, written "${MARK_PREFIX}: <what and where>". This rule overrides the limit above: it covers every object, the background and props too.${productLabels ? ' The one exception is lettering a product carries on its own label or packaging in the reference photos: when the picture shows that label unchanged, it is not a mark. A label that differs from the reference photo, or any stamp, embossing or added lettering on that product, is a mark and goes in "extra".' : ''}${typed ? ` The one exception is the type of the product named "${POSTER_TEXT}": those lines are meant to be in the picture.` : ''}`,
+    ...(hierarchy === undefined
+      ? []
+      : [
+          `Judge the visual hierarchy too: ${hierarchyQuestion(guide, hierarchy.hero, hierarchy.secondary)}? A supporting item that covers or out-sizes ${hierarchy.hero} goes in "extra" on ${hierarchy.product === undefined ? 'its product' : `the product "${hierarchy.product}"`}, written "${HERO_PREFIX}: <what>".`,
+        ]),
+    `Also report any visible letters, numbers, stamps, embossing, labels, logos or brand marks on any object in the picture, including every product and its packaging. Add each as an "extra" entry of the product it is on, or of the first product when it is on no listed product, written "${MARK_PREFIX}: <what and where>". This rule overrides the limit above: it covers every object, the background and props too.${productLabels ? ' The one exception is lettering a product carries on its own label or packaging in the reference photos: when the picture shows that label unchanged, it is not a mark. A label that differs from the reference photo, or any stamp, embossing or added lettering on that product, is a mark and goes in "extra".' : ''}${typed ? ` The one exception is the type of the product named "${POSTER_TEXT}": those lines are meant to be in the picture.` : ''}`,
     ...(typed
       ? [
           `The product named "${POSTER_TEXT}" lists lines of type the picture must show exactly, character for character. A listed line that is absent, or shown with any different spelling, goes in "missing" (write the listed line). Any other visible type, including the wrong spelling you saw, goes in "extra"${productLabels ? ', except a product label shown unchanged from the reference photos' : ''}.`,
+          `Judge the language of the type on its own: "language_matches" is true when the type in the picture is written in the same language as the listed lines (a misspelled word in that language does not change the answer), false when it is written in another language, and null when the picture shows no type.`,
         ]
       : []),
-    'Answer as JSON: {"products":[{"product":"<name>","missing":[],"extra":[],"count_issues":[]}]}',
+    typed
+      ? 'Answer as JSON: {"products":[{"product":"<name>","missing":[],"extra":[],"count_issues":[]}],"language_matches":true}'
+      : 'Answer as JSON: {"products":[{"product":"<name>","missing":[],"extra":[],"count_issues":[]}]}',
     '<products>',
   ];
   for (const t of targets) lines.push(`- ${t.product}: ${t.contents.join('; ')}`);
@@ -109,19 +133,31 @@ function strings(value: unknown): string[] {
     .map((v) => v.slice(0, 200));
 }
 
+function decodeReply(text: string): unknown {
+  const trimmed = text.trim();
+  const fenced = FENCE.exec(trimmed);
+  try {
+    return JSON.parse(fenced?.[1] ?? trimmed);
+  } catch {
+    return undefined;
+  }
+}
+
+// What one judge reply says: the typed result per product (a product the
+// reply leaves out has no entry, so `answered` tells a clean answer from a
+// missing one) and the separate language answer of the poster text.
+export interface Judgement {
+  findings: CheckFinding[];
+  answered: string[];
+  language?: boolean;
+}
+
 // The typed result per product, or undefined when the reply is not the
 // agreed shape. A product the check did not ask about is dropped; a product
 // the reply leaves out has no finding. Entries are cleaned to one line and
 // capped, then the whole finding is validated against the strict schema.
-export function parseJudgement(text: string, targets: readonly CheckTarget[]): CheckFinding[] | undefined {
-  const trimmed = text.trim();
-  const fenced = FENCE.exec(trimmed);
-  let raw: unknown;
-  try {
-    raw = JSON.parse(fenced?.[1] ?? trimmed);
-  } catch {
-    return undefined;
-  }
+export function judgeReply(text: string, targets: readonly CheckTarget[], heroProduct?: string): Judgement | undefined {
+  const raw = decodeReply(text);
   const list: unknown = Array.isArray(raw) ? raw : typeof raw === 'object' && raw !== null ? Reflect.get(raw, 'products') : undefined;
   if (!Array.isArray(list)) return undefined;
   const findings: CheckFinding[] = [];
@@ -130,7 +166,19 @@ export function parseJudgement(text: string, targets: readonly CheckTarget[]): C
     const name = Reflect.get(item, 'product');
     if (typeof name !== 'string') return undefined;
     const target = targets.find((t) => same(t.product, name));
-    if (target === undefined) continue;
+    if (target === undefined) {
+      // A hero product with no contents description is not a target, yet its
+      // hierarchy finding is still the judge's answer to the job (IM-21).
+      if (heroProduct !== undefined && same(heroProduct, name)) {
+        const hero = strings(Reflect.get(item, 'extra')).filter((e) => e.toLowerCase().startsWith(HERO_PREFIX));
+        if (hero.length > 0) {
+          const parsedHero = checkFindingSchema.safeParse({ product: heroProduct, missing: [], extra: hero.slice(0, 20), count_issues: [] });
+          if (!parsedHero.success) return undefined;
+          findings.push(parsedHero.data);
+        }
+      }
+      continue;
+    }
     const parsed = checkFindingSchema.safeParse({
       product: target.product,
       missing: strings(Reflect.get(item, 'missing')).slice(0, 20),
@@ -140,7 +188,16 @@ export function parseJudgement(text: string, targets: readonly CheckTarget[]): C
     if (!parsed.success) return undefined;
     findings.push(parsed.data);
   }
-  return findings;
+  const language = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? Reflect.get(raw, 'language_matches') : undefined;
+  return {
+    findings,
+    answered: findings.map((f) => f.product),
+    ...(typeof language === 'boolean' ? { language } : {}),
+  };
+}
+
+export function parseJudgement(text: string, targets: readonly CheckTarget[]): CheckFinding[] | undefined {
+  return judgeReply(text, targets)?.findings;
 }
 
 export const mismatchCount = (findings: readonly CheckFinding[]): number =>

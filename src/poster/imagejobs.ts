@@ -5,8 +5,10 @@ import type {
   ImageAsset,
   ImageJobRequest,
   ImageMime,
+  ImageSuggestion,
   PictureCheck,
   PictureVersionRecord,
+  QualityRow,
   Provider,
   Stage,
 } from './contract.js';
@@ -15,9 +17,11 @@ import { DEFAULT_FORMAT_ID, FORMATS, type PosterFormat } from './formats.js';
 import { resolveJobLayout, type Template } from './templates.js';
 import { splitChanges, tooManyChanges } from './changes.js';
 import { isComplexScene, referenceLimit, type ImageModel, type Picture } from './imagemodels.js';
+import { imageSuggestions } from './changemenu.js';
 import { PICTURE_GUIDE } from './pictureguide.js';
 import { logLine, type PosterLogSink } from './log.js';
 import { buildImagePrompt, PICTURE_PROMPT_VERSION } from './imageprompt.js';
+import { splitOverlayCopy } from './overlaytext.js';
 import {
   buildJudgePrompt,
   checkTargets,
@@ -25,9 +29,10 @@ import {
   textTarget,
   JUDGE_SYSTEM,
   mismatchCount,
-  parseJudgement,
+  judgeReply,
   photoRoles,
   withIssues,
+  POSTER_TEXT,
   type PhotoRole,
   type CheckTarget,
 } from './imagecheck.js';
@@ -50,8 +55,12 @@ export interface ImageJobResult {
   // the previous version's record.
   picture_prompt_version?: PictureVersionRecord;
   // The post-generation check (#159): absent when no photo is paired with a
-  // contents description. The page shows a remaining mismatch, never blocks.
+  // contents description and no quality row ran. The page shows a remaining
+  // mismatch, never blocks.
   check?: PictureCheck;
+  // The three numbered picture changes the menu offers (IM-17), beside the
+  // free-text comment.
+  suggestions?: ImageSuggestion[];
   width: number;
   height: number;
   // Template variables with no data (their zones stay reserved and empty).
@@ -104,6 +113,14 @@ type NodeLog = (
   attempt?: number,
 ) => { start: (v?: string) => void; end: (mismatches?: number) => void; fail: (err: unknown) => void };
 
+// What the judge's last reply on the delivered picture said about the poster
+// text: whether it answered for the text lines at all, and its separate
+// language answer (IM-06). Absent when no usable reply exists.
+interface TextEvidence {
+  answered: boolean;
+  language?: boolean;
+}
+
 interface CheckJob {
   request: ImageJobRequest;
   format: PosterFormat;
@@ -114,6 +131,84 @@ interface CheckJob {
   targets: CheckTarget[];
   picture: Picture;
   apiKey: string;
+}
+
+// The named tiers the judge answers its hierarchy question with (IM-12,
+// IM-21): the first product that carries tenant hierarchy data.
+function hierarchyOf(request: ImageJobRequest): { hero: string; secondary: string[]; product: string } | undefined {
+  for (const product of request.brand_profile?.products ?? []) {
+    if (product.hierarchy?.hero !== undefined) {
+      return { hero: product.hierarchy.hero, secondary: product.hierarchy.secondary ?? [], product: product.name };
+    }
+  }
+  return undefined;
+}
+
+// The per-run quality rows (IM-06, IM-21): each row's verdict comes only from
+// evidence the run actually exercised — product fidelity needs an observed
+// product, the text rows need the judge's poster-text readback, the format
+// row compares the delivered poster with the requested canvas — each PASS,
+// FAIL, NEEDS_REVIEW or NOT_RUN.
+function qualityRows(input: {
+  roles: readonly PhotoRole[];
+  // The product targets the judge actually got (paired products).
+  productTargets: readonly CheckTarget[];
+  // The judge's poster-text evidence; absent when no usable reply exists.
+  text: TextEvidence | undefined;
+  check: PictureCheck | undefined;
+  hasLogo: boolean;
+  textMode: 'compose' | 'model';
+  // The delivered poster's pixels, compared with the requested canvas.
+  delivered: { width: number; height: number };
+  canvas: { width: number; height: number };
+  boundPrevious: boolean;
+}): QualityRow[] {
+  const rows: QualityRow[] = [];
+  const productRefs = input.roles.some((r) => r.role !== 'style');
+  const checked = input.check !== undefined && input.check.status !== 'unchecked';
+  const findings = input.check?.findings ?? [];
+  const productIssues = findings.some((f) => f.product !== POSTER_TEXT);
+  const textIssues = findings.some((f) => f.product === POSTER_TEXT);
+  // Fidelity needs an observed product: style-only inputs have none, an
+  // unlinked photo has no contents description to verify against.
+  if (!productRefs || input.productTargets.length === 0) rows.push({ id: 'PRODUCT_FIDELITY', state: 'NEEDS_REVIEW' });
+  else if (!checked) rows.push({ id: 'PRODUCT_FIDELITY', state: 'NOT_RUN' });
+  else rows.push({ id: 'PRODUCT_FIDELITY', state: productIssues ? 'FAIL' : 'PASS' });
+  rows.push({ id: 'MANDATORY_BRAND_ELEMENTS', state: input.hasLogo ? 'PASS' : 'NEEDS_REVIEW' });
+  // The drawn type against the approved lines, as its own rows: compose sets
+  // it by code; in model mode the judge's poster-text readback is the
+  // evidence (the same readback covers the wording, so each row carries its
+  // own verdict).
+  // Each row has its own evidence: exact lines come from the typed finding,
+  // the language from the judge's separate answer. A reply that omits either
+  // leaves the row for review, never a PASS.
+  const textState = (): QualityRow['state'] => {
+    if (input.textMode === 'compose') return 'PASS';
+    if (input.text === undefined) return 'NOT_RUN';
+    if (!input.text.answered) return 'NEEDS_REVIEW';
+    return textIssues ? 'FAIL' : 'PASS';
+  };
+  const languageState = (): QualityRow['state'] => {
+    if (input.textMode === 'compose') return 'PASS';
+    if (input.text === undefined) return 'NOT_RUN';
+    if (input.text.language === undefined) return 'NEEDS_REVIEW';
+    return input.text.language ? 'PASS' : 'FAIL';
+  };
+  rows.push({ id: 'TEXT_FIDELITY', state: textState() });
+  rows.push({ id: 'LANGUAGE_COMPLIANCE', state: languageState() });
+  if (checked) {
+    const marked = findings.some((f) => f.extra.some((e) => e.toLowerCase().startsWith('visible text or mark')));
+    rows.push({ id: 'FORBIDDEN_ELEMENTS', state: marked ? 'FAIL' : 'PASS' });
+  } else rows.push({ id: 'FORBIDDEN_ELEMENTS', state: 'NOT_RUN' });
+  // The delivered poster against the requested canvas: whatever the provider
+  // drew, the compositor crops and sizes to the format's canvas — the check
+  // is on the poster the member gets.
+  const { width, height } = input.delivered;
+  const { width: cw, height: ch } = input.canvas;
+  const ok = cw !== 0 && ch !== 0 && Math.abs(width / height - cw / ch) <= 0.02;
+  rows.push({ id: 'FORMAT_COMPLIANCE', state: ok ? 'PASS' : 'FAIL' });
+  rows.push({ id: 'PARENT_IMAGE_BINDING', state: input.boundPrevious ? 'PASS' : 'NOT_RUN' });
+  return rows;
 }
 
 export class ImageJobStore {
@@ -186,11 +281,31 @@ export class ImageJobStore {
       const template = resolved.template;
       const format = FORMATS[resolved.formatId] ?? FORMATS[DEFAULT_FORMAT_ID];
       if (format === undefined) throw new PosterError('internal_error');
+      // Exact brand-critical lines (prices, contact details, legal copy) are
+      // a code layer in model text mode (IM-07): the model-facing request
+      // carries every other approved line byte for byte, and no overlay line.
+      const split = textMode === 'model' ? splitOverlayCopy(request.copy) : undefined;
+      const modelRequest: ImageJobRequest = split !== undefined && split.overlay.length > 0 ? { ...request, copy: split.modelCopy } : request;
       const recompose = request.previous !== undefined && request.comment === undefined && !resolved.switched;
       const sourcePrevious = request.previous !== undefined && !resolved.switched;
       let generated: Picture;
       let promptVersion: PictureVersionRecord | undefined;
       let check: PictureCheck | undefined;
+      let textEvidence: TextEvidence | undefined;
+      let roles: PhotoRole[] = [];
+      // The check-side inputs for the quality rows; set only when the picture
+      // was drawn this run (a recompose keeps the stored check untouched).
+      let qualityInput:
+        | {
+            roles: readonly PhotoRole[];
+            productTargets: readonly CheckTarget[];
+            text: TextEvidence | undefined;
+            check: PictureCheck | undefined;
+            hasLogo: boolean;
+            textMode: 'compose' | 'model';
+            boundPrevious: boolean;
+          }
+        | undefined;
       if (request.previous !== undefined && recompose) {
         // Text/layout revision: recompose on the stored picture bytes. Zero
         // model calls — there is no picture node.
@@ -205,14 +320,14 @@ export class ImageJobStore {
         // the photos that are sent, in the same order.
         const slots = referenceLimit(request.provider) - (sourcePrevious ? 1 : 0);
         const refs = decodeRefs(request).slice(0, slots);
-        const roles = photoRoles(request).slice(0, slots);
+        roles = photoRoles(request).slice(0, slots);
         const complex = isComplexScene(
           refs.length + (sourcePrevious ? 1 : 0),
           roles.reduce((n, r) => n + (r.contents?.length ?? 0), 0),
         );
         const promptFor = (hasPrevious: boolean, comment: string | undefined): string =>
           buildImagePrompt({
-            request,
+            request: modelRequest,
             provider: request.provider,
             format,
             template,
@@ -258,17 +373,41 @@ export class ImageJobStore {
           throw err;
         }
         // check: compare the picture with the contents descriptions of the
-        // paired products; one self-correction at most, then stop.
-        const typed = textMode === 'model' ? textTarget(request.copy) : undefined;
-        const targets = [...checkTargets(roles), ...(typed === undefined ? [] : [typed])];
-        if (targets.length > 0 && this.deps.visionFactory !== undefined) {
+        // paired products; one self-correction at most, then stop. A
+        // hierarchy without any paired product still gets the question — the
+        // hero's product joins the targets when it has contents.
+        const typed = textMode === 'model' ? textTarget(modelRequest.copy) : undefined;
+        const hier = hierarchyOf(request);
+        const productTargets = checkTargets(roles);
+        if (hier !== undefined) {
+          const hp = (request.brand_profile?.products ?? []).find((p) => p.hierarchy?.hero !== undefined);
+          if (
+            hp !== undefined &&
+            hp.contents.length > 0 &&
+            !productTargets.some((t) => t.product.trim().toLowerCase() === hp.name.trim().toLowerCase())
+          ) {
+            productTargets.push({ product: hp.name, contents: hp.contents });
+          }
+        }
+        const targets = [...productTargets, ...(typed === undefined ? [] : [typed])];
+        if ((targets.length > 0 || hier !== undefined) && this.deps.visionFactory !== undefined) {
           const outcome = await this.checkAndCorrect(
-            { request, format, template, textMode, refs, roles, targets, picture: generated, apiKey },
+            { request: modelRequest, format, template, textMode, refs, roles, targets, picture: generated, apiKey },
             node,
           );
           generated = outcome.picture;
           check = outcome.check;
+          textEvidence = typed === undefined ? undefined : outcome.text;
         }
+        qualityInput = {
+          roles,
+          productTargets,
+          text: textEvidence,
+          check,
+          hasLogo: request.logo !== undefined,
+          textMode,
+          boundPrevious: request.previous !== undefined && sourcePrevious,
+        };
       }
       // compose: code places the logo and (in compose mode) the text.
       const compose = node('compose');
@@ -279,9 +418,12 @@ export class ImageJobStore {
           picture: generated,
           copy: request.copy,
           logo: request.logo === undefined ? undefined : decodeAsset(request.logo),
+          ...(request.qr === undefined ? {} : { qr: decodeAsset(request.qr) }),
+          ...(split === undefined || split.overlay.length === 0 ? {} : { overlay: split.overlay }),
           text_mode: textMode,
           format,
           template,
+          colours: request.brand_profile?.colours,
           // Regions the member asked to keep pixel-identical come back from the
           // picture before this revision, never from the model's redraw.
           ...(sourcePrevious && request.previous !== undefined && request.fixed_regions !== undefined && !recompose
@@ -293,11 +435,25 @@ export class ImageJobStore {
         compose.fail(err);
         throw err;
       }
+      // The per-run quality rows ride on the check record (IM-06, IM-21); the
+      // format row compares the delivered poster with the requested canvas,
+      // so it is computed after composition.
+      if (qualityInput !== undefined) {
+        const quality = qualityRows({
+          ...qualityInput,
+          delivered: { width: poster.width, height: poster.height },
+          canvas: format.canvas,
+        });
+        check = { status: 'unchecked', corrected: false, findings: [], ...check, quality };
+      }
       const gaps: string[] = [];
       if (request.logo === undefined) gaps.push('logo');
       // Photos only feed the model call; a recompose never uses them.
       if (!recompose) {
         if ((request.photos ?? []).length === 0) gaps.push('photos');
+        // Style references alone leave no product to stay faithful to (IM-05):
+        // the page says so in plain words, beside the NEEDS_REVIEW row.
+        else if (roles.length > 0 && roles.every((r) => r.role === 'style')) gaps.push('product');
       }
       record.result = {
         mime_type: 'image/png',
@@ -313,6 +469,7 @@ export class ImageJobStore {
         height: poster.height,
         gaps: [...new Set([...gaps, ...poster.gaps])],
         ...(poster.flags.length === 0 ? {} : { flags: poster.flags }),
+        suggestions: imageSuggestions(template, format.id, request, roles),
       };
       record.status = 'done';
       logLine(this.deps.logSink, 'job_done', { job_id: id, provider: request.provider });
@@ -332,7 +489,7 @@ export class ImageJobStore {
     picture: Picture,
     node: NodeLog,
     attempt: number,
-  ): Promise<CheckFinding[] | undefined> {
+  ): Promise<{ findings: CheckFinding[]; text: TextEvidence } | undefined> {
     const log = node('check', attempt);
     log.start();
     try {
@@ -340,15 +497,27 @@ export class ImageJobStore {
       if (vision === undefined) throw new PosterError('internal_error');
       const text = await vision({
         system: JUDGE_SYSTEM,
-        prompt: buildJudgePrompt(input.targets, input.textMode, input.refs.length),
+        prompt: buildJudgePrompt(input.targets, input.textMode, input.refs.length, hierarchyOf(input.request)),
         // The reference photos follow the generated picture, so the judge can
         // tell a label the product already carries from one the model added.
         images: [picture, ...input.refs],
       });
-      const findings = parseJudgement(text, input.targets);
-      if (findings === undefined) throw new PosterError('bad_model_output');
-      log.end(mismatchCount(findings));
-      return withIssues(findings);
+      const reply = judgeReply(text, input.targets, hierarchyOf(input.request)?.product);
+      if (reply === undefined) throw new PosterError('bad_model_output');
+      const issues = withIssues(reply.findings);
+      // A type in another language is a text mismatch even when the lines
+      // were not compared: it triggers the same one correction.
+      if (reply.language === false && !issues.some((f) => f.product === POSTER_TEXT)) {
+        issues.push({ product: POSTER_TEXT, missing: [], extra: ['type written in a different language than the approved lines'], count_issues: [] });
+      }
+      log.end(mismatchCount(issues));
+      return {
+        findings: issues,
+        text: {
+          answered: reply.answered.some((name) => name === POSTER_TEXT),
+          ...(reply.language === undefined ? {} : { language: reply.language }),
+        },
+      };
     } catch (err) {
       log.fail(err);
       return undefined;
@@ -361,10 +530,11 @@ export class ImageJobStore {
   private async checkAndCorrect(
     input: CheckJob,
     node: NodeLog,
-  ): Promise<{ picture: Picture; check: PictureCheck }> {
-    const first = await this.judge(input, input.picture, node, 0);
-    if (first === undefined) return { picture: input.picture, check: { status: 'unchecked', corrected: false, findings: [] } };
-    if (first.length === 0) return { picture: input.picture, check: { status: 'clean', corrected: false, findings: [] } };
+  ): Promise<{ picture: Picture; check: PictureCheck; text?: TextEvidence }> {
+    const judged = await this.judge(input, input.picture, node, 0);
+    if (judged === undefined) return { picture: input.picture, check: { status: 'unchecked', corrected: false, findings: [] } };
+    const first = judged.findings;
+    if (first.length === 0) return { picture: input.picture, check: { status: 'clean', corrected: false, findings: [] }, text: judged.text };
     const mismatch: PictureCheck = { status: 'mismatch', corrected: false, findings: first };
     // The first picture takes one input slot: keep within the provider limit.
     const retryRefs = input.refs.slice(0, referenceLimit(input.request.provider) - 1);
@@ -399,13 +569,15 @@ export class ImageJobStore {
       retry.end();
     } catch (err) {
       retry.fail(err);
-      return { picture: input.picture, check: mismatch };
+      return { picture: input.picture, check: mismatch, text: judged.text };
     }
-    const after = await this.judge(input, second, node, 1);
-    if (after === undefined) return { picture: second, check: { status: 'unchecked', corrected: true, findings: [] } };
+    const afterJudged = await this.judge(input, second, node, 1);
+    if (afterJudged === undefined) return { picture: second, check: { status: 'unchecked', corrected: true, findings: [] } };
+    const after = afterJudged.findings;
     return {
       picture: second,
       check: { status: after.length === 0 ? 'clean' : 'mismatch', corrected: true, findings: after },
+      text: afterJudged.text,
     };
   }
 

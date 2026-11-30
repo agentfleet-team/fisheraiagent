@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Resvg } from '@resvg/resvg-js';
 import { splitChanges, tooManyChanges } from '../src/poster/changes.js';
-import { decodeRaster, renderPoster } from '../src/poster/compose.js';
+import { decodeRaster, posterSvg, renderPoster } from '../src/poster/compose.js';
 import { approvedCopyHash, parseImageJobRequest, PROVIDERS, type Provider } from '../src/poster/contract.js';
 import { PosterError } from '../src/poster/errors.js';
 import { DEFAULT_FORMAT_ID, FORMATS } from '../src/poster/formats.js';
@@ -15,7 +15,7 @@ import { ImageJobStore } from '../src/poster/imagejobs.js';
 import { buildImagePrompt, type ImagePromptInput } from '../src/poster/imageprompt.js';
 import { createImageModel, createImageVariantsModel, type PictureRequest } from '../src/poster/imagemodels.js';
 import { parsePictureGuide, PICTURE_GUIDE } from '../src/poster/pictureguide.js';
-import { activeTemplates, LEGACY_TEMPLATE_ID, TEMPLATES } from '../src/poster/templates.js';
+import { activeTemplates, LEGACY_TEMPLATE_ID, parseTemplate, TEMPLATES } from '../src/poster/templates.js';
 import { createVisionModel } from '../src/poster/visionmodels.js';
 import { fakeImageProviderFetch, fakeVisionProviderFetch, type FakeCall, type FakeImageCall } from './fakes-poster.js';
 import { pairedRole, refLabel, TEST_DRAFT, TEST_PICTURE, TEST_PICTURE_B64 } from './poster-image-helpers.js';
@@ -244,7 +244,7 @@ interface JobRun {
   calls: FakeImageCall[];
   visionCalls: FakeCall[];
 }
-async function runJob(provider: Provider, over: Record<string, unknown>, options: { images?: string[]; judge?: string[] } = {}): Promise<JobRun> {
+async function runJob(provider: Provider, over: Record<string, unknown>, options: { images?: string[]; judge?: string[]; patch?: (req: any) => any } = {}): Promise<JobRun> {
   const calls: FakeImageCall[] = [];
   const visionCalls: FakeCall[] = [];
   // One fake per job, so a sequence of replies runs across the calls.
@@ -257,7 +257,8 @@ async function runJob(provider: Provider, over: Record<string, unknown>, options
       : { visionFactory: (p: Provider, key: string) => createVisionModel({ provider: p, apiKey: key, model: MODELS[p], fetchImpl: visionFetch }) }),
     logSink: () => undefined,
   });
-  const out = store.submit('alice', request(provider, over), KEYS[provider]);
+  const parsed = request(provider, over);
+  const out = store.submit('alice', options.patch === undefined ? parsed : options.patch(parsed), KEYS[provider]);
   assert.equal(out.kind, 'accepted');
   const id = out.kind === 'accepted' ? out.jobId : '';
   for (let i = 0; i < 200; i += 1) {
@@ -490,9 +491,14 @@ test('Gemini: one imperative paragraph of subject, action, setting, composition 
   const paragraph = text;
   assert.ok(!text.includes('\n'), 'one paragraph, no labelled blocks');
   assert.ok(!/\b(Light|Mood|Headline|Sub|Body):/.test(text), 'no labels inside the narrative');
-  assert.ok(paragraph.endsWith(`Nothing else: ${PICTURE_GUIDE.marks.negatives.join(', ')}, ${PICTURE_GUIDE.marks.english_clause}.`), 'the short exclusion closes it');
+  // The corpus clause chain (subject -> scene -> pose -> composition -> light
+  // -> depth -> negative -> mood) puts the short exclusion in the negative
+  // stage; the mood closes the prompt.
+  assert.ok(paragraph.includes(`Nothing else: ${PICTURE_GUIDE.marks.negatives.join(', ')}, ${PICTURE_GUIDE.marks.english_clause}.`), 'the short exclusion is there');
+  assert.ok(paragraph.endsWith('restrained promotional energy.'), 'the mood closes it');
   assert.ok(paragraph.startsWith('Create a photorealistic 4:5 photograph of Harbor Tart'));
   const at = (needle: string): number => paragraph.indexOf(needle);
+  assert.ok(at('Nothing else:') < at('Warm, inviting'), 'the negative stage precedes the mood');
   assert.ok(at('The photograph shows') > 0 && at('Warm kitchen, steam rising') > at('The photograph shows'));
   assert.ok(at('Warm kitchen, steam rising') < at('4:5 frame') && at('4:5 frame') < at('Lit by') && at('Lit by') < at('Photorealistic, a real photograph'));
   assert.ok(paragraph.includes('Harbor Tart shows a glazed ceramic dish in a kraft box.'), paragraph);
@@ -623,8 +629,8 @@ test('model mode checks the picture text against the approved copy and corrects 
   const judge = buildJudgePrompt(targets ? [targets] : [], 'model');
   assert.ok(judge.includes('character for character') && judge.includes('poster text'));
   assert.ok(!buildJudgePrompt(targets ? [targets] : [], 'compose').includes('character for character'));
-  const wrong = JSON.stringify({ products: [{ product: 'poster text', missing: [TEST_DRAFT.headline], extra: ['慢火手作的陶磁杯'], count_issues: [] }] });
-  const clean = JSON.stringify({ products: [{ product: 'poster text', missing: [], extra: [], count_issues: [] }] });
+  const wrong = JSON.stringify({ products: [{ product: 'poster text', missing: [TEST_DRAFT.headline], extra: ['慢火手作的陶磁杯'], count_issues: [] }], language_matches: true });
+  const clean = JSON.stringify({ products: [{ product: 'poster text', missing: [], extra: [], count_issues: [] }], language_matches: true });
   const photos = Array.from({ length: 5 }, () => asset(TEST_PICTURE));
   const { job, calls, visionCalls } = await runJob('xai', { photos, text_mode: 'model' }, { judge: [wrong, clean], images: [b64(PIC_B), b64(PIC_C)] });
   assert.equal(job.status, 'done', JSON.stringify(job.error));
@@ -637,7 +643,27 @@ test('model mode checks the picture text against the approved copy and corrects 
   assert.ok(retry.prompt.includes(`headline "${TEST_DRAFT.headline}"`), retry.prompt);
   assert.ok(retry.prompt.includes('every approved line of type in this prompt must appear exactly as written there'), retry.prompt);
   assert.ok(!retry.prompt.includes('it must read exactly'), 'the correction repeats no normalized copy');
-  assert.deepEqual(job.result.check, { status: 'clean', corrected: true, findings: [] });
+  // The per-run quality rows (IM-06/IM-21): the poster-text rows carry their
+  // own verdicts (the readback was clean); the unlinked photos give no
+  // contents description to verify fidelity against, so that row is honest
+  // NEEDS_REVIEW; the delivered poster matches the requested canvas.
+  assert.deepEqual(
+    job.result.check,
+    {
+      status: 'clean',
+      corrected: true,
+      findings: [],
+      quality: [
+        { id: 'PRODUCT_FIDELITY', state: 'NEEDS_REVIEW' },
+        { id: 'MANDATORY_BRAND_ELEMENTS', state: 'NEEDS_REVIEW' },
+        { id: 'TEXT_FIDELITY', state: 'PASS' },
+        { id: 'LANGUAGE_COMPLIANCE', state: 'PASS' },
+        { id: 'FORBIDDEN_ELEMENTS', state: 'PASS' },
+        { id: 'FORMAT_COMPLIANCE', state: 'PASS' },
+        { id: 'PARENT_IMAGE_BINDING', state: 'NOT_RUN' },
+      ],
+    },
+  );
   // Compose mode makes no text check.
   const compose = await runJob('xai', {}, { judge: [wrong] });
   assert.equal(compose.visionCalls.length, 0);
@@ -783,7 +809,8 @@ test('the Gemini paragraph keeps the product details, the lens cue and the appro
     assert.ok(!/\b(Light|Mood|Headline|Sub|Body|Points|Action line|Text|Layout of numbers):/.test(text), `${textMode}: no labels`);
     assert.ok(text.includes('containing exactly 2 teal ceramic cups and 1 kraft box with a printed label'), textMode);
     assert.equal((text.match(/85mm lens/g) ?? []).length, 1, textMode);
-    assert.ok(text.endsWith(`${PICTURE_GUIDE.marks.english_clause}.`) && text.lastIndexOf('Nothing else:') > text.lastIndexOf('The mood is'), textMode);
+    // The clause chain ends with the mood; the exclusion is its stage.
+    assert.ok(text.endsWith('restrained promotional energy.') && text.indexOf('Nothing else:') < text.indexOf('Warm, inviting'), textMode);
     assert.equal(text.includes('headline "Try "Chrysanthemum" Tea"'), textMode === 'model', textMode);
     assert.ok(!text.includes('<approved_copy>'), textMode);
   }
@@ -928,4 +955,336 @@ test('the judge receives the reference photos; the unchanged product label is ex
   assert.ok(/differs from the reference photo, or any stamp, embossing or added lettering on that product, is a mark/.test(judge));
   assert.ok(/except a product label shown unchanged from the reference photos/.test(judge), 'the later model-copy rule carries the exception');
   assert.ok(/lists lines of type the picture must show exactly/.test(judge), 'the approved text stays independently checked');
+});
+
+// --- round 2: job-level evidence for IM-05, IM-06, IM-21 ---------------------
+
+// The service merges the profile's assets into the job's when the job names
+// none of its own; the same merge is applied to the parsed request here.
+const profileAssets = (req: any): any => ({ ...req, logo: req.logo ?? req.brand_profile?.logo, photos: req.photos ?? req.brand_profile?.photos });
+
+test('IM-05 job: a style-only run states the disclosure and keeps fidelity NEEDS_REVIEW', async () => {
+  const { job, calls, visionCalls } = await runJob('openai', {
+    brand_profile: { colours: COLOURS, photos: [{ mime_type: 'image/png', data: b64(PIC_B), role: 'style' }] },
+  }, { patch: profileAssets });
+  assert.equal(job.status, 'done', JSON.stringify(job.error));
+  const sent = wire(calls[0]);
+  assert.ok(sent.prompt.includes('a style reference'), sent.prompt);
+  assert.ok(sent.prompt.includes('may influence lighting, framing, texture, and mood'), sent.prompt);
+  assert.ok(sent.prompt.includes('No trustworthy product reference exists'), sent.prompt);
+  assert.ok(!/only source of the product/.test(sent.prompt), sent.prompt);
+  assert.equal(visionCalls.length, 0, 'nothing to check: no contents, no hero, no model type');
+  assert.deepEqual(job.result.check.quality.find((r: any) => r.id === 'PRODUCT_FIDELITY'), { id: 'PRODUCT_FIDELITY', state: 'NEEDS_REVIEW' });
+  // The result carries the missing-product gap the page renders as plain text.
+  assert.ok(job.result.gaps.includes('product'), JSON.stringify(job.result.gaps));
+  // Negative control: a product photo beside the style photo clears the gap.
+  const withProduct = await runJob('openai', {
+    brand_profile: { colours: COLOURS, photos: [
+      { mime_type: 'image/png', data: b64(PIC_B), role: 'style' },
+      { mime_type: 'image/png', data: b64(PIC_C) },
+    ] },
+  }, { patch: profileAssets });
+  assert.ok(!withProduct.job.result.gaps.includes('product'), JSON.stringify(withProduct.job.result.gaps));
+});
+
+test('IM-06: a product-only or text-only finding moves only its own row', async () => {
+  const job = async (judge: string[]) =>
+    runJob('xai', {
+      brand_profile: {
+        colours: COLOURS,
+        products: [TART],
+        photos: [
+          { mime_type: 'image/png', data: b64(PIC_B), product: 'Harbor Tart' },
+          // An unlinked, undescribed reference rides along in the same job.
+          { mime_type: 'image/png', data: b64(PIC_C) },
+        ],
+      },
+      text_mode: 'model',
+    }, { judge, patch: profileAssets });
+  const productMiss = JSON.stringify({
+    products: [
+      { product: 'Harbor Tart', missing: [], extra: ['a lemon wedge'], count_issues: [] },
+      { product: 'poster text', missing: [], extra: [], count_issues: [] },
+    ],
+    language_matches: true,
+  });
+  const textMiss = JSON.stringify({
+    products: [
+      { product: 'Harbor Tart', missing: [], extra: [], count_issues: [] },
+      { product: 'poster text', missing: [TEST_DRAFT.headline], extra: ['wrong line'], count_issues: [] },
+    ],
+    // A same-language typo: the exact lines fail, the language still matches.
+    language_matches: true,
+  });
+  const states = (j: JobRun): Record<string, string> => Object.fromEntries(j.job.result.check.quality.map((r: any) => [r.id, r.state]));
+  // A product miss (seeded twice, so the one correction cannot clear it)
+  // fails fidelity only: the text readback was clean both times.
+  const productRun = states(await job([productMiss, productMiss]));
+  assert.equal(productRun.PRODUCT_FIDELITY, 'FAIL');
+  assert.equal(productRun.TEXT_FIDELITY, 'PASS');
+  assert.equal(productRun.LANGUAGE_COMPLIANCE, 'PASS');
+  // A text miss fails the text rows only: the product contents verified.
+  const textRun = states(await job([textMiss, textMiss]));
+  assert.equal(textRun.TEXT_FIDELITY, 'FAIL');
+  assert.equal(textRun.LANGUAGE_COMPLIANCE, 'PASS', 'a same-language typo fails exact text, not language');
+  assert.equal(textRun.PRODUCT_FIDELITY, 'PASS');
+  // Another language fails the language row too, and one correction still caps the job.
+  const otherLang = JSON.stringify({
+    products: [{ product: 'poster text', missing: [TEST_DRAFT.headline], extra: ['autre langue'], count_issues: [] }],
+    language_matches: false,
+  });
+  const langJob = await runJob('xai', { text_mode: 'model' }, { judge: [otherLang, otherLang] });
+  const langRun = states(langJob);
+  assert.equal(langRun.TEXT_FIDELITY, 'FAIL');
+  assert.equal(langRun.LANGUAGE_COMPLIANCE, 'FAIL');
+  assert.equal(langJob.calls.length, 2, 'one correction at most');
+});
+
+// IM-06 round 3: a judge reply that cannot be read, or that leaves out the
+// text lines or the language answer, never turns the text rows into PASS.
+test('IM-06: an invalid or incomplete judge reply leaves the text rows unrun or for review', async () => {
+  const states = (j: JobRun): Record<string, string> => Object.fromEntries(j.job.result.check.quality.map((r: any) => [r.id, r.state]));
+  const invalid = await runJob('openai', { text_mode: 'model' }, { judge: ['invalid JSON'] });
+  assert.equal(invalid.job.status, 'done', JSON.stringify(invalid.job.error));
+  assert.equal(invalid.job.result.check.status, 'unchecked');
+  assert.equal(states(invalid).TEXT_FIDELITY, 'NOT_RUN');
+  assert.equal(states(invalid).LANGUAGE_COMPLIANCE, 'NOT_RUN');
+  const omitted = await runJob('openai', { text_mode: 'model' }, { judge: ['{"products":[]}'] });
+  assert.equal(states(omitted).TEXT_FIDELITY, 'NEEDS_REVIEW');
+  assert.equal(states(omitted).LANGUAGE_COMPLIANCE, 'NEEDS_REVIEW');
+  // The text lines answered but no language answer: only the language row waits.
+  const noLanguage = await runJob('openai', { text_mode: 'model' }, {
+    judge: [JSON.stringify({ products: [{ product: 'poster text', missing: [], extra: [], count_issues: [] }] })],
+  });
+  assert.equal(states(noLanguage).TEXT_FIDELITY, 'PASS');
+  assert.equal(states(noLanguage).LANGUAGE_COMPLIANCE, 'NEEDS_REVIEW');
+  // Negative control: a complete clean reply passes both rows.
+  const full = await runJob('openai', { text_mode: 'model' }, {
+    judge: [JSON.stringify({ products: [{ product: 'poster text', missing: [], extra: [], count_issues: [] }], language_matches: true })],
+  });
+  assert.equal(states(full).TEXT_FIDELITY, 'PASS');
+  assert.equal(states(full).LANGUAGE_COMPLIANCE, 'PASS');
+});
+
+test('IM-21: a declared hero with no paired product still gets the judge question', async () => {
+  const hero = { name: 'cup', contents: [], hierarchy: { hero: 'the cup body', secondary: ['the handle'] } };
+  const { job, visionCalls } = await runJob('openai', {
+    brand_profile: {
+      colours: COLOURS,
+      products: [hero],
+      photos: [{ mime_type: 'image/png', data: b64(PIC_B), product: 'cup' }],
+    },
+  }, { judge: [JSON.stringify({ products: [] })], patch: profileAssets });
+  assert.equal(job.status, 'done', JSON.stringify(job.error));
+  assert.equal(visionCalls.length, 1, 'the hierarchy question runs even with zero product targets');
+  assert.ok(String(visionCalls[0]?.body).includes('is the cup body the front-most item'), 'the judge asks the loaded hierarchy question');
+  // The check ran and measured clean; fidelity honestly reports NEEDS_REVIEW
+  // because no contents description existed to verify against — a measured
+  // state, distinct from a skipped check.
+  assert.equal(job.result.check.status, 'clean');
+  assert.deepEqual(job.result.check.quality.find((r: any) => r.id === 'PRODUCT_FIDELITY'), { id: 'PRODUCT_FIDELITY', state: 'NEEDS_REVIEW' });
+});
+
+test('IM-21: a hero-blocked finding on a product with no contents is kept and corrected once', async () => {
+  const cup = { name: 'cup', contents: [], hierarchy: { hero: 'cup body', secondary: ['the handle'] } };
+  const blocked = JSON.stringify({
+    products: [{ product: 'cup', missing: [], extra: ['hero blocked: the handle covers the cup body'], count_issues: [] }],
+  });
+  const { job, calls, visionCalls } = await runJob('xai', {
+    brand_profile: { colours: COLOURS, products: [cup], photos: [{ mime_type: 'image/png', data: b64(PIC_B), product: 'cup' }] },
+  }, { judge: [blocked, blocked], images: [b64(PIC_B), b64(PIC_C)], patch: profileAssets });
+  assert.equal(job.status, 'done', JSON.stringify(job.error));
+  assert.equal(visionCalls.length, 2, 'both judgments ran');
+  assert.equal(calls.length, 2, 'one correction at most');
+  assert.equal(job.result.check.status, 'mismatch');
+  assert.equal(job.result.check.corrected, true);
+  assert.deepEqual(job.result.check.findings, [
+    { product: 'cup', missing: [], extra: ['hero blocked: the handle covers the cup body'], count_issues: [] },
+  ]);
+  assert.ok(wire(calls[1]).prompt.includes('the handle covers the cup body'), 'the correction names the finding');
+  assert.ok(String(visionCalls[0]?.body).includes('the product \\"cup\\"'), 'the judge names the hero product');
+  // Delivered format: xAI asked for its aspect and the poster matches the canvas.
+  assert.deepEqual(job.result.check.quality.find((r: any) => r.id === 'FORMAT_COMPLIANCE'), { id: 'FORMAT_COMPLIANCE', state: 'PASS' });
+  // Negative control: a finding on a product the job never named is dropped.
+  const stray = JSON.stringify({ products: [{ product: 'stranger', missing: [], extra: ['hero blocked: x'], count_issues: [] }] });
+  const ignored = await runJob('xai', {
+    brand_profile: { colours: COLOURS, products: [cup], photos: [{ mime_type: 'image/png', data: b64(PIC_B), product: 'cup' }] },
+  }, { judge: [stray], patch: profileAssets });
+  assert.equal(ignored.job.result.check.status, 'clean');
+});
+
+// IM-07 round 3: prices, contact details and legal copy are a code layer, so
+// no provider payload (first call or the one correction) carries them as text
+// to draw, while every other approved line stays byte-exact.
+test('IM-07: price, contact, legal and QR are drawn by code and absent from model-renderable text on every provider', async () => {
+  const QR = png('#ff00ff');
+  const copy = {
+    headline: 'NT$399',
+    sub: '02-2345-6789',
+    body: 'For illustration only.',
+    selling_points: ['Hand  glazed "ceramic"', 'Dishwasher safe'],
+    cta: 'Order today',
+  };
+  const kept = [...copy.selling_points, copy.cta];
+  const overlay = [copy.headline, copy.sub, copy.body];
+  const wrong = JSON.stringify({
+    products: [{ product: 'poster text', missing: [copy.cta], extra: ['wrong line'], count_issues: [] }],
+    language_matches: true,
+  });
+  const clean = JSON.stringify({ products: [{ product: 'poster text', missing: [], extra: [], count_issues: [] }], language_matches: true });
+  for (const provider of PROVIDERS) {
+    const { job, calls, visionCalls } = await runJob(provider, { copy, text_mode: 'model', qr: asset(QR) }, { judge: [wrong, clean], images: [b64(PIC_B), b64(PIC_C)] });
+    assert.equal(job.status, 'done', `${provider} ${JSON.stringify(job.error)}`);
+    assert.equal(calls.length, 2, `${provider}: the initial call and one correction`);
+    for (const [n, c] of calls.entries()) {
+      const sent = wire(c);
+      for (const line of overlay) assert.ok(!sent.prompt.includes(line), `${provider} call ${n}: ${line} reached the model text`);
+      for (const line of kept) assert.ok(sent.prompt.includes(line), `${provider} call ${n}: approved line ${line} lost`);
+      assert.ok(!sent.images.includes(b64(QR)), `${provider}: the QR never goes to a model`);
+    }
+    assert.equal(visionCalls.length, 2);
+    for (const v of visionCalls) {
+      assert.ok(String(v.body).includes(copy.cta), 'the judge lists the model-drawn lines');
+      for (const line of overlay) assert.ok(!String(v.body).includes(line), `${provider}: the judge lists ${line} as required type`);
+    }
+    // The delivered code layer: the exact lines in the SVG and the QR pixels in the PNG.
+    const svg = posterSvg({
+      picture: { data: PIC_B, mime_type: 'image/png' },
+      copy,
+      overlay,
+      qr: { data: QR, mime_type: 'image/png' },
+      text_mode: 'model',
+      format: FMT,
+      template: TPL,
+    });
+    for (const line of overlay) assert.ok(svg.includes(`>${line}</text>`), `${provider}: ${line} missing in the code layer`);
+    assert.ok(!svg.includes(`>${copy.cta}</text>`), 'model-drawn lines are not repeated by code');
+    const raster = decodeRaster(Buffer.from(job.result.png, 'base64'), 'image/png');
+    const side = Math.round(Math.min(raster.width, raster.height) * 0.16);
+    const margin = Math.round(Math.min(raster.width, raster.height) * 0.04);
+    const cx = raster.width - margin - Math.round(side / 2);
+    const cy = raster.height - margin - Math.round(side / 2);
+    const at = (cx + cy * raster.width) * 4;
+    assert.deepEqual([...raster.pixels.slice(at, at + 3)], [255, 0, 255], `${provider}: the QR pixels are in the delivered poster`);
+    assert.ok(!job.result.gaps.includes('qr'));
+    // The strip carries the lines: light type pixels exist at the lower left.
+    const row = Array.from({ length: Math.round(raster.width * 0.5) }, (_, x) => raster.pixels.slice(((raster.height - margin - 8) * raster.width + x) * 4, ((raster.height - margin - 8) * raster.width + x) * 4 + 3));
+    assert.ok(row.some((px) => px[0] > 200 && px[1] > 200 && px[2] > 200), `${provider}: drawn type reaches the delivered poster`);
+  }
+  // Negative control: without the overlay split the price would be model text.
+  assert.ok(prompt('openai', { textMode: 'model' }, { copy }).includes('NT$399'));
+});
+
+// IM-08 round 3: ordinary fresh and edit prompts in both text modes. xAI is
+// positive only; OpenAI states text, brand and watermark exclusion once.
+test('IM-08: no always-on "ignore" clause; xAI stays positive and OpenAI excludes each thing once', () => {
+  const COUNT = (text: string, word: string): number => text.toLowerCase().split(word).length - 1;
+  for (const textMode of ['compose', 'model'] as const) {
+    for (const hasPrevious of [false, true]) {
+      const over = { textMode, hasPrevious, photoCount: 1, ...(hasPrevious ? { comment: 'make the light warmer' } : {}) };
+      const xai = prompt('xai', over);
+      assert.ok(!/ignore all/i.test(xai), `xai ${textMode} ${hasPrevious}: ${xai}`);
+      assert.ok(xai.toLowerCase().includes(PICTURE_GUIDE.marks.positive_surfaces.toLowerCase()), 'xAI states the surface instruction positively');
+      const openai = prompt('openai', over);
+      assert.ok(!/ignore all text, brand and watermark/i.test(openai), `openai ${textMode} ${hasPrevious}`);
+      if (!hasPrevious) assert.equal(COUNT(openai, 'no watermark'), 1, 'one exclusion for the watermark');
+    }
+  }
+  // Applicable case: a guide whose list leaves text, brand and watermark
+  // uncovered takes the corpus clause once, without repeating a listed item.
+  const g = clone();
+  g.marks.negatives = ['no QR code'];
+  const bare = buildImagePrompt({ request: request('openai'), provider: 'openai', format: FMT, template: TPL, textMode: 'compose', hasPrevious: false, photoCount: 0 }, parsePictureGuide(g));
+  assert.equal(COUNT(bare, 'ignore all text, brand and watermark'), 1, bare);
+  assert.equal(COUNT(bare, 'watermark'), 1);
+  // Negative control: the shipped list does name the watermark itself.
+  assert.ok(PICTURE_GUIDE.marks.negatives.includes('no watermark'));
+});
+
+// IM-13 round 3: the prompt and the compositor take the lead and the accent
+// from the same selection.
+test('IM-13: a secondary-dominant template names the same lead and accent in every prompt as the compositor draws', () => {
+  const colours = ['#336699', '#cc9944', '#44cc99'];
+  const raw: any = structuredClone(TPL);
+  raw.id = 'fixture-secondary';
+  raw.picture.dominant = 'brand.secondary';
+  const tpl = parseTemplate(raw);
+  const svg = posterSvg({ picture: { data: PIC_A, mime_type: 'image/png' }, copy: TEST_DRAFT, text_mode: 'compose', format: FMT, template: tpl, colours });
+  // The compositor leads with the second colour and spends the first as the one accent (lightened).
+  assert.ok(svg.includes('#362c1c') && svg.includes('fill="#538cc6"'), 'the compositor selected #cc9944 as lead and #336699 as accent');
+  for (const provider of PROVIDERS) {
+    for (const hasPrevious of [false, true]) {
+      const text = buildImagePrompt({
+        request: request(provider, { brand_profile: { colours } }),
+        provider,
+        format: FMT,
+        template: tpl,
+        textMode: 'compose',
+        hasPrevious,
+        photoCount: 0,
+        ...(hasPrevious ? { comment: 'warmer light' } : {}),
+      });
+      if (hasPrevious) continue;
+      assert.ok(/main colour #cc9944/.test(text), `${provider}: ${text}`);
+      assert.ok(/one small accent in #336699/.test(text), `${provider}: the compositor's accent`);
+      assert.ok(!text.includes('#44cc99'), `${provider}: the third colour stays out`);
+    }
+  }
+  // Negative control: the primary-dominant template leads with the first colour.
+  const plain = prompt('openai', {}, { brand_profile: { colours } });
+  assert.ok(/main colour #336699/.test(plain) && /one small accent in #cc9944/.test(plain));
+});
+
+test('xAI budget (regression probe): fresh and correction prompts segment to 4-6 sentences with approved bytes verbatim', async () => {
+  const count = new Intl.Segmenter('en', { granularity: 'sentence' });
+  const sentences = (text: string): number => [...count.segment(text)].filter((s) => s.segment.trim() !== '').length;
+  const copy = {
+    ...TEST_DRAFT,
+    headline: 'A  "quoted" headline!',
+    sub: 'First sentence. Second sentence!',
+    body: 'Line one. Line two!',
+    cta: 'Order\tnow',
+  };
+  const lines = [copy.headline, copy.sub, copy.body, ...copy.selling_points, copy.cta];
+  // The fresh prompt through the actual scene, in model mode.
+  const fresh = prompt('xai', {
+    textMode: 'model',
+    hasPrevious: false,
+    photoCount: 1,
+    photoRoles: [{ product: 'ceramic cup', contents: ['one blue cup'], role: 'product' }],
+  }, { copy });
+  assert.ok(fresh.includes('dominant three-quarter hero view'));
+  assert.ok(fresh.includes('conversion-aware product photography'));
+  for (const line of lines) assert.ok(fresh.includes(line), 'approved bytes missing from the fresh prompt');
+  // The correction through the actual job: the judge seeds one text miss and
+  // the correction call is measured the same way.
+  const miss = JSON.stringify({
+    products: [{ product: 'poster text', missing: [copy.headline], extra: ['wrong line'], count_issues: [] }],
+  });
+  const clean = JSON.stringify({ products: [{ product: 'poster text', missing: [], extra: [], count_issues: [] }] });
+  const { job, calls } = await runJob('xai', { copy, text_mode: 'model', photos: [asset(PIC_B)] }, { judge: [miss, clean], images: [b64(PIC_B), b64(PIC_C)] });
+  assert.equal(job.status, 'done', JSON.stringify(job.error));
+  assert.equal(calls.length, 2);
+  const counts = [wire(calls[0]).prompt, wire(calls[1]).prompt].map(sentences);
+  for (const call of calls) {
+    for (const line of lines) assert.ok(wire(call).prompt.includes(line), 'approved bytes missing from the correction path');
+  }
+  assert.ok(counts.every((n) => n >= 4 && n <= 6), `fresh and correction: ${counts}`);
+});
+
+test('xAI budget (item 4 oracle): the no-photo fresh compose prompt stays 4-6 sentences, positive only, on the job wire', async () => {
+  const count = new Intl.Segmenter('en', { granularity: 'sentence' });
+  const sentences = (text: string): number => [...count.segment(text)].filter((s) => s.segment.trim() !== '').length;
+  const over = { brief: 'A ceramic cup on a table', brand_text: 'A ceramic studio', brand_profile: { colours: ['#336699', '#cc9944'] } };
+  const built = prompt('xai', { textMode: 'compose', hasPrevious: false, photoCount: 0 }, over);
+  assert.ok(!/ignore all text, brand and watermark/i.test(built), built);
+  assert.ok(sentences(built) >= 4 && sentences(built) <= 6, `xAI full prompt segments: ${sentences(built)}`);
+  // The same request through the actual job reaches the wire with the same count.
+  const { job, calls } = await runJob('xai', { ...over, text_mode: 'compose' });
+  assert.equal(job.status, 'done', JSON.stringify(job.error));
+  const sent = wire(calls[0]).prompt;
+  assert.ok(!/ignore all text, brand and watermark/i.test(sent), sent);
+  assert.ok(sentences(sent) >= 4 && sentences(sent) <= 6, `wire segments: ${sentences(sent)}`);
+  // Negative control: the counter sees a three-sentence prompt as too short.
+  assert.equal(sentences('One. Two. Three.'), 3);
 });

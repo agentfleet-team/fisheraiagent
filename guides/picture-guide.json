@@ -1,6 +1,6 @@
 {
   "id": "picture-guide",
-  "version": 1,
+  "version": 2,
   "date": "2026-11-30",
   "result_first": "Say the result first: subject, use, composition, aspect, placement. Then scene, subject, details and constraints.",
   "realism": {
@@ -28,7 +28,7 @@
     "grain_lead": "Fine natural grain, unretouched, on the product surface"
   },
   "marks": {
-    "no_object_marks": "No letters, numbers, stamps, embossing, engraving, labels or brand marks on any object, including food and packaging; every surface stays plain.",
+    "no_object_marks": "No letters, numbers, stamps, embossing, engraving, labels or brand marks on any object, including every product and its packaging; every surface stays plain.",
     "positive_surfaces": "Every object has plain, unmarked surfaces",
     "surfaces_tail": "with no lettering, stamp or engraving anywhere",
     "surfaces_tail_label": "with no stamp or engraving anywhere",
@@ -44,7 +44,7 @@
     ],
     "english_clause": "no English unless the approved copy has English",
     "language_positive": "Any lettering is in the language of the approved copy only.",
-    "no_object_marks_with_label": "Every other object keeps plain, unmarked surfaces, including food and packaging: no stamps, embossing, engraving or brand marks.",
+    "no_object_marks_with_label": "Every other object keeps plain, unmarked surfaces, including every product and its packaging: no stamps, embossing, engraving or brand marks.",
     "qr_blank": "Leave any space meant for a QR code plain and blank, so the original file can be placed there later.",
     "qr_blank_positive": "Any area reserved for a scan code stays plain and blank, for the original file to be placed later."
   },
@@ -91,7 +91,8 @@
       "sizes": {
         "4:5": "1024x1280",
         "9:16": "1152x2048",
-        "1:1": "1024x1024"
+        "1:1": "1024x1024",
+        "3:2": "1536x1024"
       },
       "legal": {
         "max_edge": 3840,
@@ -111,7 +112,8 @@
       "aspect_ratio": {
         "4:5": "4:5",
         "9:16": "9:16",
-        "1:1": "1:1"
+        "1:1": "1:1",
+        "3:2": "3:2"
       },
       "max_references": 10,
       "complex": {
@@ -126,7 +128,8 @@
       "aspect_ratio": {
         "4:5": "3:4",
         "9:16": "9:16",
-        "1:1": "1:1"
+        "1:1": "1:1",
+        "3:2": "3:2"
       },
       "crop_to_requested": true,
       "max_references": 5

@@ -13,6 +13,7 @@ import { approvedCopyHash, parseImageJobRequest } from '../src/poster/contract.j
 import { FORMATS } from '../src/poster/formats.js';
 import { buildImagePrompt } from '../src/poster/imageprompt.js';
 import {
+  pictureFor,
   activeTemplates,
   defaultTemplateFor,
   loadTemplateDir,
@@ -173,7 +174,7 @@ test('picture prompt: each template states its subject, frame share, position an
   for (const t of Object.values(withFixture())) {
     for (const formatId of Object.keys(t.formats)) {
       const prompt = buildImagePrompt({ request, provider: 'openai', format: FORMATS[formatId] as never, template: t, textMode: 'compose', hasPrevious: false, photoCount: 0 });
-      const p = t.picture;
+      const p = pictureFor(t, formatId);
       assert.ok(prompt.includes(p.subject));
       assert.ok(prompt.includes(`${Math.round(p.frame_share * 100)} percent of the frame height, placed in the ${p.position} part`));
       assert.ok(prompt.includes(`The ${p.empty_area.position} ${Math.round(p.empty_area.share * 100)} percent of the frame is an empty`));
@@ -231,10 +232,11 @@ test('the loader refuses a wrong file name and two defaults for one purpose', ()
   }
 });
 
-test('the active templates carry all three formats; the two required slots exist and the default for conversion is the legacy layout', () => {
+test('the active templates carry all five formats; the two required slots exist and the default for conversion is the legacy layout', () => {
   const ids = activeTemplates().map((t) => t.id);
   for (const required of ['full-bleed-bottom-band', 'hero-top-band']) assert.ok(ids.includes(required), required);
-  for (const id of ['full-bleed-bottom-band', 'hero-top-band']) assert.deepEqual(Object.keys(TEMPLATES[id]?.formats ?? {}).sort(), ['ig-4x5', 'square-1x1', 'story-9x16']);
+  for (const id of ['full-bleed-bottom-band', 'hero-top-band'])
+    assert.deepEqual(Object.keys(TEMPLATES[id]?.formats ?? {}).sort(), ['gbp-square', 'ig-4x5', 'line-landscape', 'square-1x1', 'story-9x16']);
   for (const t of activeTemplates()) assert.ok(Object.keys(t.formats).length >= 1, t.id);
   assert.equal(defaultTemplateFor('conversion').id, 'full-bleed-bottom-band');
 });

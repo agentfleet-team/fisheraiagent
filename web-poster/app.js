@@ -31,6 +31,12 @@
       productsTitle: 'Products',
       productName: 'Product name',
       productContents: 'What is in or on it — one line each',
+      productHero: 'The star item (optional)',
+      productSecondary: 'Supporting items, one per line (optional)',
+      productAccent: 'Small accent items, one per line (optional)',
+      suggestComposition: 'Try another composition',
+      suggestLight: 'Change the light',
+      suggestMood: 'Try another mood',
       productAdd: 'Add a product',
       audienceTitle: 'Audience',
       audienceName: 'Segment name',
@@ -42,6 +48,9 @@
       colourAdd: 'Add a colour',
       photoLinkLabel: 'Which product this photo shows',
       photoNoProduct: 'not linked',
+      photoRoleLabel: 'How the photo is used',
+      photoRoleProduct: 'product photo',
+      photoRoleStyle: 'style reference',
       remove: 'Remove',
       photoDescription: 'What the photo shows',
       guideTitle: 'Setup guide',
@@ -115,6 +124,7 @@
       posterGaps: 'Good to know (the poster is still made): ',
       noteNoLogo: 'no logo added yet',
       noteNoPhotos: 'no product photos added yet',
+      noteNoProduct: 'only style photos were added, so the product itself was not shown to the picture maker',
       noteTooMany: '{zone}: only some fit this template, the rest were left out',
       noteTooLong: '{zone}: shortened to fit',
       noteCut: '{zone}: trimmed to fit',
@@ -209,6 +219,12 @@
       productsTitle: '產品',
       productName: '產品名稱',
       productContents: '內容物或配料，每行一項',
+      productHero: '主角項目（可留白）',
+      productSecondary: '配角項目，每行一項（可留白）',
+      productAccent: '點綴小物，每行一項（可留白）',
+      suggestComposition: '換個構圖',
+      suggestLight: '換個光線',
+      suggestMood: '換個氣氛',
       productAdd: '新增產品',
       audienceTitle: '客群',
       audienceName: '客群名稱',
@@ -220,6 +236,9 @@
       colourAdd: '新增顏色',
       photoLinkLabel: '這張照片是哪個產品',
       photoNoProduct: '未連結',
+      photoRoleLabel: '這張照片的用途',
+      photoRoleProduct: '產品照片',
+      photoRoleStyle: '風格參考',
       remove: '移除',
       photoDescription: '照片內容說明',
       guideTitle: '設定指南',
@@ -293,6 +312,7 @@
       posterGaps: '提醒（海報仍會產生）：',
       noteNoLogo: '尚未加入標誌',
       noteNoPhotos: '尚未加入產品照片',
+      noteNoProduct: '只加入了風格參考照片，圖片中的產品並未依照實物呈現',
       noteTooMany: '{zone}：此版型放不下全部，多的已略過',
       noteTooLong: '{zone}：已縮短以符合版型',
       noteCut: '{zone}：已裁短以符合版型',
@@ -583,6 +603,7 @@
     if (!base) return null;
     if (typeof e.product === 'string' && e.product.trim() !== '') base.product = e.product.trim().slice(0, 120);
     if (typeof e.description === 'string' && e.description.trim() !== '') base.description = e.description.trim().slice(0, 300);
+    if (e.role === 'style') base.role = 'style';
     return base;
   };
   let logo = hydrateAsset(fromIdb ? savedRecord.logo : loadJson(LS_LOGO, null));
@@ -604,6 +625,19 @@
         .filter((c) => typeof c === 'string' && c.trim() !== '')
         .map((c) => c.trim().slice(0, 200))
         .slice(0, maxProductContents()),
+      ...(p.hierarchy && typeof p.hierarchy === 'object'
+        ? {
+            hierarchy: {
+              ...(typeof p.hierarchy.hero === 'string' && p.hierarchy.hero.trim() !== '' ? { hero: p.hierarchy.hero.trim().slice(0, 120) } : {}),
+              ...(Array.isArray(p.hierarchy.secondary)
+                ? { secondary: p.hierarchy.secondary.filter((x) => typeof x === 'string' && x.trim() !== '').map((x) => x.trim().slice(0, 120)).slice(0, 8) }
+                : {}),
+              ...(Array.isArray(p.hierarchy.accent)
+                ? { accent: p.hierarchy.accent.filter((x) => typeof x === 'string' && x.trim() !== '').map((x) => x.trim().slice(0, 120)).slice(0, 8) }
+                : {}),
+            },
+          }
+        : {}),
     }))
     .slice(0, maxProducts());
   const cleanAudience = (raw) => (Array.isArray(raw) ? raw : [])
@@ -656,7 +690,36 @@
         p.contents = contents.value.split('\n').map((s) => s.trim()).filter(Boolean).slice(0, maxProductContents());
         persistProfile();
       });
-      item.append(name, contents, removeButton(() => { products.splice(i, 1); persistProfile(); renderProducts(); renderAssets(); }));
+      // The visual tiers in the member's words (IM-12): hero, supporting
+      // items, accents — the picture prompt reads them, the engine holds no
+      // fixed geometry.
+      const hero = document.createElement('input');
+      hero.type = 'text';
+      hero.maxLength = 120;
+      hero.placeholder = t('productHero');
+      hero.value = p.hierarchy?.hero ?? '';
+      const secondary = document.createElement('input');
+      secondary.type = 'text';
+      secondary.maxLength = 300;
+      secondary.placeholder = t('productSecondary');
+      secondary.value = (p.hierarchy?.secondary ?? []).join(', ');
+      const accent = document.createElement('input');
+      accent.type = 'text';
+      accent.maxLength = 300;
+      accent.placeholder = t('productAccent');
+      accent.value = (p.hierarchy?.accent ?? []).join(', ');
+      const saveHierarchy = () => {
+        const h = {
+          ...(hero.value.trim() ? { hero: hero.value.trim() } : {}),
+          ...(secondary.value.trim() ? { secondary: secondary.value.split(/[，,、\n]/).map((x) => x.trim()).filter(Boolean).slice(0, 8) } : {}),
+          ...(accent.value.trim() ? { accent: accent.value.split(/[，,、\n]/).map((x) => x.trim()).filter(Boolean).slice(0, 8) } : {}),
+        };
+        if (h.hero === undefined && h.secondary === undefined && h.accent === undefined) delete p.hierarchy;
+        else p.hierarchy = h;
+        persistProfile();
+      };
+      for (const el of [hero, secondary, accent]) el.addEventListener('input', saveHierarchy);
+      item.append(name, contents, hero, secondary, accent, removeButton(() => { products.splice(i, 1); persistProfile(); renderProducts(); renderAssets(); }));
       list.append(item);
     });
     $('product-add').hidden = products.length >= maxProducts();
@@ -741,6 +804,7 @@
       asset: BV.intern(store, p),
       ...(p.product === undefined ? {} : { product: p.product }),
       ...(p.description === undefined ? {} : { description: p.description }),
+      ...(p.role === undefined ? {} : { role: p.role }),
     }));
     BV.prune(store, [...(logoId ? [logoId] : []), ...photoRefs.map((r) => r.asset)]);
     return structuredClone({ store, logo: logoId ? { asset: logoId } : null, photos: photoRefs });
@@ -864,7 +928,23 @@
         else delete p.description;
         persistAssets();
       });
-      cell.append(img, sel, desc, removeButton(() => {
+      // The reference role (IM-05): a product photo or a style reference that
+      // only guides light, framing, texture and mood.
+      const role = document.createElement('select');
+      role.setAttribute('aria-label', t('photoRoleLabel'));
+      for (const [value, label] of [['product', t('photoRoleProduct')], ['style', t('photoRoleStyle')]]) {
+        const o = document.createElement('option');
+        o.value = value;
+        o.textContent = label;
+        role.append(o);
+      }
+      role.value = p.role ?? 'product';
+      role.addEventListener('change', () => {
+        if (role.value === 'style') p.role = 'style';
+        else delete p.role;
+        persistAssets();
+      });
+      cell.append(img, sel, desc, role, removeButton(() => {
         photos = photos.filter((x) => x !== p);
         persistAssets();
         renderAssets();
@@ -2102,6 +2182,8 @@
     ...(v.picture_prompt_version ? { picture_prompt_version: v.picture_prompt_version } : {}),
     // The recorded check of this picture; a recompose echoes it back.
     ...(v.check ? { check: v.check } : {}),
+    // The change menu this version carried (IM-17); echoed for the round-trip.
+    ...(v.suggestions ? { suggestions: v.suggestions } : {}),
   });
 
   const EDIT_FIELDS = ['e-headline', 'e-sub', 'e-points', 'e-body', 'e-cta'];
@@ -2143,6 +2225,7 @@
     for (const g of Array.isArray(gaps) ? gaps : []) {
       if (g === 'logo') out.push(t('noteNoLogo'));
       else if (g === 'photos') out.push(t('noteNoPhotos'));
+      else if (g === 'product') out.push(t('noteNoProduct'));
     }
     for (const f of Array.isArray(flags) ? flags : []) {
       const [kind, zone] = String(f).split(':');
@@ -2186,6 +2269,22 @@
     $('model-text-hint').hidden = !modelMode;
     eFormat.value = v.format;
     eTemplate.value = v.template || 'full-bleed-bottom-band';
+    // The change menu (IM-17): three numbered one-variable changes beside
+    // the free-text comment. Picking one fills the comment and revises.
+    const sugBox = $('pic-suggestions');
+    sugBox.replaceChildren();
+    const SUGGEST_LABEL = { composition: 'suggestComposition', light: 'suggestLight', mood: 'suggestMood' };
+    for (const [n, sug] of (Array.isArray(v.suggestions) ? v.suggestions : []).entries()) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'suggest-btn';
+      b.textContent = `${n + 1}. ${t(SUGGEST_LABEL[sug.id] ?? 'suggestComposition')}`;
+      b.addEventListener('click', () => {
+        picComment.value = sug.comment;
+        pictureReviseBtn.click();
+      });
+      sugBox.append(b);
+    }
     posterBox.hidden = false;
   }
 
@@ -2224,6 +2323,7 @@
       parent: meta.parent,
       ...(result.picture_prompt_version ? { picture_prompt_version: result.picture_prompt_version } : {}),
       ...(result.check ? { check: result.check } : {}),
+      ...(Array.isArray(result.suggestions) ? { suggestions: result.suggestions } : {}),
     });
     iselected = imageVersions.length - 1;
     const saved = saveImageVersions();

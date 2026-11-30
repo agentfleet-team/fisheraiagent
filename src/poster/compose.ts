@@ -3,8 +3,9 @@ import { fileURLToPath } from 'node:url';
 import { Resvg, type ResvgRenderOptions } from '@resvg/resvg-js';
 import type { CopyDraft, ImageMime, TextMode } from './contract.js';
 import { PosterError } from './errors.js';
+import { selectLeadColours } from './leadcolour.js';
 import type { PosterFormat } from './formats.js';
-import { backingPaint, type Backing, type TextZone, type Template } from './templates.js';
+import { backingPaint, type Backing, type Box, type LogoCorner, type TextZone, type Template } from './templates.js';
 
 // The compose node: one SVG layout rendered to PNG by resvg — the renderer
 // runs in the Linux ARM64 container through the @resvg/resvg-js prebuilt
@@ -216,6 +217,67 @@ const CTA_PAD_Y = 0.4;
 const CTA_RADIUS = 0.33;
 const ELLIPSIS = '…';
 
+// The poster's paint (IM-13): one member colour leads per poster — the
+// template names which colour slot; its dark tint is the backing, and the
+// accent — the remaining member colour, else the complementary hue — is
+// spent on the CTA chip only. No colours: the fixed fallbacks stay.
+interface Paint {
+  backing: string;
+  text: string;
+  accent: string;
+  chipText: string;
+}
+
+const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n));
+
+function hexToHsl(hex: string): { h: number; s: number; l: number } | undefined {
+  const m = /^#([0-9a-fA-F]{6})$/.exec(hex);
+  if (m === null) return undefined;
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return { h: 0, s: 0, l };
+  const d = max - min;
+  const sat = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+  else if (max === g) h = ((b - r) / d + 2) * 60;
+  else h = ((r - g) / d + 4) * 60;
+  return { h, s: sat, l };
+}
+
+function hslToHex({ h, s, l }: { h: number; s: number; l: number }): string {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const hp = (((h % 360) + 360) % 360) / 60;
+  const x = c * (1 - Math.abs((hp % 2) - 1));
+  const seg = Math.floor(hp) % 6;
+  const [r1, g1, b1] = seg === 0 ? [c, x, 0] : seg === 1 ? [x, c, 0] : seg === 2 ? [0, c, x] : seg === 3 ? [0, x, c] : seg === 4 ? [x, 0, c] : [c, 0, x];
+  const m = l - c / 2;
+  const to = (v: number): string =>
+    Math.round(clamp(v + m, 0, 1) * 255)
+      .toString(16)
+      .padStart(2, '0');
+  return `#${to(r1)}${to(g1)}${to(b1)}`;
+}
+
+function paintOf(input: ComposeInput): Paint {
+  const fallback: Paint = { backing: BACKING, text: TEXT_FILL, accent: CTA_FILL, chipText: BACKING };
+  const picked = selectLeadColours(input.colours ?? [], input.template.picture.dominant);
+  const lead = picked === undefined ? undefined : hexToHsl(picked.lead);
+  if (picked === undefined || lead === undefined) return fallback;
+  // The backing is the lead's dark tint; dark enough for the light text.
+  const backing = hslToHex({ h: lead.h, s: clamp(lead.s * 0.55, 0, 0.65), l: 0.16 });
+  // The accent is the member's own accent when the list carries one, else the
+  // lead's complement; kept light so dark type reads on it.
+  const own = picked.accent === undefined ? undefined : hexToHsl(picked.accent);
+  const accentHsl = own === undefined ? { h: lead.h + 180, s: 0.62, l: 0.6 } : { ...own, l: clamp(own.l, 0.55, 0.68) };
+  const accent = hslToHex({ h: accentHsl.h, s: accentHsl.s, l: accentHsl.l });
+  return { backing, text: TEXT_FILL, accent, chipText: backing };
+}
+
 export interface ComposeInput {
   picture: { data: Buffer; mime_type: ImageMime };
   copy: CopyDraft;
@@ -223,9 +285,17 @@ export interface ComposeInput {
   // Tenant text values for template variables that are not copy fields
   // (for example a price). A variable with no value keeps its zone reserved.
   values?: Readonly<Record<string, string>>;
+  // Approved exact brand-critical lines the model never draws (IM-07: prices,
+  // contact details, legal copy). Code draws them in the code layer in every
+  // text mode.
+  overlay?: readonly string[];
+  // The approved QR image: code places its pixels, the model never sees it.
+  qr?: { data: Buffer; mime_type: ImageMime };
   text_mode: TextMode;
   format: PosterFormat;
   template: Template;
+  // The member's brand colours, main first (the template picks the lead).
+  colours?: string[];
   // Regions that must stay pixel-identical to an earlier picture (the edit
   // rule: code composites them, the model is never trusted with them). Each
   // region is [x, y, width, height] as fractions of the canvas; its pixels are
@@ -282,7 +352,7 @@ const num = (n: number): string => String(Math.round(n * 100) / 100);
 // One backing as SVG: a flat panel at its opacity and, when it has a
 // feather, a gradient over the strip beyond the edge that is not the canvas
 // edge (lesson 7: the model is not trusted to leave the area empty).
-function backingSvg(name: string, b: Backing, W: number, H: number): string[] {
+function backingSvg(name: string, b: Backing, W: number, H: number, backing: string): string[] {
   const [x, y, w, h] = b.box;
   const out: string[] = [];
   const fade = b.feather * H;
@@ -295,13 +365,13 @@ function backingSvg(name: string, b: Backing, W: number, H: number): string[] {
     const id = `scrim-${name}`;
     out.push(
       `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1">` +
-        `<stop offset="0" stop-color="${BACKING}" stop-opacity="${atBottom ? 0 : b.opacity}"/>` +
-        `<stop offset="1" stop-color="${BACKING}" stop-opacity="${atBottom ? b.opacity : 0}"/>` +
+        `<stop offset="0" stop-color="${backing}" stop-opacity="${atBottom ? 0 : b.opacity}"/>` +
+        `<stop offset="1" stop-color="${backing}" stop-opacity="${atBottom ? b.opacity : 0}"/>` +
         '</linearGradient></defs>',
       `<rect x="${num(px)}" y="${num(stripY)}" width="${num(pw)}" height="${num(stripH)}" fill="url(#${id})"/>`,
     );
   }
-  out.push(`<rect x="${num(px)}" y="${num(y * H)}" width="${num(pw)}" height="${num(h * H)}" fill="${BACKING}" fill-opacity="${b.opacity}"/>`);
+  out.push(`<rect x="${num(px)}" y="${num(y * H)}" width="${num(pw)}" height="${num(h * H)}" fill="${backing}" fill-opacity="${b.opacity}"/>`);
   return out;
 }
 
@@ -370,10 +440,26 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
     );
   });
   const composing = input.text_mode === 'compose';
+  const paint = paintOf(input);
+  let qrDrawn = false;
   const missing = (name: string): void => {
     if (!gaps.includes(name)) gaps.push(name);
   };
-  if (composing) for (const [name, b] of Object.entries(zones.backings)) parts.push(...backingSvg(name, b, W, H));
+  // A template variable's data source: 'copy' zones carry the approved words
+  // (compose mode draws them, model mode leaves them for the model), while
+  // 'tenant' zones carry exact tenant data — price, contact, legal — that
+  // code composites in every mode (IM-03, the composited-only text kinds).
+  const sourceOf = (name: string): string | undefined => input.template.variables.find((v) => v.name === name)?.source;
+  const tenantZones = zones.zones.filter((z): z is TextZone => z.kind === 'text' && sourceOf(z.var) === 'tenant');
+  if (composing) for (const [name, b] of Object.entries(zones.backings)) parts.push(...backingSvg(name, b, W, H, paint.backing));
+  else {
+    // In model mode the only backings drawn are the ones the tenant zones
+    // sit on: the approved exact fields keep the code layer under them.
+    const named = new Set(tenantZones.map((z) => z.backing).filter((n): n is string => n !== null));
+    for (const [name, b] of Object.entries(zones.backings)) {
+      if (named.has(name)) parts.push(...backingSvg(name, b, W, H, paint.backing));
+    }
+  }
   for (const zone of zones.zones) {
     if (zone.kind === 'logo') {
       if (input.logo === undefined) {
@@ -381,16 +467,22 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
         continue;
       }
       // The logo keeps its pixels and its alpha: contained in its box and
-      // centred there — no frame, border or box around it.
-      const [x, y, w, h] = zone.box;
+      // centred there — no frame, border or box around it. When the template
+      // allows corners, the logo takes the picture's lowest-detail corner
+      // (IM-18: code overlays the logo; the corner follows the composition).
+      const box = logoBox(zone.box, zones.logo_corners, input);
+      const [x, y, w, h] = box;
       parts.push(
         `<image href="data:${input.logo.mime_type};base64,${input.logo.data.toString('base64')}" x="${Math.round(x * W)}" y="${Math.round(y * H)}" width="${Math.round(w * W)}" height="${Math.round(h * H)}" preserveAspectRatio="xMidYMid meet"/>`,
       );
     } else if (zone.kind === 'image') {
-      // Image zones (a QR code, a menu photo) are reserved; no tenant image
-      // source is wired yet, so the gap is listed.
-      missing(zone.var);
-    } else if (zone.kind === 'text' && composing) {
+      // A QR zone takes the approved QR image; any other image zone (a menu
+      // photo) has no tenant image source yet, so the gap is listed.
+      if (zone.var === 'qr' && input.qr !== undefined) {
+        parts.push(...qrSvg(input.qr, zone.box[0] * W, zone.box[1] * H, zone.box[2] * W, zone.box[3] * H));
+        qrDrawn = true;
+      } else missing(zone.var);
+    } else if (zone.kind === 'text' && (composing || sourceOf(zone.var) === 'tenant')) {
       const repeatMax = input.template.variables.find((v) => v.name === zone.var)?.repeat?.max;
       const rows = rowsFor(zone, input, repeatMax, flags);
       if (rows.length === 0) {
@@ -409,7 +501,7 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
       if (chip && placed.lines.length > 0) {
         const chipW = Math.min(boxW, Math.max(...placed.lines.map((l) => textWidth(l, placed.size))) + 2 * padX);
         parts.push(
-          `<rect x="${num(x * W)}" y="${num(y * H)}" width="${num(chipW)}" height="${num(placed.lines.length * lineH + padY)}" rx="${num(placed.size * CTA_RADIUS)}" fill="${CTA_FILL}"/>`,
+          `<rect x="${num(x * W)}" y="${num(y * H)}" width="${num(chipW)}" height="${num(placed.lines.length * lineH + padY)}" rx="${num(placed.size * CTA_RADIUS)}" fill="${paint.accent}"/>`,
         );
       }
       placed.lines.forEach((line, i) => {
@@ -417,13 +509,124 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
         // ascent) is centred in it.
         const base = y * H + padY / 2 + i * lineH + (lineH - placed.size) / 2 + placed.size * 0.88;
         parts.push(
-          `<text x="${num(x * W + padX)}" y="${num(base)}" font-family="Noto Sans TC" font-weight="${chip ? 700 : zone.weight}" font-size="${placed.size}" fill="${chip ? BACKING : TEXT_FILL}">${esc(line)}</text>`,
+          `<text x="${num(x * W + padX)}" y="${num(base)}" font-family="Noto Sans TC" font-weight="${chip ? 700 : zone.weight}" font-size="${placed.size}" fill="${chip ? paint.chipText : paint.text}">${esc(line)}</text>`,
         );
       });
     }
   }
+  parts.push(...overlayLayer(input, W, H, paint, qrDrawn, flags));
   parts.push('</svg>');
   return { svg: parts.join(''), gaps, flags };
+}
+
+// The QR image on its white quiet zone, pixels untouched.
+function qrSvg(qr: { data: Buffer; mime_type: ImageMime }, x: number, y: number, w: number, h: number): string[] {
+  const side = Math.min(w, h);
+  const pad = side * 0.06;
+  const qx = x + (w - side) / 2;
+  const qy = y + (h - side) / 2;
+  return [
+    `<rect x="${num(qx)}" y="${num(qy)}" width="${num(side)}" height="${num(side)}" fill="#ffffff"/>`,
+    `<image href="data:${qr.mime_type};base64,${qr.data.toString('base64')}" x="${num(qx + pad)}" y="${num(qy + pad)}" width="${num(side - 2 * pad)}" height="${num(side - 2 * pad)}" preserveAspectRatio="xMidYMid meet" image-rendering="pixelated"/>`,
+  ];
+}
+
+// The code layer for approved exact lines and the QR image when no template
+// zone carries them (IM-07): a strip along the bottom edge, inside the safe
+// margin, with the QR in the bottom-right corner.
+function overlayLayer(input: ComposeInput, W: number, H: number, paint: Paint, qrDrawn: boolean, flags: string[]): string[] {
+  const out: string[] = [];
+  const margin = Math.round(Math.min(W, H) * 0.04);
+  let right = W - margin;
+  if (input.qr !== undefined && !qrDrawn) {
+    const side = Math.round(Math.min(W, H) * 0.16);
+    out.push(...qrSvg(input.qr, W - margin - side, H - margin - side, side, side));
+    right = W - margin - side - margin;
+  }
+  const rows = (input.overlay ?? []).map((l) => l.trim()).filter((l) => l !== '');
+  if (rows.length === 0) return out;
+  const boxW = right - margin;
+  const size = Math.max(14, Math.round(Math.min(W, H) * 0.028));
+  const zone: TextZone = {
+    id: 'overlay',
+    kind: 'text',
+    box: [margin / W, 0.8, boxW / W, 0.2 - margin / H],
+    var: 'overlay',
+    max_chars: 2000,
+    size_pt: size,
+    min_pt: 12,
+    weight: 400,
+    line_height: 1.35,
+    style: 'plain',
+    backing: null,
+  };
+  const placed = fitRows(rows, zone, boxW, 0.2 * H - margin);
+  if (placed.cut) flags.push('cut:overlay');
+  const lineH = placed.size * zone.line_height;
+  const top = H - margin - placed.lines.length * lineH;
+  out.unshift(`<rect x="0" y="${num(top - margin / 2)}" width="${num(W)}" height="${num(H - top + margin / 2)}" fill="${paint.backing}" fill-opacity="0.72"/>`);
+  placed.lines.forEach((line, i) => {
+    const base = top + i * lineH + (lineH - placed.size) / 2 + placed.size * 0.88;
+    out.push(
+      `<text x="${num(margin)}" y="${num(base)}" font-family="Noto Sans TC" font-weight="400" font-size="${placed.size}" fill="${paint.text}">${esc(line)}</text>`,
+    );
+  });
+  return out;
+}
+
+// A corner's logo box: the zone's box mirrored to that corner, same size.
+const cornerBox = (box: Box, corner: LogoCorner): Box => [
+  corner.endsWith('left') ? box[0] : 1 - box[0] - box[2],
+  corner.startsWith('top') ? box[1] : 1 - box[1] - box[3],
+  box[2],
+  box[3],
+];
+
+// Edge energy in one canvas-fraction region of a raster: the sum of absolute
+// luminance deltas — the picture's detail level at the logo's place.
+function edgeEnergy(raster: Raster, region: Box): number {
+  const [rx, ry, rw, rh] = region;
+  const x0 = Math.max(0, Math.floor(rx * raster.width));
+  const y0 = Math.max(0, Math.floor(ry * raster.height));
+  const x1 = Math.min(raster.width - 1, Math.ceil((rx + rw) * raster.width));
+  const y1 = Math.min(raster.height - 1, Math.ceil((ry + rh) * raster.height));
+  const lum = (x: number, y: number): number => {
+    const i = (y * raster.width + x) * 4;
+    return (raster.pixels[i] ?? 0) * 0.299 + (raster.pixels[i + 1] ?? 0) * 0.587 + (raster.pixels[i + 2] ?? 0) * 0.114;
+  };
+  let energy = 0;
+  for (let y = y0; y < y1; y += 1) {
+    for (let x = x0; x < x1; x += 1) energy += Math.abs(lum(x + 1, y) - lum(x, y)) + Math.abs(lum(x, y + 1) - lum(x, y));
+  }
+  return energy;
+}
+
+// The corner of the picture with the least detail — the logo's place. The
+// raster is the picture as the canvas shows it (cover-cropped), rendered at
+// a quarter of the canvas for speed; absent corners the zone's box stands.
+function logoBox(box: Box, corners: readonly LogoCorner[] | undefined, input: ComposeInput): Box {
+  if (corners === undefined || corners.length <= 1) return corners?.length === 1 ? cornerBox(box, corners[0] ?? 'top-left') : box;
+  try {
+    const { width: W, height: H } = input.format.canvas;
+    const svg =
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">` +
+      `<image href="data:${input.picture.mime_type};base64,${input.picture.data.toString('base64')}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/>` +
+      '</svg>';
+    const rendered = new Resvg(svg, { fitTo: { mode: 'width', value: Math.max(100, Math.round(W / 4)) } }).render();
+    const raster: Raster = { width: rendered.width, height: rendered.height, pixels: rendered.pixels };
+    let best = corners[0] ?? 'top-left';
+    let bestEnergy = Infinity;
+    for (const corner of corners) {
+      const energy = edgeEnergy(raster, cornerBox(box, corner));
+      if (energy < bestEnergy) {
+        bestEnergy = energy;
+        best = corner;
+      }
+    }
+    return cornerBox(box, best);
+  } catch {
+    return box;
+  }
 }
 
 // Renders the layout to PNG. Any failure is the fixed compose_failed code —
