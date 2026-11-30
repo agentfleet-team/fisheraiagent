@@ -28,6 +28,8 @@ export interface FakeProviderOptions {
   // with an error body. Only the writer lane is counted; the judge, scorer
   // and translation lanes always answer.
   failWriterStatuses?: readonly (number | undefined)[];
+  // Writer call numbers (0-based) that never answer; like a real fetch, the call rejects with an AbortError only when its signal aborts.
+  hangWriterCalls?: readonly number[];
   // When set, the Gemini reply's promptTokenCount is derived from the real
   // prompt length (~4 chars a token) instead of the fixed 100, so a test can
   // compare prompt sizes across calls.
@@ -265,6 +267,15 @@ export function fakeProviderFetch(options: FakeProviderOptions, model: string): 
     } else {
       const i = n;
       n += 1;
+      if (options.hangWriterCalls?.includes(i)) {
+        const signal = init?.signal;
+        if (!signal) throw new Error('a hanging writer call needs an abort signal');
+        await new Promise<never>((_, reject) => {
+          const abort = (): void => reject(new DOMException('This operation was aborted', 'AbortError'));
+          if (signal.aborted) abort();
+          else signal.addEventListener('abort', abort, { once: true });
+        });
+      }
       const status = options.failWriterStatuses?.[i];
       if (status !== undefined) return reply(status, { error: { message: `upstream detail dp7-${status}` } });
       text = options.texts[Math.min(i, options.texts.length - 1)] ?? '';

@@ -32,6 +32,8 @@ export interface ModelRequest {
   thinking?: ThinkingLevel;
   // Called once with the token counts of a successful call.
   onUsage?: (usage: ModelUsage) => void;
+  // Aborts the call when the caller's per-attempt limit passes.
+  signal?: AbortSignal;
 }
 
 export type CopyModel = (request: ModelRequest) => Promise<string>;
@@ -180,7 +182,7 @@ export function createCopyModel(options: ModelFactoryOptions): CopyModel {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...call.headers },
         body: JSON.stringify(call.body),
-        signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+        signal: AbortSignal.any([AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS), ...(request.signal === undefined ? [] : [request.signal])]),
       });
     } catch {
       throw new PosterError('upstream_timeout');

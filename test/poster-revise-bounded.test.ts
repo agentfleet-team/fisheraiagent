@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { draftSchema, type CopyDraft, type CopyJobRequest, type Question, type ReviseRequest } from '../src/poster/contract.js';
-import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
+import { CopyJobStore, WRITER_LIMIT_MS, type CopyJobView } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { fakeProviderFetch, pointsOf, type FakeCall } from './fakes-poster.js';
 
@@ -33,12 +33,13 @@ interface Rig {
   raw: string[];
 }
 
-function rig(texts: string[], over: Partial<Parameters<typeof fakeProviderFetch>[0]> = {}): Rig {
+function rig(texts: string[], over: Partial<Parameters<typeof fakeProviderFetch>[0]> = {}, writerLimitsMs?: { draft?: number; revise?: number }): Rig {
   const calls: FakeCall[] = [];
   const raw: string[] = [];
   const fetchImpl = fakeProviderFetch({ provider: 'gemini', apiKey: KEY, texts, calls, ...over }, MODEL);
   const store = new CopyJobStore({
     logSink: (l) => raw.push(l),
+    ...(writerLimitsMs === undefined ? {} : { writerLimitsMs }),
     modelFactory: (provider, apiKey) => createCopyModel({ provider, apiKey, model: MODEL, fetchImpl }),
   });
   return { store, calls, raw };
@@ -187,4 +188,63 @@ test('timeout: a timed-out draft call is retried once too', async () => {
   assert.equal(view.status, 'done', JSON.stringify(view.error));
   const draft = parsed(r).filter((l) => l.node === 'draft').map((l) => l.event);
   assert.deepEqual(draft, ['node_start', 'node_fail', 'node_start', 'node_end']);
+});
+
+// Per-attempt writer limit (#203): a hung first attempt is cut at the limit
+// and retried once, so the worst case is two limits.
+const DRAFT_BODY: CopyJobRequest = { brief: GOLDEN.brief, brand_text: GOLDEN.brand_text, provider: 'gemini' };
+const GOLDEN_TEXT = JSON.stringify(GOLDEN.model_output);
+
+test('limits: the defaults are 60 s for revise and 90 s for draft', () => {
+  assert.equal(WRITER_LIMIT_MS.revise, 60_000);
+  assert.equal(WRITER_LIMIT_MS.draft, 90_000);
+});
+
+test('limit: a hung revise attempt is cut at the limit, logged as attempt_timeout, and the retry completes', async () => {
+  const r = rig([PATCH], { hangWriterCalls: [0] }, { revise: 80 });
+  const t0 = Date.now();
+  const view = await run(r.store, reviseBody('make the call to action warmer'));
+  assert.equal(view.status, 'done', JSON.stringify(view.error));
+  assert.ok(Date.now() - t0 < 5000, 'the hung call ended at the limit, not the provider timeout');
+  const revise = parsed(r).filter((l) => l.node === 'revise').map((l) => [l.event, l.retry ?? 0, l.code ?? '', l.limit_ms ?? 0]);
+  assert.deepEqual(revise, [
+    ['node_start', 0, '', 0],
+    ['node_fail', 0, 'attempt_timeout', 80],
+    ['node_start', 1, '', 0],
+    ['node_end', 1, '', 0],
+  ]);
+});
+
+test('limit: two hung revise attempts fail the job with the plain timeout line', async () => {
+  const r = rig([PATCH], { hangWriterCalls: [0, 1] }, { revise: 50 });
+  const view = await run(r.store, reviseBody('make the call to action warmer'));
+  assert.equal(view.status, 'failed');
+  assert.equal(r.calls.length, 2, 'one retry, then the job fails');
+  assert.equal(view.error?.code, 'upstream_timeout');
+  assert.equal(view.error?.message, 'the provider request timed out');
+  assert.equal(parsed(r).filter((l) => l.code === 'attempt_timeout').length, 2);
+});
+
+test('limit: a hung draft attempt is cut at the draft limit and retried once', async () => {
+  const r = rig([GOLDEN_TEXT], { hangWriterCalls: [0] }, { draft: 80, revise: 5 });
+  const view = await run(r.store, DRAFT_BODY);
+  assert.equal(view.status, 'done', JSON.stringify(view.error));
+  const draft = parsed(r).filter((l) => l.node === 'draft').map((l) => [l.event, l.code ?? '', l.limit_ms ?? 0]);
+  assert.deepEqual(draft.slice(0, 2), [['node_start', '', 0], ['node_fail', 'attempt_timeout', 80]]);
+});
+
+test('limit: a slow call under the limit is not cut', async () => {
+  const r = rig([PATCH], {}, { revise: 5000 });
+  const view = await run(r.store, reviseBody('make the call to action warmer'));
+  assert.equal(view.status, 'done');
+  assert.equal(parsed(r).some((l) => l.code === 'attempt_timeout'), false);
+  assert.equal(r.calls.length, 1);
+});
+
+test('limit: the leak check can fail, and the limit line holds only numbers and codes', async () => {
+  const r = rig([PATCH], { hangWriterCalls: [0] }, { revise: 50 });
+  await run(r.store, reviseBody('make the call to action warmer'));
+  const seeded = [...r.raw, '{"event":"node_fail","code":"SEED-LEAK-203"}'];
+  assert.equal(seeded.some((l) => l.includes('SEED-LEAK-203')), true, 'the check can fail');
+  assert.equal(r.raw.some((l) => l.includes('SEED-LEAK-203') || l.includes(KEY)), false);
 });
