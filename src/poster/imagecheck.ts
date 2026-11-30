@@ -161,7 +161,7 @@ export function correctionComment(findings: readonly CheckFinding[]): string {
     if (f.product === POSTER_TEXT) {
       const wrong = f.extra.filter((e) => !isMark(e));
       parts.push(
-        `the type of the previous picture was wrong${wrong.length > 0 ? ` (it showed ${wrong.join(', ')})` : ''}; ${f.missing.length > 0 ? `it must read exactly ${f.missing.map((m) => `"${m}"`).join(', ')}, character for character` : 'remove every other line of type'}`,
+        `the type of the previous picture was wrong${wrong.length > 0 ? ` (it showed ${wrong.join(', ')})` : ''}; ${f.missing.length > 0 ? `every approved line of type in this prompt must appear exactly as written there, character for character, with its spacing and quotation marks unchanged` : 'remove every other line of type'}`,
       );
       continue;
     }

@@ -264,7 +264,7 @@ function inlineText(s: Scene): string {
 
 // Sentence-final marks of a member's own words become semicolons so a long
 // brief reads as one clause of a one-sentence slot.
-const clause = (value: string): string => oneLine(value).replace(/[.!?。！？]+(?=\s|$)/g, ';').replace(/;\s*$/, '');
+const clause = (value: string): string => oneLine(value).replace(/[.!?。！？]+(?=["'”’」』)\]]*(?:\s|$))/g, ';').replace(/;(["'”’」』)\]]*)\s*$/, '$1');
 
 // The approved words, one per line: compose mode shows them as context only;
 // model mode quotes every field exactly, in the order the type reads.

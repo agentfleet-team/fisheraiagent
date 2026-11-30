@@ -634,7 +634,9 @@ test('model mode checks the picture text against the approved copy and corrects 
   assert.equal(first.images.length, 5);
   assert.equal(retry.images.length, 5, 'the previous picture takes a slot: four photos follow it');
   assert.equal(retry.images[0], b64(PIC_B));
-  assert.ok(retry.prompt.includes(`it must read exactly "${TEST_DRAFT.headline}", character for character`), retry.prompt);
+  assert.ok(retry.prompt.includes(`headline "${TEST_DRAFT.headline}"`), retry.prompt);
+  assert.ok(retry.prompt.includes('every approved line of type in this prompt must appear exactly as written there'), retry.prompt);
+  assert.ok(!retry.prompt.includes('it must read exactly'), 'the correction repeats no normalized copy');
   assert.deepEqual(job.result.check, { status: 'clean', corrected: true, findings: [] });
   // Compose mode makes no text check.
   const compose = await runJob('xai', {}, { judge: [wrong] });
