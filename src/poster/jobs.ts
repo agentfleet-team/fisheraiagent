@@ -164,6 +164,12 @@ interface NodeLogContext {
   step: (step: CopyStep) => void;
 }
 
+function addTokens(tokens: PosterLogFields, u: { promptTokens?: number | undefined; outputTokens?: number | undefined; thoughtTokens?: number | undefined }): void {
+  if (u.promptTokens !== undefined) tokens.prompt_tokens = (tokens.prompt_tokens ?? 0) + u.promptTokens;
+  if (u.outputTokens !== undefined) tokens.output_tokens = (tokens.output_tokens ?? 0) + u.outputTokens;
+  if (u.thoughtTokens !== undefined) tokens.thought_tokens = (tokens.thought_tokens ?? 0) + u.thoughtTokens;
+}
+
 // Runs one model-call node and logs node_start, then node_end or node_fail,
 // each end with the whole milliseconds the node took (never member text).
 // `run` gets the model with a usage reporter attached; the token counts the
@@ -175,11 +181,7 @@ async function timed<T>(ctx: NodeLogContext, fields: PosterLogFields, model: Cop
   const counted: CopyModel = (request) =>
     model({
       ...request,
-      onUsage: (u) => {
-        if (u.promptTokens !== undefined) tokens.prompt_tokens = (tokens.prompt_tokens ?? 0) + u.promptTokens;
-        if (u.outputTokens !== undefined) tokens.output_tokens = (tokens.output_tokens ?? 0) + u.outputTokens;
-        if (u.thoughtTokens !== undefined) tokens.thought_tokens = (tokens.thought_tokens ?? 0) + u.thoughtTokens;
-      },
+      onUsage: (u) => addTokens(tokens, u),
     });
   try {
     const out = await run(counted);
@@ -564,8 +566,10 @@ async function resultOf(made: Made, request: CopyJobRequest, model: CopyModel, c
     ctx.step('translating');
     logLine(ctx.sink, 'node_start', logged);
     const t0 = ctx.now();
-    const translated = await localizeLines(model, request.brief, flatten(guide));
-    logLine(ctx.sink, translated === undefined ? 'node_fail' : 'node_end', translated === undefined ? { ...logged, code: 'bad_model_output', ms: ctx.now() - t0 } : { ...logged, ms: ctx.now() - t0 });
+    const tokens: PosterLogFields = {};
+    const counted: CopyModel = (req) => model({ ...req, onUsage: (u) => addTokens(tokens, u) });
+    const translated = await localizeLines(counted, request.brief, flatten(guide));
+    logLine(ctx.sink, translated === undefined ? 'node_fail' : 'node_end', translated === undefined ? { ...logged, code: 'bad_model_output', ms: ctx.now() - t0 } : { ...logged, ...tokens, ms: ctx.now() - t0 });
     lines = translated === undefined ? undefined : rebuild(guide, translated);
     // The plain unchecked line is required: it stays in English when the translation fails.
     if (lines === undefined && made.unchecked === true && !revising) base.reminders = { title: NOTES_TITLE, items: [UNCHECKED_LINE_EN] };

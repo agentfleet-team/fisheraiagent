@@ -5,7 +5,7 @@ import { CopyJobStore } from '../src/poster/jobs.ts';
 import { menuOptions } from '../src/poster/guide/checks.ts';
 import { checkDraft, memberTextProblem } from '../src/poster/check.ts';
 import { parseComment } from '../src/poster/comment.ts';
-import { SCORE_SYSTEM_PROMPT, buildScorePrompt } from '../src/poster/score.ts';
+import { SCORE_SYSTEM_PROMPT, buildScorePrompt, leanRules } from '../src/poster/score.ts';
 import { JUDGE_SYSTEM_PROMPT } from '../src/poster/judge.ts';
 import { LOCALIZE_SYSTEM_PROMPT } from '../src/poster/localize.ts';
 import { expertSection } from '../src/poster/guide/expert.ts';
@@ -64,7 +64,7 @@ test('2 proposition quality failure ships as a hint', async () => {
 
 test('3 one rubric consumer and visible fields', async () => {
   const rubric = expertSection('section-2-11.md').trim();
-  assert.equal(SCORE_SYSTEM_PROMPT.split(rubric).length, 2);
+  assert.equal(SCORE_SYSTEM_PROMPT.split(leanRules(rubric)).length, 2, 'the rubric rules are in the scorer prompt once, with the lean reason rule');
   assert.ok([SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE].every(p => !p.includes(rubric)));
   const claim = buildScorePrompt({ ...sources, purpose: 'conversion', versions: [{ ...previous, angle: 'Available only today', note: 'example.com' }] });
   assert.match(claim, /angle: Available only today/);

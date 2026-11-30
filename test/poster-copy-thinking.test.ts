@@ -64,8 +64,8 @@ test('thinking: the writer asks for medium, the judge, scorer and translation fo
 
 test('thinking: node_end lines carry the prompt, output and thought token counts (numbers only)', async () => {
   const r = await runJob();
-  const ends = r.lines.filter((l) => l.event === 'node_end' && ['draft', 'judge', 'score'].includes(String(l.node)));
-  assert.deepEqual(ends.map((l) => l.node), ['draft', 'judge', 'score']);
+  const ends = r.lines.filter((l) => l.event === 'node_end' && ['draft', 'judge', 'score', 'localize'].includes(String(l.node)));
+  assert.deepEqual(ends.map((l) => l.node), ['draft', 'judge', 'score', 'localize']);
   for (const l of ends) {
     assert.equal(l.prompt_tokens, 100);
     assert.equal(l.output_tokens, 40);
@@ -116,6 +116,8 @@ test('thinking: the fake refuses the shapes the real API refuses', async () => {
   assert.equal(await post({ thinking_level: 'LOW' }), 400, 'snake case belongs to the Interactions API');
   assert.equal(await post({ thinkingBudget: 'big' }), 400);
   assert.equal(await post('LOW'), 400);
+  assert.equal(await post({ thinkingLevel: ['LOW'] }), 400, 'the level is a string, not a list');
+  assert.equal(await post({ thinkingLevel: 1 }), 400);
   assert.equal(await post(undefined, { thinkingLevel: 'LOW' }), 400, 'thinkingLevel sits inside thinkingConfig');
 });
 

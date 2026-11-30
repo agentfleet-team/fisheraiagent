@@ -103,7 +103,7 @@ function geminiProblem(url: URL, body: unknown, model: string): string | undefin
       if (unknown) return unknown;
       if (t.includeThoughts !== undefined && typeof t.includeThoughts !== 'boolean') return 'bad includeThoughts';
       if (t.thinkingBudget !== undefined && !Number.isInteger(t.thinkingBudget)) return 'bad thinkingBudget';
-      if (t.thinkingLevel !== undefined && !['LOW', 'MEDIUM', 'HIGH'].includes(String(t.thinkingLevel))) {
+      if (t.thinkingLevel !== undefined && (typeof t.thinkingLevel !== 'string' || !['LOW', 'MEDIUM', 'HIGH'].includes(t.thinkingLevel))) {
         return `Invalid value at 'generation_config.thinking_config.thinking_level': ${JSON.stringify(t.thinkingLevel)}`;
       }
     }
