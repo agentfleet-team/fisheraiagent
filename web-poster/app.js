@@ -688,16 +688,24 @@
   // The first load after this change moves a localStorage profile into
   // IndexedDB once; the old keys go only after the new copy is written.
   const hasLegacyProfile = [LS_BRAND_STORE, LS_LOGO, LS_PHOTOS].some((k) => localStorage.getItem(k) !== null);
-  if (!fromIdb && hasLegacyProfile) {
+  const removeLegacyProfile = () => {
+    localStorage.removeItem(LS_BRAND_STORE);
+    localStorage.removeItem(LS_LOGO);
+    localStorage.removeItem(LS_PHOTOS);
+  };
+  if (hasLegacyProfile) {
+    // A page that left after the IndexedDB commit but before the key removal
+    // leaves old keys next to a stored profile: the stored copy is complete,
+    // so only the removal is left.
     try {
-      await saveProfile();
-      localStorage.removeItem(LS_BRAND_STORE);
-      localStorage.removeItem(LS_LOGO);
-      localStorage.removeItem(LS_PHOTOS);
+      if (!fromIdb) await saveProfile();
+      removeLegacyProfile();
     } catch {
       storageFailed();
     }
   }
+  // Tests and tools wait on this: the legacy move is finished (or not needed).
+  document.documentElement.dataset.profileMigrated = 'true';
   const renderAssets = () => {
     const lp = $('logo-preview');
     const pp = $('photos-preview');

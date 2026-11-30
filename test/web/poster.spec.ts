@@ -297,6 +297,11 @@ test('a profile saved in localStorage by the earlier page moves into IndexedDB o
   oidc.email = 'alice@example.com';
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
+  const slowdown = Number(process.env.POSTER_CPU_SLOWDOWN ?? '1');
+  if (slowdown > 1) {
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: slowdown });
+  }
   await page.goto(base);
   await page.evaluate(
     ({ data }) => {
@@ -309,6 +314,7 @@ test('a profile saved in localStorage by the earlier page moves into IndexedDB o
   await page.reload();
   await page.click('#signin-link');
   await page.waitForSelector(READY);
+  await page.waitForSelector('html[data-profile-migrated]', { state: 'attached' });
   const record = await readProfileRecord(page);
   assert.equal(record.photos.length, 1);
   assert.equal(await page.evaluate(() => localStorage.getItem('poster.photos')), null);
