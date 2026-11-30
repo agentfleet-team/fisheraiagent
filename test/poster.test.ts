@@ -188,24 +188,59 @@ test('check: unreadable output is reported as unreadable', () => {
 });
 
 test('check: full-width digits in the source match the same number in the draft', () => {
-  const draft = JSON.stringify({ ...JSON.parse(GOOD), body: 'Holds 350 ml.' });
-  assert.equal(checkDraft(draft, { brief: 'Mug １２０ ml', brandText: '３５０ ml' }).ok, true);
+  const version = (angle: string) => ({
+    headline: 'Holds 350 ml',
+    sub: 'a small mug',
+    body: 'Holds 350 ml.',
+    selling_points: ['a', 'b', 'c'],
+    cta: 'Order one',
+    angle,
+    feeling: 'calm',
+    life_forces: [5],
+  });
+  const out = {
+    purpose: { value: 'conversion', given: false },
+    audience: { value: 'mug drinkers', given: false },
+    platform: { value: 'a counter', given: false },
+    questions: [],
+    versions: [version('angle one'), version('angle two'), version('angle three')],
+  };
+  assert.equal(checkDraft(JSON.stringify(out), { brief: 'Mug １２０ ml', brandText: '３５０ ml' }).ok, true);
 });
 
 // --- revision check: scoped patch merged onto the previous version -----------
 
-const { strategy: PREV_STRATEGY, ...PREVIOUS } = JSON.parse(GOOD);
-const REV_SOURCES = { brief: BRIEF, brandText: BRAND, comment: 'a comment', previous: PREVIOUS, previousStrategy: PREV_STRATEGY };
+const GOOD_VERSION = JSON.parse(GOOD).versions[0];
+const { life_forces: _GOOD_LF, angle: PREV_ANGLE, feeling: PREV_FEELING, ...PREVIOUS } = GOOD_VERSION;
+const PREV_ASSUMPTIONS = (() => {
+  const o = JSON.parse(GOOD);
+  return { purpose: o.purpose, audience: o.audience, platform: o.platform };
+})();
+const REV_SOURCES = {
+  brief: BRIEF,
+  brandText: BRAND,
+  comment: 'a comment',
+  previous: PREVIOUS,
+  angle: PREV_ANGLE,
+  feeling: PREV_FEELING,
+  assumptions: PREV_ASSUMPTIONS,
+  questions: [],
+  lockedFields: new Set(),
+  replacements: {},
+};
 const patch = (changes: unknown) => JSON.stringify({ changes });
 
 test('revision check: a headline-only patch keeps every other field byte-identical (golden)', () => {
   const r = checkRevision(patch({ headline: 'A mug thrown slowly' }), REV_SOURCES);
   assert.equal(r.ok, true);
   if (!r.ok) return;
-  assert.equal(r.draft.headline, 'A mug thrown slowly');
+  const version = r.versions[0];
+  assert.ok(version);
+  assert.equal(version.headline, 'A mug thrown slowly');
+  assert.equal(version.angle, PREV_ANGLE, 'the label carries over');
   // Every field the patch does not name is the previous bytes, not a rewrite.
   const rest = ({ sub, body, selling_points, cta }: typeof PREVIOUS) => ({ sub, body, selling_points, cta });
-  assert.equal(JSON.stringify(rest(r.draft)), JSON.stringify(rest(PREVIOUS)));
+  assert.equal(JSON.stringify(rest(version)), JSON.stringify(rest(PREVIOUS)));
 });
 
 test('revision check: the comment and the previous draft are fact sources', () => {
@@ -223,7 +258,7 @@ test('revision check: the comment and the previous draft are fact sources', () =
     previous: v2,
   });
   assert.equal(next.ok, true);
-  if (next.ok) assert.equal(next.draft.cta, 'Order now for 25% off');
+  if (next.ok) assert.equal(next.versions[0]?.cta, 'Order now for 25% off');
 });
 
 test('revision check: invented facts in changed fields are caught', () => {
@@ -465,7 +500,8 @@ test('copy job: 202 then poll; each provider gets only its own key; stage is cop
       assert.equal(job.status, 'done');
       assert.equal(job.stage, 'copy');
       assert.equal(job.provider, provider);
-      assert.deepEqual(Object.keys(job.result).sort(), ['body', 'cta', 'headline', 'prompt_version', 'selling_points', 'strategy', 'sub']);
+      assert.deepEqual(Object.keys(job.result).sort(), ['assumptions', 'prompt_version', 'questions', 'versions']);
+      assert.equal(job.result.versions.length, 3, 'a draft returns three versions');
       const seen = h.calls.slice(before);
       assert.ok(seen.length >= 1);
       for (const call of seen) {
@@ -555,13 +591,20 @@ test('copy job: bad bodies are invalid_request', async () => {
 
 // --- revisions through the job API -------------------------------------------
 
-const { strategy: PREV_STRATEGY_JOB, ...PREV_DRAFT } = JSON.parse(GOOD);
+const PREV_VERSION = JSON.parse(GOOD).versions[0];
+const { life_forces: _PV_LF, angle: PREV_ANGLE_JOB, feeling: PREV_FEELING_JOB, ...PREV_DRAFT } = PREV_VERSION;
 const reviseBody = (over: Record<string, unknown> = {}) => ({
   brief: BRIEF,
   brand_text: BRAND,
   provider: 'gemini',
   previous: PREV_DRAFT,
-  strategy: PREV_STRATEGY_JOB,
+  angle: PREV_ANGLE_JOB,
+  feeling: PREV_FEELING_JOB,
+  assumptions: (() => {
+    const o = JSON.parse(GOOD);
+    return { purpose: o.purpose, audience: o.audience, platform: o.platform };
+  })(),
+  questions: JSON.parse(GOOD).questions,
   comment: 'Punch up only the headline.',
   ...over,
 });
@@ -576,9 +619,11 @@ test('revise job: a headline-only comment keeps every other field byte-identical
     const job = await poll(h, cookie, r.body.job_id);
     assert.equal(job.status, 'done');
     assert.equal(job.stage, 'copy');
-    assert.equal(job.result.headline, 'A mug thrown slowly');
+    const version = job.result.versions[0];
+    assert.equal(job.result.versions.length, 1, 'a revision returns one version');
+    assert.equal(version.headline, 'A mug thrown slowly');
     for (const field of ['sub', 'body', 'selling_points', 'cta'] as const) {
-      assert.deepEqual(job.result[field], PREV_DRAFT[field], `${field} drifted`);
+      assert.deepEqual(version[field], PREV_DRAFT[field], `${field} drifted`);
     }
     // The request sent the previous version and the comment explicitly.
     const wire = h.calls.at(-1)?.body ?? '';
@@ -597,19 +642,26 @@ test('revise job: a comment-given fact is allowed and survives the next revision
     const r1 = await post(h, cookie, { body: reviseBody({ comment: 'Say 25% off in the call to action.' }) });
     const v2 = await poll(h, cookie, r1.body.job_id);
     assert.equal(v2.status, 'done');
-    assert.equal(v2.result.cta, 'Order now for 25% off');
+    assert.equal(v2.result.versions[0].cta, 'Order now for 25% off');
 
     h.texts.gemini = [JSON.stringify({ changes: { sub: 'Stoneware in moss green' } })];
-    // The page keeps the five copy fields as `previous` and the strategy beside them.
-    const { strategy: v2strategy, prompt_version: _pv, ...v2draft } = v2.result;
+    // The page keeps the five copy fields as `previous` and the labels beside them.
+    const { angle: v2angle, feeling: v2feeling, ...v2draft } = v2.result.versions[0];
     const r2 = await post(h, cookie, {
-      body: reviseBody({ previous: v2draft, strategy: v2strategy, comment: 'Shorten the sub.' }),
+      body: reviseBody({
+        previous: v2draft,
+        angle: v2angle,
+        feeling: v2feeling,
+        assumptions: v2.result.assumptions,
+        questions: v2.result.questions,
+        comment: 'Shorten the sub.',
+      }),
     });
     const v3 = await poll(h, cookie, r2.body.job_id);
     assert.equal(v3.status, 'done');
     // The 25% from the earlier comment stays legal through the previous draft.
-    assert.equal(v3.result.cta, 'Order now for 25% off');
-    assert.equal(v3.result.sub, 'Stoneware in moss green');
+    assert.equal(v3.result.versions[0].cta, 'Order now for 25% off');
+    assert.equal(v3.result.versions[0].sub, 'Stoneware in moss green');
   } finally {
     await h.close();
   }

@@ -1,6 +1,6 @@
 // Browser test for the poster page (agentfleet-team/fisheraiagent#141, #142,
-// #151): a real Chromium against the poster service with a fake OIDC provider
-// and fake provider APIs. No network, no real key.
+// #151, #157): a real Chromium against the poster service with a fake OIDC
+// provider and fake provider APIs. No network, no real key.
 // Run: npm run test:web (requires `npx playwright-core install chromium` once).
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -15,7 +15,7 @@ import { createCopyModel } from '../../src/poster/models.js';
 import { createPosterService } from '../../src/poster/service.js';
 import { fakeImageProviderFetch, fakeProviderFetch, type FakeCall } from '../fakes-poster.js';
 import { FakeOidcProvider, freePort } from '../fakes.js';
-import { TEST_PICTURE_B64 } from '../poster-image-helpers.js';
+import { TEST_PICTURE, TEST_PICTURE_B64 } from '../poster-image-helpers.js';
 
 const GOOD = readFileSync(new URL('../fixtures/poster/draft-good.json', import.meta.url), 'utf8');
 const BRAND = readFileSync(new URL('../fixtures/poster/brand.txt', import.meta.url), 'utf8');
@@ -106,8 +106,15 @@ test('an invited member signs in, stores brand text and a key, and gets a draft'
   await page.fill('#brief-input', 'Poster for the autumn mug launch. Highlight the 350 ml stoneware mug in moss green.');
   await page.click('#submit-btn');
   await page.waitForSelector('#result:not([hidden])');
-  assert.equal(await page.textContent('#r-headline'), 'A mug made slowly');
-  assert.equal(await page.locator('#r-points li').count(), 3);
+  // Three strategy-differentiated version cards, each with its angle label.
+  assert.equal(await page.locator('#versions .version-card').count(), 3);
+  const first = page.locator('#versions .version-card').nth(0);
+  assert.equal(await first.locator('h2').textContent(), 'A mug made slowly');
+  assert.equal(await first.locator('ul li').count(), 3);
+  assert.match((await first.locator('.v-label').textContent()) ?? '', /a quiet morning cup/);
+  // The assumptions line marks given vs assumed, and the questions render.
+  assert.match((await page.textContent('#assumptions')) ?? '', /Platform: Instagram \(assumed\)/);
+  assert.equal(await page.locator('#questions li').count(), 3);
   assert.equal(await page.getAttribute('#stage', 'data-stage'), 'copy');
   // The key went to the service only; the browser called no provider.
   assert.deepEqual(providerRequests, []);
@@ -127,6 +134,52 @@ test('a job without the chosen provider key opens Settings and sends nothing', a
   await page.click('#submit-btn');
   await page.waitForSelector('#settings-drawer:not([hidden])');
   assert.equal(calls.length, before);
+  await context.close();
+});
+
+test('the drawer edits the brand profile; jobs carry it and a photo links to its product', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+
+  await page.click('#settings-btn');
+  await page.fill('#brand-input', BRAND);
+  await page.fill('#key-openai', KEY);
+  await page.click('#product-add');
+  const product = page.locator('#products-list .profile-item').first();
+  await product.locator('input').fill('招牌麻辣鍋');
+  await product.locator('textarea').fill('牛油\n花椒');
+  await page.click('#audience-add');
+  const segment = page.locator('#audience-list .profile-item').first();
+  await segment.locator('input').nth(0).fill('上班族');
+  await segment.locator('input').nth(1).fill('快速方便');
+  await segment.locator('input').nth(2).fill('怕踩雷');
+  await page.click('#colour-add');
+  await page.setInputFiles('#photos-input', { name: 'dish.png', mimeType: 'image/png', buffer: TEST_PICTURE });
+  await page.waitForSelector('#photos-preview .photo-cell select');
+  await page.selectOption('#photos-preview .photo-cell select', '招牌麻辣鍋');
+  await page.click('#save-settings');
+  // The link lives on the stored photo.
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('poster.photos') ?? '[]'));
+  assert.equal(stored[0]?.product, '招牌麻辣鍋');
+  await page.click('#close-drawer');
+
+  await page.selectOption('#provider-select', 'openai');
+  setTexts(GOOD);
+  const jobRequest = page.waitForRequest((r) => r.url().includes('/v1/copy-jobs'));
+  await page.fill('#brief-input', 'Poster for the hotpot launch.');
+  await page.click('#submit-btn');
+  const body = (await jobRequest).postDataJSON();
+  assert.equal(body.brand_profile.story, BRAND.trim());
+  assert.deepEqual(body.brand_profile.products, [{ name: '招牌麻辣鍋', contents: ['牛油', '花椒'] }]);
+  assert.deepEqual(body.brand_profile.audience, [{ name: '上班族', cares: '快速方便', pain: '怕踩雷' }]);
+  assert.deepEqual(body.brand_profile.colours, ['#0b2d50']);
+  // A copy job carries no asset bytes; assets ride only on image jobs.
+  assert.ok(!('logo' in body.brand_profile) && !('photos' in body.brand_profile));
+  await page.waitForSelector('#result:not([hidden])');
   await context.close();
 });
 
@@ -150,9 +203,9 @@ interface Draft {
 }
 const md = (d: Draft) =>
   [`# ${d.headline}`, '', d.sub, '', d.body, '', ...d.selling_points.map((p) => `- ${p}`), '', d.cta, ''].join('\n');
-const tabCount = (page: import('playwright-core').Page) => page.locator('#versions .version-tab').count();
+const cardCount = (page: import('playwright-core').Page) => page.locator('#versions .version-card').count();
 
-test('revisions: brief -> 2 revisions -> approve v2 byte for byte; refresh keeps versions', async () => {
+test('revisions: brief -> literal + model revisions -> approve v4 byte for byte; refresh keeps versions', async () => {
   oidc.email = 'alice@example.com';
   const context = await browser.newContext({ locale: 'en-US', acceptDownloads: true, permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await context.newPage();
@@ -171,44 +224,51 @@ test('revisions: brief -> 2 revisions -> approve v2 byte for byte; refresh keeps
   await page.fill('#brief-input', 'Poster for the autumn mug launch. Highlight the 350 ml stoneware mug in moss green.');
   await page.click('#submit-btn');
   await page.waitForSelector('#result:not([hidden])');
-  assert.equal(await tabCount(page), 1);
-  // The strategy shows in one muted line under the version tabs.
-  const strategyLine = (await page.textContent('#r-strategy')) ?? '';
-  assert.ok(await page.isVisible('#r-strategy'));
-  assert.match(strategyLine, /AIDA/);
-  assert.match(strategyLine, /comfortable living, social approval/);
+  assert.equal(await cardCount(page), 3);
+  // The assumptions line marks given vs assumed; the questions render numbered.
+  assert.match((await page.textContent('#assumptions')) ?? '', /Platform: Instagram \(assumed\)/);
+  assert.equal(await page.locator('#questions li').count(), 3);
 
-  setTexts(JSON.stringify({ changes: { headline: 'Autumn mugs, thrown slowly' } }));
-  await page.fill('#comment-input', 'Punch up only the headline.');
+  // Pick v1 as the revision base: its Revise button selects the card.
+  await page.locator('#versions .version-card').nth(0).locator('.v-revise').click();
+  assert.match((await page.textContent('#revise-target')) ?? '', /v1 · a quiet morning cup/);
+
+  // A literal "field: text" comment is applied verbatim with no model call.
+  let callsBefore = calls.length;
+  await page.fill('#comment-input', 'headline: Autumn mugs, thrown slowly');
   await page.click('#revise-btn');
-  await page.waitForFunction(() => document.querySelectorAll('#versions .version-tab').length === 2);
-  assert.equal((await page.textContent('#revise-target'))?.includes('v2'), true);
-  // A revision keeps the strategy unless the comment asks to change it.
-  assert.equal(await page.textContent('#r-strategy'), strategyLine);
+  await page.waitForFunction(() => document.querySelectorAll('#versions .version-card').length === 4);
+  assert.equal(calls.length, callsBefore);
+  const card4 = page.locator('#versions .version-card').nth(3);
+  assert.equal(await card4.locator('h2').textContent(), 'Autumn mugs, thrown slowly');
+  // A literal revision keeps the base version's angle label.
+  assert.match((await card4.locator('.v-label').textContent()) ?? '', /a quiet morning cup/);
 
-  setTexts(JSON.stringify({ changes: { cta: 'Reserve your autumn mug' } }));
+  // A direction comment goes to the model and returns one new version.
+  setTexts(JSON.stringify({ changes: { cta: 'Reserve your autumn mug' }, angle: 'a quicker ask' }));
   await page.fill('#comment-input', 'Change the call to action.');
   await page.click('#revise-btn');
-  await page.waitForFunction(() => document.querySelectorAll('#versions .version-tab').length === 3);
+  await page.waitForFunction(() => document.querySelectorAll('#versions .version-card').length === 5);
+  const card5 = page.locator('#versions .version-card').nth(4);
+  assert.equal(await card5.locator('.cta span').textContent(), 'Reserve your autumn mug');
+  assert.match((await card5.locator('.v-label').textContent()) ?? '', /a quicker ask/);
 
-  // v2 = the first draft with only the headline changed; byte-identical elsewhere.
-  const { strategy: goodStrategy, ...goodDraft } = JSON.parse(GOOD);
-  const v2: Draft = { ...goodDraft, headline: 'Autumn mugs, thrown slowly' };
-  const expected = md(v2);
+  // v4 = v1's draft with only the headline changed; byte-identical elsewhere.
+  const { angle, feeling, life_forces, ...v1Draft } = JSON.parse(GOOD).versions[0];
+  const v4: Draft = { ...v1Draft, headline: 'Autumn mugs, thrown slowly' };
+  const expected = md(v4);
 
-  // Pick v2, not the latest, and approve it. Approval makes no provider call.
-  await page.locator('#versions .version-tab').nth(1).click();
-  assert.equal(await page.textContent('#r-headline'), 'Autumn mugs, thrown slowly');
-  const callsBefore = calls.length;
-  await page.click('#approve-btn');
+  // Approve v4, not the latest. Approval makes no provider call.
+  callsBefore = calls.length;
+  await card4.locator('.v-approve').click();
   await page.waitForSelector('#final:not([hidden])');
-  assert.equal(await page.textContent('#final-version'), 'v2');
+  assert.equal(await page.textContent('#final-version'), 'v4');
   assert.equal(await page.textContent('#final-text'), expected);
   assert.equal(await page.getAttribute('#stage', 'data-stage'), 'approved');
   assert.equal(calls.length, callsBefore);
 
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#final-download')]);
-  assert.equal(download.suggestedFilename(), 'poster-copy-v2.md');
+  assert.equal(download.suggestedFilename(), 'poster-copy-v4.md');
   const downloadPath = await download.path();
   assert.ok(downloadPath);
   assert.equal(readFileSync(downloadPath, 'utf8'), expected);
@@ -218,13 +278,14 @@ test('revisions: brief -> 2 revisions -> approve v2 byte for byte; refresh keeps
 
   await page.reload();
   await page.waitForSelector(READY);
-  assert.equal(await tabCount(page), 3);
+  assert.equal(await cardCount(page), 5);
   assert.equal(await page.textContent('#final-text'), expected);
-  // The stored versions hold each draft as returned, byte for byte.
+  // The stored versions hold each draft and label as returned, byte for byte.
   const stored = JSON.parse((await page.evaluate(() => localStorage.getItem('poster.versions'))) ?? '[]');
-  assert.equal(stored.length, 3);
-  assert.deepEqual(stored[1].draft, v2);
-  assert.deepEqual(stored[1].strategy, goodStrategy);
+  assert.equal(stored.length, 5);
+  assert.deepEqual(stored[3].draft, v4);
+  assert.equal(stored[3].angle, 'a quiet morning cup');
+  assert.equal('strategy' in stored[3], false);
   await context.close();
 });
 
@@ -248,7 +309,7 @@ test('an approved copy becomes a poster the member can download', async () => {
   await page.click('#submit-btn');
   await page.waitForSelector('#result:not([hidden])');
   // The image button only works after approval.
-  await page.click('#approve-btn');
+  await page.locator('#versions .version-card').nth(0).locator('.v-approve').click();
   await page.waitForSelector('#final:not([hidden])');
 
   const callsBefore = calls.length;
@@ -295,7 +356,7 @@ test('a poster version can be recomposed, picture-revised and adopted', async ()
   await page.fill('#brief-input', 'Poster for the autumn mug launch.');
   await page.click('#submit-btn');
   await page.waitForSelector('#result:not([hidden])');
-  await page.click('#approve-btn');
+  await page.locator('#versions .version-card').nth(0).locator('.v-approve').click();
   await page.waitForSelector('#final:not([hidden])');
 
   // The format picker is fed from /v1/config.
@@ -354,7 +415,7 @@ test('a cleared browser starts empty with no error', async () => {
   await page.goto(base);
   await page.click('#signin-link');
   await page.waitForSelector(READY);
-  assert.equal(await tabCount(page), 0);
+  assert.equal(await cardCount(page), 0);
   assert.ok(await page.isHidden('#result'));
   assert.ok(await page.isHidden('#final'));
   assert.ok(await page.isHidden('#status'));
@@ -501,7 +562,7 @@ async function checkStages(page: Page, tag: string) {
   await noHorizScroll(page, 'copy');
   await shot('copy');
 
-  await page.click('#approve-btn');
+  await page.locator('#versions .version-card').nth(0).locator('.v-approve').click();
   await page.waitForSelector('#final:not([hidden])');
   assert.equal(await page.getAttribute('#stage', 'data-stage'), 'approved');
   assert.deepEqual(await visualOrder(page), ['h1', 'p', 'job-form', 'result', 'final']);

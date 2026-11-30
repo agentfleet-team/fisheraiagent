@@ -105,30 +105,96 @@ const textWidth = (text: string, size: number): number => {
   return w;
 };
 
-// Greedy wrap at maxWidth, preferring a break at the last space; CJK text
-// breaks anywhere (X1's draw_text_block wrapped per character).
+const isCjk = (ch: string): boolean => (ch.codePointAt(0) ?? 0) >= 0x1100;
+
+// Punctuation that must not start a line (closing marks, stops) and marks
+// that must not end one (opening brackets), for CJK text.
+const NO_LINE_START = new Set('，。、；：！？）」』】》〉％‰…—,.;:!?)]}%');
+const NO_LINE_END = new Set('（「『【《〈([{');
+
+// A text run that may only break at its end: a Latin or number word (kept
+// whole), or one CJK character, with the spaces that follow it.
+interface Atom {
+  text: string;
+  body: string;
+  latin: boolean;
+}
+
+function atomsOf(paragraph: string): Atom[] {
+  const atoms: Atom[] = [];
+  let latin = '';
+  const flush = (): void => {
+    if (latin !== '') atoms.push({ text: latin, body: latin, latin: true });
+    latin = '';
+  };
+  for (const ch of paragraph) {
+    if (ch === ' ') {
+      flush();
+      const last = atoms[atoms.length - 1];
+      if (last !== undefined) last.text += ' ';
+    } else if (isCjk(ch)) {
+      flush();
+      atoms.push({ text: ch, body: ch, latin: false });
+    } else {
+      latin += ch;
+    }
+  }
+  flush();
+  return atoms;
+}
+
+// Groups atoms into units that never break inside: a Latin or number word
+// stays with the CJK character that follows it (so "14 種" is not split),
+// closing punctuation stays with the character before it and an opening
+// bracket with the character after it.
+function unitsOf(atoms: Atom[]): string[][] {
+  const units: string[][] = [];
+  let unit: string[] = [];
+  atoms.forEach((atom, i) => {
+    unit.push(atom.text);
+    const next = atoms[i + 1];
+    const glued =
+      next !== undefined &&
+      ((atom.latin && !next.latin) || NO_LINE_START.has(next.body[0] ?? '') || NO_LINE_END.has(atom.body.slice(-1)));
+    if (!glued) {
+      units.push(unit);
+      unit = [];
+    }
+  });
+  if (unit.length > 0) units.push(unit);
+  return units;
+}
+
+// Greedy wrap at maxWidth. Lines break between CJK characters and at spaces,
+// but a number or Latin word is never separated from the CJK character after
+// it, so a line does not end early on "14" with its noun on the next line. A
+// unit wider than the box splits by character as a last resort.
 export function wrapText(text: string, size: number, maxWidth: number): string[] {
   const lines: string[] = [];
   for (const paragraph of text.split('\n')) {
     let line = '';
-    let lastSpace = -1;
-    for (const ch of paragraph) {
-      const cand = line + ch;
-      if (line !== '' && textWidth(cand, size) > maxWidth) {
-        if (lastSpace > 0) {
-          lines.push(line.slice(0, lastSpace));
-          line = line.slice(lastSpace + 1) + ch;
+    const fits = (candidate: string): boolean => textWidth(candidate.trimEnd(), size) <= maxWidth;
+    for (const unit of unitsOf(atomsOf(paragraph))) {
+      const word = unit.join('');
+      if (line === '' || fits(line + word)) {
+        if (line === '' && !fits(word)) {
+          for (const ch of word.trimEnd()) {
+            if (line !== '' && !fits(line + ch)) {
+              lines.push(line);
+              line = '';
+            }
+            line += ch;
+          }
+          line += ' '.repeat(word.length - word.trimEnd().length);
         } else {
-          lines.push(line);
-          line = ch === ' ' ? '' : ch;
+          line += word;
         }
-        lastSpace = -1;
       } else {
-        line = cand;
+        lines.push(line.trimEnd());
+        line = word;
       }
-      if (ch === ' ') lastSpace = line.length - 1;
     }
-    if (line !== '') lines.push(line);
+    if (line.trim() !== '') lines.push(line.trimEnd());
   }
   return lines;
 }
@@ -141,6 +207,9 @@ const FIT_MIN = 0.45;
 const CTA_PAD_X = 0.75;
 const CTA_PAD_Y = 0.4;
 const CTA_RADIUS = 0.33;
+const BACKING = '#0b1d35';
+// Space kept between the flat backing's top edge and the first text line.
+const TEXT_PAD = 24;
 
 interface Line {
   text: string;
@@ -171,7 +240,9 @@ function layoutText(copy: CopyDraft, format: PosterFormat, fit: number, maxWidth
       ...spec(format.sizes.body, 400, 1.5),
       gap: (i === 0 ? g.points_first : g.points) * fit,
     })),
-    { text: copy.body, ...spec(format.sizes.body, 400, 1.5), gap: g.body * fit },
+    ...(format.show_body && copy.body.trim() !== ''
+      ? [{ text: copy.body, ...spec(format.sizes.body, 400, 1.5), gap: g.body * fit }]
+      : []),
   ];
   const lines: Line[] = [];
   for (const p of parts) {
@@ -235,13 +306,19 @@ export function posterSvg(input: ComposeInput): string {
     const chipW = Math.min(maxWidth, Math.max(...ctaLines.map((l) => textWidth(l, ctaSize))) + 2 * padX);
     const chipH = ctaLines.length * ctaSize * 1.4 + ctaSize * CTA_PAD_Y;
     const top = Math.max(H * 0.3, H - f.bottom - lay.blockHeight - chipH - f.gaps.cta * fit);
-    // Scrim under the text so the copy reads on any picture.
+    // Dark backing under the text, from layout data: a fade over
+    // `feather` of the canvas height above the text block, then a flat
+    // layer at `opacity` through the text down to the lower edge. The flat
+    // part is what keeps the copy readable on any picture.
+    const flatTop = Math.max(0, top - TEXT_PAD);
+    const fadeTop = Math.max(0, flatTop - f.backing.feather * H);
     parts.push(
       '<defs><linearGradient id="scrim" x1="0" y1="0" x2="0" y2="1">' +
-        '<stop offset="0" stop-color="#0b1d35" stop-opacity="0"/>' +
-        '<stop offset="1" stop-color="#0b1d35" stop-opacity="0.62"/>' +
+        `<stop offset="0" stop-color="${BACKING}" stop-opacity="0"/>` +
+        `<stop offset="1" stop-color="${BACKING}" stop-opacity="${f.backing.opacity}"/>` +
         '</linearGradient></defs>',
-      `<rect x="0" y="${Math.min(top, H * 0.55)}" width="${W}" height="${H - Math.min(top, H * 0.55)}" fill="url(#scrim)"/>`,
+      `<rect x="0" y="${fadeTop}" width="${W}" height="${flatTop - fadeTop}" fill="url(#scrim)"/>`,
+      `<rect x="0" y="${flatTop}" width="${W}" height="${H - flatTop}" fill="${BACKING}" fill-opacity="${f.backing.opacity}"/>`,
     );
     let y = top;
     for (const line of lay.lines) {

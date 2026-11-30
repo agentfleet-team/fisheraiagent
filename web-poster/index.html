@@ -36,6 +36,19 @@
     <input id="brand-file" type="file" accept=".txt,.md,text/plain,text/markdown">
     <p id="brand-state" class="hint"></p>
 
+    <h3 data-i18n="productsTitle">Products</h3>
+    <div id="products-list"></div>
+    <button id="product-add" type="button" data-i18n="productAdd">Add a product</button>
+
+    <h3 data-i18n="audienceTitle">Audience</h3>
+    <div id="audience-list"></div>
+    <button id="audience-add" type="button" data-i18n="audienceAdd">Add a segment</button>
+
+    <h3 data-i18n="coloursTitle">Brand colours</h3>
+    <p class="hint" data-i18n="coloursHint">Up to three: one main colour plus tints and one accent.</p>
+    <div id="colours-list"></div>
+    <button id="colour-add" type="button" data-i18n="colourAdd">Add a colour</button>
+
     <h3 data-i18n="assetsTitle">Logo and photos</h3>
     <label for="logo-input" data-i18n="logoLabel">Logo (PNG, JPEG or WebP)</label>
     <input id="logo-input" type="file" accept="image/png,image/jpeg,image/webp">
@@ -44,6 +57,13 @@
     <input id="photos-input" type="file" accept="image/png,image/jpeg,image/webp" multiple>
     <div id="photos-preview" class="asset-preview" hidden></div>
     <p id="assets-state" class="hint"></p>
+
+    <div class="drawer-actions">
+      <button id="export-profile" type="button" data-i18n="exportProfile">Export profile</button>
+      <button id="import-profile-btn" type="button" data-i18n="importProfile">Import profile</button>
+      <input id="import-profile" type="file" accept=".json,application/json" hidden>
+    </div>
+    <p id="profile-state" class="hint"></p>
 
     <h3 data-i18n="keysTitle">API keys</h3>
     <label for="key-gemini">Gemini</label>
@@ -81,17 +101,10 @@
       </form>
       <div id="status" role="status" aria-live="polite" hidden></div>
       <section id="result" hidden>
-        <nav id="versions" aria-label="Versions"></nav>
-        <p id="r-strategy" class="hint" hidden></p>
-        <h2 id="r-headline"></h2>
-        <p id="r-sub" class="sub"></p>
-        <p id="r-body"></p>
-        <ul id="r-points"></ul>
-        <p class="cta"><span id="r-cta"></span></p>
-        <div class="form-row">
-          <button id="copy-btn" type="button" data-i18n="copy">Copy</button>
-          <button id="approve-btn" type="button" class="primary" data-i18n="approve">Approve this version</button>
-        </div>
+        <div id="versions"></div>
+        <p id="assumptions" class="hint" hidden></p>
+        <p id="questions-intro" class="hint" data-i18n="questionsIntro" hidden>A few questions — answer by number or free text in the comment box:</p>
+        <ol id="questions" hidden></ol>
         <form id="revise-form">
           <label for="comment-input"><span data-i18n="commentLabel">Revision comment</span> <span id="revise-target" class="hint"></span></label>
           <textarea id="comment-input" rows="2" maxlength="1000"></textarea>

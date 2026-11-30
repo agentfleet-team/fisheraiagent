@@ -12,32 +12,36 @@ Sign-in is Google OIDC through the same `auth.ts` module the transcript page use
 
 ## Copy job API
 
-- `POST /v1/copy-jobs` with `{"brief", "brand_text", "provider"}` returns `202 {"job_id"}`. `provider` is `gemini`, `openai` or `xai`. Unknown fields are refused.
-- A revision is the same request plus `"previous"` (the version to revise, a full draft object) and `"comment"` (what to change). The two are a pair; either one alone is `400 invalid_request`. The result is the next version.
+- `POST /v1/copy-jobs` with `{"brief", "brand_text", "provider", "purpose"?}` returns `202 {"job_id"}`. `provider` is `gemini`, `openai` or `xai`. `purpose` is `conversion`, `social` or `brand`; absent, the engine assumes it and marks it. Unknown fields are refused.
+- A revision is the same request plus `"previous"` (the version to revise, a full draft object), `"comment"` (what to change), and the version's own `"angle"`, `"feeling"`, the current `"assumptions"` and the pending `"questions"` — the service stores nothing, so the state travels with the request. A legacy `"strategy"` field is accepted and ignored. The result holds the next version.
 - The key travels in the header of the chosen provider: `x-gemini-key`, `x-openai-key` or `x-xai-key`. The service refuses a request that carries the header of any other provider (`400 invalid_request`), so a key never reaches another provider's API.
 - `GET /v1/copy-jobs/<id>` returns `status` (`queued|running|done|failed`), `stage` (`empty`, or `copy` when a draft exists), `provider`, and `result` or `error`. A job is visible only to the member who submitted it.
 - `GET /v1/config` lists the stages, each provider with its model id and key header, and the input limits.
-- The draft is `{headline, sub, body, selling_points[3..6], cta}`. A job `result` adds `strategy` and `prompt_version` beside those five fields (see Copy strategy). Only the five copy fields go on to an image job and into the approval hash.
+- A job `result` is `{versions, assumptions, questions, prompt_version}` (#155): three strategy-differentiated versions for a fresh draft, one for a revision. A version is `{headline, sub, body, selling_points[3..6], cta, angle, feeling?}` — the five copy fields plus a plain-language angle label ("store visit with friends") and a feeling phrase. Only the five copy fields go on to an image job and into the approval hash.
 
-## Copy strategy
+## Purposes, frames and versions
 
-Each draft is built on AIDA: Attention is the headline, Interest the sub, Desire the body and selling points, Action the CTA. It names one or two Life Force 8 drivers (Drew Eric Whitman, *Cashvertising*: 1 survival and enjoyment of life, 2 food and drink, 3 freedom from fear and pain, 4 romance, 5 comfortable living, 6 being superior or winning, 7 care for loved ones, 8 social approval) that the brief and the brand text support. The result carries `strategy` = `{framework: "AIDA", life_forces: [n, ...], rationale}` and the page shows it in one muted line under the version tabs.
+The engine acts as a marketing master and social-media expert (#155). The member's purpose picks the writing frame — `conversion` → 4Ps (Picture, Promise, Prove, Push), `social` → BAB (Before, After, Bridge), `brand` → AIDA (Attention, Interest, Desire, Action) — and the frame, the CTA verbs and the length bands come from the guide block. Each version leans on one or two Life Force 8 drivers (Drew Eric Whitman, *Cashvertising*) the brief and the brand text support.
 
-- The framework text is one data block, `COPY_STRATEGY_LINES` in `copyprompt.ts`, shared by every tenant. A brand supplies the brief and the brand text only; there is no per-tenant prompt.
+- The member never sees a framework name, a Life Force code or a rubric term: the check refuses a member-visible string that holds one. The member sees `angle` and `feeling` in plain words; the frame and the drivers stay in the record and the `job_done` log line (`purpose`, `frames`) only.
+- The `assumptions` line names purpose, audience and platform, each marked `given` (the member said it) or not. The `questions` list — at most three, in canonical field order — asks only about fields still assumed; the member answers by number or free text in the comment box.
+- The guide text is one data block, `COPY_GUIDE_LINES` in `copyprompt.ts`, shared by every tenant. A brand supplies the brief and the brand text only; there is no per-tenant prompt.
 - `prompt_version` (`COPY_PROMPT_VERSION`) is recorded in each result. Any edit to the block needs a new id; `test/poster-copy.test.ts` pins the block hash to the id, so a later change can be compared and rolled back.
-- A driver sets the angle and never adds a fact. The fact check also scans the `rationale`, so a life-force claim cannot carry a number, link or name the sources lack.
-- A revision keeps the strategy: the request carries the previous `strategy`, and the model adds a `strategy` key only when the comment asks to change it. A version made before this field has no strategy; its first revision must get one from the model.
-- Regression: three golden briefs with fictional generic brands (`test/fixtures/poster/golden/`) run against the fake provider; each draft must pass the schema, name one or two drivers and end in an action CTA.
+- A driver sets the angle and never adds a fact. The fact check scans the angle and feeling labels too, so a label cannot carry a number, link or name the sources lack.
+- A revision keeps the version's angle and feeling unless the model's patch replaces them; a version stored before #155 carries none and gets the fallback label.
+- Regression: three golden briefs with fictional generic brands (`test/fixtures/poster/golden/`), one per purpose, run against the fake provider; each draft must pass the schema, use the purpose's frame, name one or two drivers and end in an action CTA.
 
 ## Revisions
 
 A revision is a scoped patch: the model answers `{"changes": {<field>: <new text>, ...}}` naming only the fields the comment asks to change, and the service merges those fields onto the previous version. Every field the patch does not name keeps its previous bytes, so a headline-only comment leaves the rest of the version byte-identical. The fact sources of a revision add the comment and the previous draft to the brief and the brand text: the comment is a member-given fact source, and the previous draft's facts already passed their own check.
 
-The page lists every version; the member picks any version and approves it. Approval is browser-side: it makes no model call and no API call, and the finalized copy is the approved version serialized as Markdown — the same bytes for Copy and for the `.md` download.
+Two comment forms get code answers before any model call (`comment.ts`): numbered answers ("1. It's for Instagram") mark their assumption field given, and literal replacements ("headline: A calmer line", selling points pipe-separated) are applied verbatim — the member's text wins. A comment of only literal replacements makes no model call at all; a direction comment goes to the model with the applied answers and replacements in scope.
+
+The page lists every version as a card with its angle label, the assumptions line and the pending questions; the member picks any version and approves it. Approval is browser-side: it makes no model call and no API call, and the finalized copy is the approved version serialized as Markdown — the same bytes for Copy and for the `.md` download.
 
 ## Image jobs
 
-- `POST /v1/image-jobs` with `{"copy", "approved_hash", "brand_text", "provider", "text_mode"?, "format"?, "brief"?, "logo"?, "photos"?, "previous"?, "comment"?}` returns `202 {"job_id"}`.
+- `POST /v1/image-jobs` with `{"copy", "approved_hash", "brand_text", "provider", "text_mode"?, "format"?, "brief"?, "logo"?, "photos"?, "brand_profile"?, "previous"?, "comment"?}` returns `202 {"job_id"}`.
 - `approved_hash` is the sha256 hex of the canonical Markdown of the approved version — the same bytes the `.md` download writes. A `copy` that does not hash to it is `400 unapproved_copy`: the only approval the service can check while approval stays browser-side.
 - Assets travel in the body as `{mime_type, data}` base64: one logo (decoded ≤ 1 MB) and up to 6 photos (decoded ≤ 4 MB each), png/jpeg/webp. The validate node decodes each asset and checks the magic bytes against the declared mime; oversized or mismatched bytes are `400 invalid_request` before a job exists. A missing logo or photos never blocks the job — the job result lists the gaps.
 - `format` is an id in `formats/poster.json` (default `ig-4x5`). The canvas, logo box, text zone, margins and font sizes live in that one data file; adding a format is a data change only. The picture is cover-cropped to the canvas by code, never regenerated for a format change. `GET /v1/config` lists the formats for the page's picker.
@@ -45,9 +49,15 @@ The page lists every version; the member picks any version and approves it. Appr
 - `GET /v1/image-jobs/<id>` returns `status`, `stage` (`image` when done), `provider`, and `result` — `{mime_type: "image/png", png` (base64), `picture` (the raw model picture, base64, for the version chain), `format`, `layout`, `width`, `height`, `gaps`} — or `error`. Two jobs per member may run at once; finished results live one hour, only in memory.
 - The logo and photos upload in Settings and are held in the browser only.
 
+## Brand profile (#157)
+
+- `brand_profile` is an optional structured object on both job requests — the member's tenant data as fields: `story` (the same text `brand_text` carries), `products` (each `{name, contents[]}`), `audience` segments (`{name, cares?, pain?}`), `colours` (up to 3 `#rrggbb` codes), `logo` and `photos` (a photo may name the product it shows). All fields optional, every object strict; the size caps sit next to the schema in `contract.ts` and ride `/v1/config`.
+- On an image job the job's own `logo`/`photos` win; when the job does not name them, the profile's are the job's. `brand_profile` never replaces `brand_text` — a brand-text-only client sends the same bytes it always did.
+- In this ticket no engine reads the new fields: the service validates the shape and passes them through to the prompt builders' input. The page's Settings drawer edits them, keeps them in `localStorage` like the other tenant data, and exports or imports the whole profile as one JSON file (the same shape the contract carries).
+
 ## Poster revisions and adopt (stage 2b)
 
-- The page holds a version chain like the copy versions: each record is `{picture, copy, approved_hash, format, layout, text_mode, comment, parent}`. A revision sends `previous` — the whole record — in the job body.
+- The page holds a version chain like the copy versions: each record is `{picture, copy, approved_hash, format, layout, text_mode, comment, parent}` plus `picture_prompt_version` when the result carried it (which picture prompt drew the picture; a recompose echoes it back). A revision sends `previous` — the whole record — in the job body.
 - `previous` alone recomposes: the member edited the copy fields or picked another format, and the compose node re-renders the same picture bytes. Zero model calls, so the request needs no key header. The picture comes back byte-identical (`result.picture` equals what was sent).
 - `previous` + `comment` is a picture revision: the comment and the previous picture (first reference) go to the provider's edit route — `images/edits` for OpenAI and xAI, the `interactions` image input for Gemini — and the compose node re-renders on the new picture with the same copy, logo and layout.
 - `comment` without `previous` is `invalid_request`. A revision keeps its version's `text_mode`; a different value is `invalid_request`. In `model` mode the text is baked into the picture, so a recompose may only change the format — a changed copy is `invalid_request` there.
@@ -55,7 +65,7 @@ The page lists every version; the member picks any version and approves it. Appr
 
 ## The compose node
 
-`compose.ts` builds one SVG — the picture filling the canvas, the logo in the top-left box with `preserveAspectRatio="xMidYMid meet"` (alpha kept, no frame or border: the outline seen in X1 was inside the fixture logo itself) — and renders it to PNG with `@resvg/resvg-js`, whose prebuilt binary runs on the Linux ARM64 container. Text is set in the bundled OFL Noto Sans TC static instances in `fonts/` (loaded by path, not fontconfig; resvg does not apply a variable font's weight axis, so `fonts/` holds instanced Regular and Bold). A bottom-anchored block scales down as a unit when the copy would overflow the text zone. Any render or decode failure is the fixed `compose_failed` code.
+`compose.ts` builds one SVG — the picture filling the canvas, the logo in the top-left box with `preserveAspectRatio="xMidYMid meet"` (alpha kept, no frame or border: the outline seen in X1 was inside the fixture logo itself) — and renders it to PNG with `@resvg/resvg-js`, whose prebuilt binary runs on the Linux ARM64 container. Text is set in the bundled OFL Noto Sans TC static instances in `fonts/` (loaded by path, not fontconfig; resvg does not apply a variable font's weight axis, so `fonts/` holds instanced Regular and Bold). The text sits on a dark backing drawn by code from the format's `backing` data (a fade of `feather` canvas heights, then a flat layer at `opacity` of at least 0.6, which keeps the light text at WCAG AA large-text contrast on a white picture); the model is not trusted to leave the area empty. Lines wrap between CJK characters and at spaces, and a number or Latin word stays with the CJK character after it. The logo box (`logo.side`, 5-25% of the canvas width, about 12-15% by default) and the body paragraph (`show_body`) come from the format data. A bottom-anchored block scales down as a unit when the copy would overflow the text zone. Any render or decode failure is the fixed `compose_failed` code.
 
 ## Nodes
 
@@ -63,8 +73,8 @@ The page lists every version; the member picks any version and approves it. Appr
 |---|---|---|
 | validate | parses the body strictly; no model call before it passes | `400 invalid_request`, `400 missing_key` |
 | draft | one model call through the provider port for a new draft | the upstream class as a fixed code (`key_rejected`, `quota_exceeded`, `upstream_timeout`, `upstream_rejected`, `model_not_found`) |
-| revise | one model call for a revision; the prompt holds the previous version and the comment | same fixed codes as draft |
-| check | a draft: parses the JSON draft and finds numbers, links, e-mail addresses and capitalized Latin names the sources do not hold; a revision: parses the `changes` patch, merges it onto the previous version, then the same fact scan | one repair call names the problems; then `bad_model_output` or `invented_fact` |
+| revise | applies numbered answers and literal replacements by code; one model call for a direction comment — zero when the comment is replacements only | same fixed codes as draft |
+| check | a draft: parses the `{assumptions, questions, versions[3]}` output, normalizes the line, refuses framework and rubric terms in member-visible strings, and finds numbers, links, e-mail addresses and capitalized Latin names the sources do not hold; a revision: parses the `changes` patch, merges it onto the previous version, then the same checks | one repair call names the problems; then `bad_model_output` or `invented_fact` |
 | picture | one image call through the image provider port; also the `unapproved_copy` and asset sniff checks of an image job's validate | the upstream class as a fixed code |
 | compose | renders the picture, logo and (in `compose` mode) the copy to the poster PNG | `compose_failed` |
 

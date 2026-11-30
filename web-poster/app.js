@@ -27,6 +27,25 @@
       assetsSaved: 'Stored in this browser: ',
       assetsNone: 'No logo or photos stored.',
       assetsTooBig: 'A file was too large and was not kept.',
+      productsTitle: 'Products',
+      productName: 'Product name',
+      productContents: 'What is in or on it — one line each',
+      productAdd: 'Add a product',
+      audienceTitle: 'Audience',
+      audienceName: 'Segment name',
+      audienceCares: 'What they care about',
+      audiencePain: 'Their pain or fear',
+      audienceAdd: 'Add a segment',
+      coloursTitle: 'Brand colours',
+      coloursHint: 'Up to three: one main colour plus tints and one accent.',
+      colourAdd: 'Add a colour',
+      photoLinkLabel: 'Which product this photo shows',
+      photoNoProduct: 'not linked',
+      remove: 'Remove',
+      exportProfile: 'Export profile',
+      importProfile: 'Import profile',
+      importDone: 'Profile imported.',
+      importBad: 'That file is not a brand profile JSON.',
       keysTitle: 'API keys',
       keysState: 'Keys stored in this browser: ',
       keysNone: 'none',
@@ -38,8 +57,14 @@
       copyFailed: 'Copy failed. Select the text and copy it manually.',
       commentLabel: 'Revision comment',
       basedOn: 'based on',
-      strategyLabel: 'Strategy',
-      lifeForces: ['survival and enjoyment of life', 'food and drink', 'freedom from fear and pain', 'romance', 'comfortable living', 'being superior or winning', 'care for loved ones', 'social approval'],
+      reviseThis: 'Revise this version',
+      assumptionsPurpose: 'Purpose',
+      assumptionsAudience: 'Audience',
+      assumptionsPlatform: 'Platform',
+      youSaid: 'you said',
+      assumed: 'assumed',
+      purposeValues: { conversion: 'to bring buyers', social: 'a social post', brand: 'the brand spirit' },
+      questionsIntro: 'A few questions — answer by number or free text in the comment box:',
       revise: 'Revise',
       revising: 'Revising the draft…',
       approve: 'Approve this version',
@@ -118,6 +143,25 @@
       assetsSaved: '已儲存在此瀏覽器：',
       assetsNone: '尚未儲存 Logo 或照片。',
       assetsTooBig: '有檔案太大，未保存。',
+      productsTitle: '產品',
+      productName: '產品名稱',
+      productContents: '內容物或配料，每行一項',
+      productAdd: '新增產品',
+      audienceTitle: '客群',
+      audienceName: '客群名稱',
+      audienceCares: '他們在意什麼',
+      audiencePain: '他們的痛點或擔憂',
+      audienceAdd: '新增客群',
+      coloursTitle: '品牌色',
+      coloursHint: '至多三色：一個主色加淺色與一個強調色。',
+      colourAdd: '新增顏色',
+      photoLinkLabel: '這張照片是哪個產品',
+      photoNoProduct: '未連結',
+      remove: '移除',
+      exportProfile: '匯出品牌檔',
+      importProfile: '匯入品牌檔',
+      importDone: '品牌檔已匯入。',
+      importBad: '這個檔案不是品牌檔 JSON。',
       keysTitle: 'API 金鑰',
       keysState: '已儲存在此瀏覽器的金鑰：',
       keysNone: '無',
@@ -129,8 +173,14 @@
       copyFailed: '複製失敗，請選取文字後手動複製。',
       commentLabel: '修改意見',
       basedOn: '基於',
-      strategyLabel: '策略',
-      lifeForces: ['生存與享受生活', '飲食', '免於恐懼與痛苦', '愛情', '舒適的生活', '優越或獲勝', '關愛親人', '社會認同'],
+      reviseThis: '修改此版本',
+      assumptionsPurpose: '用途',
+      assumptionsAudience: '對象',
+      assumptionsPlatform: '平台',
+      youSaid: '你提供的',
+      assumed: '推測',
+      purposeValues: { conversion: '導購', social: '社群貼文', brand: '品牌精神' },
+      questionsIntro: '幾個問題——可在修改意見中用編號或自由文字回答：',
       revise: '修改',
       revising: '正在修改草稿……',
       approve: '定稿此版本',
@@ -217,12 +267,17 @@
   const LS_BRIEF = 'poster.brief';
   const LS_VERSIONS = 'poster.versions';
   const LS_APPROVED = 'poster.approved';
+  const LS_ASSUMPTIONS = 'poster.assumptions';
+  const LS_QUESTIONS = 'poster.questions';
   const LS_LOGO = 'poster.logo';
   const LS_PHOTOS = 'poster.photos';
   const LS_TEXT_MODE = 'poster.textMode';
   const LS_FORMAT = 'poster.format';
   const LS_IVERSIONS = 'poster.imageVersions';
   const LS_ADOPTED = 'poster.adopted';
+  const LS_PRODUCTS = 'poster.products';
+  const LS_AUDIENCE = 'poster.audience';
+  const LS_COLOURS = 'poster.colours';
   const lsKey = (id) => `poster.key.${id}`;
   const POLL_MS = 1500;
 
@@ -290,7 +345,9 @@
   }
 
   let config = { providers: [], limits: { max_brand_text_chars: 50000, max_comment_chars: 1000 } };
-  let versions = []; // [{draft, comment, from}] — comment and the 1-based parent version, null for a fresh draft
+  let versions = []; // [{draft, angle, feeling, comment, from}] — comment and the 1-based parent version, null for a fresh draft
+  let assumptions = null; // {purpose, audience, platform: {value, given}}
+  let questions = []; // [{n, text}]
   let selected = -1;
   let approved = -1;
   let busy = false;
@@ -332,6 +389,148 @@
   let logo = loadJson(LS_LOGO, null);
   if (!isAsset(logo)) logo = null;
   let photos = (loadJson(LS_PHOTOS, []) || []).filter(isAsset).slice(0, 6);
+  // The structured brand profile: the member's tenant data the engines read
+  // later — products with contents, audience segments, colour codes — kept
+  // browser-side like the assets and sent inside brand_profile on each job.
+  const limitsOf = () => config?.limits ?? {};
+  const maxProducts = () => limitsOf().max_products ?? 20;
+  const maxProductContents = () => limitsOf().max_product_contents ?? 20;
+  const maxAudience = () => limitsOf().max_audience_segments ?? 10;
+  const maxColours = () => limitsOf().max_colours ?? 3;
+  const isColour = (c) => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c);
+  const cleanProducts = (raw) => (Array.isArray(raw) ? raw : [])
+    .filter((p) => p && typeof p.name === 'string' && p.name.trim() !== '')
+    .map((p) => ({
+      name: p.name.trim().slice(0, 120),
+      contents: (Array.isArray(p.contents) ? p.contents : [])
+        .filter((c) => typeof c === 'string' && c.trim() !== '')
+        .map((c) => c.trim().slice(0, 200))
+        .slice(0, maxProductContents()),
+    }))
+    .slice(0, maxProducts());
+  const cleanAudience = (raw) => (Array.isArray(raw) ? raw : [])
+    .filter((a) => a && typeof a.name === 'string' && a.name.trim() !== '')
+    .map((a) => ({
+      name: a.name.trim().slice(0, 120),
+      ...(typeof a.cares === 'string' && a.cares.trim() !== '' ? { cares: a.cares.trim().slice(0, 300) } : {}),
+      ...(typeof a.pain === 'string' && a.pain.trim() !== '' ? { pain: a.pain.trim().slice(0, 300) } : {}),
+    }))
+    .slice(0, maxAudience());
+  const cleanColours = (raw) => (Array.isArray(raw) ? raw : []).filter(isColour).slice(0, maxColours());
+  let products = cleanProducts(loadJson(LS_PRODUCTS, []));
+  let audience = cleanAudience(loadJson(LS_AUDIENCE, []));
+  let colours = cleanColours(loadJson(LS_COLOURS, []));
+  const persistProfile = () => {
+    try {
+      localStorage.setItem(LS_PRODUCTS, JSON.stringify(products));
+      localStorage.setItem(LS_AUDIENCE, JSON.stringify(audience));
+      localStorage.setItem(LS_COLOURS, JSON.stringify(colours));
+    } catch {
+      // Quota exceeded: the profile still works for this session.
+    }
+  };
+  const removeButton = (onRemove) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'item-remove';
+    b.textContent = t('remove');
+    b.addEventListener('click', onRemove);
+    return b;
+  };
+  const renderProducts = () => {
+    const list = $('products-list');
+    list.replaceChildren();
+    products.forEach((p, i) => {
+      const item = document.createElement('div');
+      item.className = 'profile-item';
+      const name = document.createElement('input');
+      name.type = 'text';
+      name.maxLength = 120;
+      name.placeholder = t('productName');
+      name.value = p.name;
+      name.addEventListener('input', () => { p.name = name.value; persistProfile(); });
+      name.addEventListener('change', () => { p.name = name.value.trim(); persistProfile(); renderAssets(); });
+      const contents = document.createElement('textarea');
+      contents.rows = 3;
+      contents.placeholder = t('productContents');
+      contents.value = p.contents.join('\n');
+      contents.addEventListener('input', () => {
+        p.contents = contents.value.split('\n').map((s) => s.trim()).filter(Boolean).slice(0, maxProductContents());
+        persistProfile();
+      });
+      item.append(name, contents, removeButton(() => { products.splice(i, 1); persistProfile(); renderProducts(); renderAssets(); }));
+      list.append(item);
+    });
+    $('product-add').hidden = products.length >= maxProducts();
+  };
+  const renderAudience = () => {
+    const list = $('audience-list');
+    list.replaceChildren();
+    audience.forEach((a, i) => {
+      const item = document.createElement('div');
+      item.className = 'profile-item';
+      const name = document.createElement('input');
+      name.type = 'text';
+      name.maxLength = 120;
+      name.placeholder = t('audienceName');
+      name.value = a.name;
+      name.addEventListener('input', () => { a.name = name.value; persistProfile(); });
+      name.addEventListener('change', () => { a.name = name.value.trim(); persistProfile(); });
+      const cares = document.createElement('input');
+      cares.type = 'text';
+      cares.maxLength = 300;
+      cares.placeholder = t('audienceCares');
+      cares.value = a.cares ?? '';
+      cares.addEventListener('input', () => { a.cares = cares.value.trim() || undefined; persistProfile(); });
+      const pain = document.createElement('input');
+      pain.type = 'text';
+      pain.maxLength = 300;
+      pain.placeholder = t('audiencePain');
+      pain.value = a.pain ?? '';
+      pain.addEventListener('input', () => { a.pain = pain.value.trim() || undefined; persistProfile(); });
+      item.append(name, cares, pain, removeButton(() => { audience.splice(i, 1); persistProfile(); renderAudience(); }));
+      list.append(item);
+    });
+    $('audience-add').hidden = audience.length >= maxAudience();
+  };
+  const renderColours = () => {
+    const list = $('colours-list');
+    list.replaceChildren();
+    colours.forEach((c, i) => {
+      const row = document.createElement('div');
+      row.className = 'colour-item';
+      const input = document.createElement('input');
+      input.type = 'color';
+      input.value = c;
+      input.addEventListener('input', () => { colours[i] = input.value; persistProfile(); });
+      row.append(input, removeButton(() => { colours.splice(i, 1); persistProfile(); renderColours(); }));
+      list.append(row);
+    });
+    $('colour-add').hidden = colours.length >= maxColours();
+  };
+  const renderProfile = () => { renderProducts(); renderAudience(); renderColours(); };
+  $('product-add').addEventListener('click', () => { products.push({ name: '', contents: [] }); renderProducts(); });
+  $('audience-add').addEventListener('click', () => { audience.push({ name: '' }); renderAudience(); });
+  $('colour-add').addEventListener('click', () => { colours.push('#0b2d50'); persistProfile(); renderColours(); });
+  // The wire object. Assets ride only on image jobs (a photo's product link
+  // lives on the photo); copy jobs carry the text fields. Top-level logo and
+  // photos stay unset — the profile is the carrier and wins nothing a job
+  // already named.
+  const brandProfile = (withAssets) => {
+    const p = {};
+    const story = brandText();
+    if (story) p.story = story;
+    const ps = cleanProducts(products);
+    if (ps.length) p.products = ps;
+    const as = cleanAudience(audience);
+    if (as.length) p.audience = as;
+    if (colours.length) p.colours = [...colours];
+    if (withAssets) {
+      if (logo) p.logo = logo;
+      if (photos.length) p.photos = photos;
+    }
+    return Object.keys(p).length ? p : undefined;
+  };
   const persistAssets = () => {
     try {
       if (logo) localStorage.setItem(LS_LOGO, JSON.stringify(logo));
@@ -349,10 +548,40 @@
     pp.hidden = photos.length === 0;
     pp.replaceChildren();
     for (const p of photos) {
+      const cell = document.createElement('div');
+      cell.className = 'photo-cell';
       const img = document.createElement('img');
       img.src = assetToDataUrl(p);
       img.alt = '';
-      pp.append(img);
+      const sel = document.createElement('select');
+      sel.setAttribute('aria-label', t('photoLinkLabel'));
+      const none = document.createElement('option');
+      none.value = '';
+      none.textContent = t('photoNoProduct');
+      sel.append(none);
+      for (const prod of cleanProducts(products)) {
+        const o = document.createElement('option');
+        o.value = prod.name;
+        o.textContent = prod.name;
+        sel.append(o);
+      }
+      sel.value = p.product ?? '';
+      if (p.product && sel.value === '') {
+        // The product was renamed or removed — keep the link visible; the
+        // service tolerates links that name no current product.
+        const o = document.createElement('option');
+        o.value = p.product;
+        o.textContent = p.product;
+        sel.append(o);
+        sel.value = p.product;
+      }
+      sel.addEventListener('change', () => {
+        if (sel.value) p.product = sel.value;
+        else delete p.product;
+        persistAssets();
+      });
+      cell.append(img, sel);
+      pp.append(cell);
     }
     const bits = [];
     if (logo) bits.push('logo');
@@ -382,6 +611,7 @@
     backdrop.hidden = false;
     refreshSettingsState();
     renderAssets();
+    renderProfile();
     brandInput.focus();
   }
   function closeDrawer() {
@@ -411,17 +641,76 @@
     localStorage.removeItem(LS_BRIEF);
     localStorage.removeItem(LS_VERSIONS);
     localStorage.removeItem(LS_APPROVED);
+    localStorage.removeItem(LS_ASSUMPTIONS);
+    localStorage.removeItem(LS_QUESTIONS);
     localStorage.removeItem(LS_LOGO);
     localStorage.removeItem(LS_PHOTOS);
     localStorage.removeItem(LS_IVERSIONS);
     localStorage.removeItem(LS_ADOPTED);
+    localStorage.removeItem(LS_PRODUCTS);
+    localStorage.removeItem(LS_AUDIENCE);
+    localStorage.removeItem(LS_COLOURS);
     for (const id of PROVIDER_IDS) localStorage.removeItem(lsKey(id));
     logo = null;
     photos = [];
+    products = [];
+    audience = [];
+    colours = [];
     brandInput.value = '';
     refreshSettingsState();
     renderAssets();
+    renderProfile();
     resetSession();
+  });
+
+  $('export-profile').addEventListener('click', () => {
+    // One JSON file: the same shape the job contract carries.
+    const draft = brandInput.value.trim();
+    const profile = { ...brandProfile(true), ...(draft ? { story: draft } : {}) };
+    const blob = new Blob([JSON.stringify(profile, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'brand-profile.json';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+  $('import-profile-btn').addEventListener('click', () => $('import-profile').click());
+  $('import-profile').addEventListener('change', async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    let data;
+    try {
+      data = JSON.parse(await file.text());
+    } catch {
+      $('profile-state').textContent = t('importBad');
+      return;
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      $('profile-state').textContent = t('importBad');
+      return;
+    }
+    const story = typeof data.story === 'string' ? data.story.trim().slice(0, config.limits.max_brand_text_chars ?? 50000) : '';
+    if (story) {
+      localStorage.setItem(LS_BRAND, story);
+      brandInput.value = story;
+    }
+    products = cleanProducts(data.products);
+    audience = cleanAudience(data.audience);
+    colours = cleanColours(data.colours);
+    persistProfile();
+    if (isAsset(data.logo)) logo = data.logo;
+    if (Array.isArray(data.photos)) {
+      photos = data.photos.filter(isAsset).slice(0, 6)
+        .map((p) => (typeof p.product === 'string' && p.product.trim() !== ''
+          ? { mime_type: p.mime_type, data: p.data, product: p.product.trim().slice(0, 120) }
+          : { mime_type: p.mime_type, data: p.data }));
+    }
+    persistAssets();
+    refreshSettingsState();
+    renderAssets();
+    renderProfile();
+    $('profile-state').textContent = t('importDone');
   });
 
   $('logo-input').addEventListener('change', async (event) => {
@@ -527,12 +816,15 @@
     if (lastFormat && (config.formats ?? []).some((f) => f.id === lastFormat)) formatSelect.value = lastFormat;
     briefInput.value = localStorage.getItem(LS_BRIEF) || '';
     versions = loadVersions();
+    assumptions = loadAssumptions();
+    questions = loadQuestions();
     approved = loadApproved();
     if (versions.length > 0) {
       selected = versions.length - 1;
       renderVersions();
-      renderDraft(versions[selected].draft);
-      renderStrategy(versions[selected].strategy);
+      renderAssumptions();
+      renderQuestions();
+      resultBox.hidden = false;
     }
     imageVersions = loadImageVersions();
     adopted = loadAdopted();
@@ -578,10 +870,29 @@
     return n >= 1 && n <= versions.length ? n - 1 : -1;
   }
 
+  const isGivenValue = (x) =>
+    x && typeof x === 'object' && typeof x.value === 'string' && typeof x.given === 'boolean';
+
+  function loadAssumptions() {
+    const a = loadJson(LS_ASSUMPTIONS, null);
+    return a && isGivenValue(a.purpose) && isGivenValue(a.audience) && isGivenValue(a.platform) ? a : null;
+  }
+
+  function loadQuestions() {
+    const qs = loadJson(LS_QUESTIONS, []);
+    return Array.isArray(qs) ? qs.filter((q) => q && typeof q.text === 'string') : [];
+  }
+
   const saveVersions = () => localStorage.setItem(LS_VERSIONS, JSON.stringify(versions));
+  const saveMeta = () => {
+    localStorage.setItem(LS_ASSUMPTIONS, JSON.stringify(assumptions));
+    localStorage.setItem(LS_QUESTIONS, JSON.stringify(questions));
+  };
 
   function resetSession() {
     versions = [];
+    assumptions = null;
+    questions = [];
     selected = -1;
     approved = -1;
     briefInput.value = '';
@@ -591,6 +902,10 @@
     clearPoster();
     setStage('empty');
     $('versions').replaceChildren();
+    $('assumptions').hidden = true;
+    $('questions').replaceChildren();
+    $('questions').hidden = true;
+    $('questions-intro').hidden = true;
     $('revise-target').textContent = '';
   }
 
@@ -608,72 +923,143 @@
     }
   }
 
+  // The three copy versions render as cards, each with its plain-language
+  // angle label, the five copy fields and Copy / Revise / Approve actions.
   function renderVersions() {
-    const nav = $('versions');
-    nav.replaceChildren();
+    const wrap = $('versions');
+    wrap.replaceChildren();
     versions.forEach((v, i) => {
-      const tab = document.createElement('button');
-      tab.type = 'button';
-      tab.className = 'version-tab';
-      tab.textContent = `v${i + 1}${i === approved ? ` (${t('approvedTag')})` : ''}`;
-      if (v.comment) tab.title = v.comment;
-      if (i === selected) {
-        tab.classList.add('selected');
-        tab.setAttribute('aria-current', 'true');
+      const card = document.createElement('div');
+      card.className = 'version-card';
+      if (i === selected) card.classList.add('selected');
+      const label = document.createElement('p');
+      label.className = 'v-label';
+      label.textContent = `v${i + 1}${v.angle ? ` · ${v.angle}` : ''}${i === approved ? ` (${t('approvedTag')})` : ''}`;
+      card.append(label);
+      if (v.feeling) {
+        const f = document.createElement('p');
+        f.className = 'v-feeling hint';
+        f.textContent = v.feeling;
+        card.append(f);
       }
-      tab.addEventListener('click', () => selectVersion(i));
-      nav.append(tab);
+      const h = document.createElement('h2');
+      h.textContent = v.draft.headline;
+      const sub = document.createElement('p');
+      sub.className = 'sub';
+      sub.textContent = v.draft.sub;
+      const body = document.createElement('p');
+      body.textContent = v.draft.body;
+      const points = document.createElement('ul');
+      for (const point of v.draft.selling_points) {
+        const li = document.createElement('li');
+        li.textContent = point;
+        points.append(li);
+      }
+      const cta = document.createElement('p');
+      cta.className = 'cta';
+      const ctaSpan = document.createElement('span');
+      ctaSpan.textContent = v.draft.cta;
+      cta.append(ctaSpan);
+      const row = document.createElement('div');
+      row.className = 'form-row';
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'v-copy';
+      copyBtn.textContent = t('copy');
+      copyBtn.addEventListener('click', () => void copyText(draftAsMarkdown(v.draft)));
+      const cardRevise = document.createElement('button');
+      cardRevise.type = 'button';
+      cardRevise.className = 'v-revise';
+      cardRevise.textContent = t('reviseThis');
+      cardRevise.addEventListener('click', () => selectVersion(i));
+      const cardApprove = document.createElement('button');
+      cardApprove.type = 'button';
+      cardApprove.className = 'primary v-approve';
+      cardApprove.textContent = t('approve');
+      cardApprove.addEventListener('click', () => approveVersion(i));
+      row.append(copyBtn, cardRevise, cardApprove);
+      card.append(h, sub, body, points, cta, row);
+      wrap.append(card);
     });
-    $('revise-target').textContent = selected >= 0 ? `(${t('basedOn')} v${selected + 1})` : '';
+    const base = selected >= 0 ? versions[selected] : null;
+    $('revise-target').textContent = base
+      ? `(${t('basedOn')} v${selected + 1}${base.angle ? ` · ${base.angle}` : ''})`
+      : '';
   }
 
+  // Picking Revise on a card marks it as the comment's base version.
   function selectVersion(i) {
     selected = i;
     renderVersions();
-    renderDraft(versions[i].draft);
-    renderStrategy(versions[i].strategy);
+    commentInput.focus();
   }
 
-  function renderDraft(d) {
-    $('r-headline').textContent = d.headline;
-    $('r-sub').textContent = d.sub;
-    $('r-body').textContent = d.body;
-    const list = $('r-points');
-    list.replaceChildren();
-    for (const point of d.selling_points) {
-      const li = document.createElement('li');
-      li.textContent = point;
-      list.append(li);
-    }
-    $('r-cta').textContent = d.cta;
-    resultBox.hidden = false;
+  // Approve: no model call — the final copy is that version as is.
+  function approveVersion(i) {
+    approved = i;
+    localStorage.setItem(LS_APPROVED, String(approved + 1));
+    renderVersions();
+    renderFinal();
+    setStage('approved');
+    hideStatus();
   }
 
-  // One muted line under the version tabs: the framework, the Life Force 8
-  // drivers and the reason. A version made before the strategy field has none.
-  function renderStrategy(s) {
-    const line = $('r-strategy');
-    if (!s || !Array.isArray(s.life_forces)) {
+  // One muted line: what the service assumed about purpose, audience and
+  // platform — member-given values marked "you said", the rest "assumed".
+  function renderAssumptions() {
+    const line = $('assumptions');
+    if (!assumptions) {
       line.hidden = true;
       line.textContent = '';
       return;
     }
-    const names = s.life_forces.map((n) => t('lifeForces')[n - 1]).filter(Boolean).join(', ');
-    line.textContent = `${t('strategyLabel')}: ${s.framework} · ${names} — ${s.rationale}`;
-    line.hidden = false;
+    const fields = [
+      ['assumptionsPurpose', assumptions.purpose],
+      ['assumptionsAudience', assumptions.audience],
+      ['assumptionsPlatform', assumptions.platform],
+    ];
+    const parts = [];
+    for (const [labelKey, field] of fields) {
+      if (!isGivenValue(field)) continue;
+      const value =
+        labelKey === 'assumptionsPurpose' ? (t('purposeValues')[field.value] ?? field.value) : field.value;
+      parts.push(`${t(labelKey)}: ${value} (${field.given ? t('youSaid') : t('assumed')})`);
+    }
+    line.textContent = parts.join(' · ');
+    line.hidden = parts.length === 0;
   }
 
-  // The job result holds the five copy fields plus strategy and prompt_version.
-  // The copy fields stay the version's draft (approval and image jobs take
-  // those only); the strategy is kept beside them.
-  function addVersion(result, comment, from) {
-    const { strategy = null, prompt_version = null, ...draft } = result;
-    versions.push({ draft, strategy, prompt_version, comment, from });
+  // The pending questions, numbered — the member answers "1. …" in the
+  // comment box and the service applies the answer on the next revise.
+  function renderQuestions() {
+    const list = $('questions');
+    list.replaceChildren();
+    for (const q of questions) {
+      const li = document.createElement('li');
+      li.textContent = q.text;
+      list.append(li);
+    }
+    list.hidden = questions.length === 0;
+    $('questions-intro').hidden = questions.length === 0;
+  }
+
+  // The job result holds {versions, assumptions, questions, prompt_version}.
+  // A draft returns three versions, a revision one; each becomes a card whose
+  // five copy fields are the draft that approval and image jobs take.
+  function addVersions(result, comment, from) {
+    for (const v of result.versions ?? []) {
+      const { angle = null, feeling = null, ...draft } = v;
+      versions.push({ draft, angle, feeling, comment, from });
+    }
+    if (result.assumptions) assumptions = result.assumptions;
+    if (Array.isArray(result.questions)) questions = result.questions;
     selected = versions.length - 1;
     saveVersions();
+    saveMeta();
     renderVersions();
-    renderDraft(draft);
-    renderStrategy(strategy);
+    renderAssumptions();
+    renderQuestions();
+    resultBox.hidden = false;
   }
 
   // Copy job ---------------------------------------------------------
@@ -729,10 +1115,14 @@
     const brief = briefInput.value.trim();
     setBusy(true);
     showStatus(t('queued'));
+    const profile = brandProfile(false);
     try {
-      const job = await submitJob({ brief, brand_text: brandText(), provider: auth.provider }, auth);
+      const job = await submitJob(
+        { brief, brand_text: brandText(), provider: auth.provider, ...(profile ? { brand_profile: profile } : {}) },
+        auth,
+      );
       if (job.status === 'done' && job.result) {
-        addVersion(job.result, null, null);
+        addVersions(job.result, null, null);
         setStage('copy');
         hideStatus();
       } else {
@@ -758,18 +1148,29 @@
     const auth = providerAuth();
     if (!auth) return;
     const brief = briefInput.value.trim();
-    const previous = versions[selected].draft;
-    const strategy = versions[selected].strategy;
+    const v = versions[selected];
     const from = selected + 1;
+    const profile = brandProfile(false);
     setBusy(true);
     showStatus(t('queued'));
     try {
       const job = await submitJob(
-        { brief, brand_text: brandText(), provider: auth.provider, previous, ...(strategy ? { strategy } : {}), comment },
+        {
+          brief,
+          brand_text: brandText(),
+          provider: auth.provider,
+          previous: v.draft,
+          ...(v.angle ? { angle: v.angle } : {}),
+          ...(v.feeling ? { feeling: v.feeling } : {}),
+          ...(assumptions ? { assumptions } : {}),
+          ...(questions.length ? { questions } : {}),
+          comment,
+          ...(profile ? { brand_profile: profile } : {}),
+        },
         auth,
       );
       if (job.status === 'done' && job.result) {
-        addVersion(job.result, comment, from);
+        addVersions(job.result, comment, from);
         commentInput.value = '';
         setStage('copy');
         hideStatus();
@@ -781,17 +1182,6 @@
     } finally {
       setBusy(false);
     }
-  });
-
-  // Approve: no model call — the final copy is the selected version as is.
-  $('approve-btn').addEventListener('click', () => {
-    if (selected < 0) return;
-    approved = selected;
-    localStorage.setItem(LS_APPROVED, String(approved + 1));
-    renderVersions();
-    renderFinal();
-    setStage('approved');
-    hideStatus();
   });
 
   const draftAsMarkdown = (d) =>
@@ -816,9 +1206,6 @@
     }
   };
 
-  $('copy-btn').addEventListener('click', () => {
-    if (selected >= 0) void copyText(draftAsMarkdown(versions[selected].draft));
-  });
   $('final-copy').addEventListener('click', () => {
     if (approved >= 0) void copyText(draftAsMarkdown(versions[approved].draft));
   });
@@ -913,6 +1300,9 @@
     text_mode: v.text_mode,
     comment: v.comment,
     parent: v.parent,
+    // Which picture prompt drew this version's picture — the service echoes it
+    // back on a recompose and the next zone sets it on picture revisions.
+    ...(v.picture_prompt_version ? { picture_prompt_version: v.picture_prompt_version } : {}),
   });
 
   const EDIT_FIELDS = ['e-headline', 'e-sub', 'e-points', 'e-body', 'e-cta'];
@@ -996,6 +1386,7 @@
       text_mode: meta.text_mode,
       comment: meta.comment,
       parent: meta.parent,
+      ...(result.picture_prompt_version ? { picture_prompt_version: result.picture_prompt_version } : {}),
     });
     iselected = imageVersions.length - 1;
     saveImageVersions();
@@ -1026,6 +1417,7 @@
       showStatus(t('errInternal'), { error: true });
       return;
     }
+    const profile = brandProfile(true);
     const payload = {
       copy: draft,
       approved_hash,
@@ -1034,8 +1426,7 @@
       provider: auth.provider,
       text_mode: textModeSelect.value,
       format: formatSelect.value,
-      ...(logo ? { logo } : {}),
-      ...(photos.length ? { photos } : {}),
+      ...(profile ? { brand_profile: profile } : {}),
     };
     setBusy(true);
     setImageBusy(true);
@@ -1080,6 +1471,7 @@
       showStatus(t('errInternal'), { error: true });
       return;
     }
+    const profile = brandProfile(true);
     const payload = {
       copy,
       approved_hash,
@@ -1088,7 +1480,7 @@
       provider: providerSelect.value,
       format: eFormat.value,
       previous: versionForWire(v),
-      ...(logo ? { logo } : {}),
+      ...(profile ? { brand_profile: profile } : {}),
     };
     const parent = iselected + 1;
     setBusy(true);
@@ -1123,6 +1515,7 @@
     const auth = providerAuth();
     if (!auth) return;
     const v = imageVersions[iselected];
+    const profile = brandProfile(true);
     const payload = {
       copy: v.copy,
       approved_hash: v.approved_hash,
@@ -1132,8 +1525,7 @@
       format: v.format,
       previous: versionForWire(v),
       comment,
-      ...(logo ? { logo } : {}),
-      ...(photos.length ? { photos } : {}),
+      ...(profile ? { brand_profile: profile } : {}),
     };
     const parent = iselected + 1;
     setBusy(true);

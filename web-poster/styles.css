@@ -71,7 +71,13 @@ h1 { font-size: clamp(1.8rem, 5vw, 2.6rem); margin: 0 0 8px; }
 #result .sub { color: var(--ink-2); margin: 0 0 16px; }
 #result p, #result li { white-space: pre-wrap; }
 .cta span { display: inline-block; background: var(--coral); color: var(--navy); font-weight: 600; padding: 6px 14px; border-radius: 8px; }
-#versions { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 16px; }
+#versions { display: flex; flex-direction: column; gap: 16px; margin: 0 0 16px; }
+.version-card { padding: 20px; border: 1px solid var(--navy-line); border-radius: 10px; }
+.version-card.selected { border-color: var(--coral); }
+.version-card .v-label { color: var(--coral); font-size: 0.9rem; margin: 0 0 4px; }
+.version-card .v-feeling { margin: 0 0 12px; }
+#assumptions { margin: 0 0 8px; }
+#questions { margin: 0 0 16px; }
 .version-tab { padding: 4px 12px; font-size: 0.9rem; }
 .version-tab.selected { border-color: var(--coral); color: var(--coral); }
 #revise-form { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--navy-line); }
@@ -88,6 +94,15 @@ h1 { font-size: clamp(1.8rem, 5vw, 2.6rem); margin: 0 0 8px; }
 .drawer-actions { display: flex; gap: 8px; margin-top: 20px; flex-wrap: wrap; }
 .asset-preview { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .asset-preview img { width: 72px; height: 72px; object-fit: contain; background: var(--navy); border: 1px solid var(--navy-line); border-radius: 6px; }
+.profile-item { display: grid; gap: 6px; margin-top: 10px; padding: 10px; background: var(--navy); border: 1px solid var(--navy-line); border-radius: 8px; }
+.profile-item textarea { resize: vertical; }
+.item-remove { justify-self: end; }
+.colour-item { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.colour-item input[type="color"] { width: 48px; height: 32px; padding: 2px; }
+.photo-cell { display: grid; gap: 4px; }
+.photo-cell select { width: 100%; font-size: 0.8rem; }
+#products-list, #audience-list, #colours-list { margin-top: 4px; }
+#settings-drawer button#product-add, #settings-drawer button#audience-add, #settings-drawer button#colour-add { margin-top: 10px; }
 .image-controls { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--navy-line); }
 .image-controls button { margin-left: auto; }
 #poster { margin-top: 32px; padding: 24px; background: var(--navy-raised); border: 1px solid var(--navy-line); border-radius: 12px; }

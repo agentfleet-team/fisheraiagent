@@ -25,11 +25,100 @@ export const MAX_BRIEF_CHARS = 4000;
 export const MAX_BRAND_TEXT_CHARS = 50_000;
 export const MAX_COMMENT_CHARS = 1000;
 
+// Uploaded assets travel in the job body as base64 (stage 2 has no server
+// storage; sizes are decoded-byte caps).
+export const MAX_LOGO_BYTES = 1_000_000;
+export const MAX_PHOTO_BYTES = 4_000_000;
+export const MAX_PHOTOS = 6;
+export type ImageMime = 'image/png' | 'image/jpeg' | 'image/webp';
+export const IMAGE_MIMES: readonly ImageMime[] = ['image/png', 'image/jpeg', 'image/webp'];
+
+export const assetSchema = z
+  .object({
+    mime_type: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+    // Base64 of the image bytes; the decoded-size cap is checked at validate.
+    data: z
+      .string()
+      .min(1)
+      .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'asset data must be base64'),
+  })
+  .strict();
+export type ImageAsset = z.infer<typeof assetSchema>;
+
+// The structured brand profile (intent rules 29-31, #157): the member's
+// tenant data as named fields, sent with every job as one additive object.
+// Every field is optional; a member fills what it has. The story is the
+// same text brand_text carries; logo and photos are the same uploads, each
+// photo optionally linked to a product by name. No engine reads these
+// fields yet — the copy and image zones each take them in a later ticket.
+export const MAX_PRODUCTS = 20;
+export const MAX_PRODUCT_CONTENTS = 20;
+export const MAX_NAME_CHARS = 120;
+export const MAX_CONTENT_CHARS = 200;
+export const MAX_AUDIENCE_SEGMENTS = 10;
+export const MAX_AUDIENCE_CHARS = 300;
+export const MAX_COLOURS = 3;
+
+export const brandProductSchema = z
+  .object({
+    name: z.string().trim().min(1).max(MAX_NAME_CHARS),
+    // What is in or on the product, one line each.
+    contents: z.array(z.string().trim().min(1).max(MAX_CONTENT_CHARS)).max(MAX_PRODUCT_CONTENTS),
+  })
+  .strict();
+export type BrandProduct = z.infer<typeof brandProductSchema>;
+
+export const audienceSegmentSchema = z
+  .object({
+    name: z.string().trim().min(1).max(MAX_NAME_CHARS),
+    // What they care about, and their pain or fear (owner 08 #26).
+    cares: z.string().trim().min(1).max(MAX_AUDIENCE_CHARS).optional(),
+    pain: z.string().trim().min(1).max(MAX_AUDIENCE_CHARS).optional(),
+  })
+  .strict();
+export type AudienceSegment = z.infer<typeof audienceSegmentSchema>;
+
+// One main colour per poster plus tints and one accent (owner 09-10 #59):
+// up to three brand colours as #rrggbb codes.
+const colourSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'a #rrggbb colour code');
+
+export const brandPhotoSchema = assetSchema
+  .extend({
+    // Which product this photo shows — a products[] name. Not enforced
+    // against products[]: a dangling link is member data, never a blocker.
+    product: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
+  })
+  .strict();
+export type BrandPhoto = z.infer<typeof brandPhotoSchema>;
+
+export const brandProfileSchema = z
+  .object({
+    story: z.string().max(MAX_BRAND_TEXT_CHARS).optional(),
+    products: z.array(brandProductSchema).max(MAX_PRODUCTS).optional(),
+    audience: z.array(audienceSegmentSchema).max(MAX_AUDIENCE_SEGMENTS).optional(),
+    colours: z.array(colourSchema).max(MAX_COLOURS).optional(),
+    logo: assetSchema.optional(),
+    photos: z.array(brandPhotoSchema).max(MAX_PHOTOS).optional(),
+  })
+  .strict();
+export type BrandProfile = z.infer<typeof brandProfileSchema>;
+
+// The member's reason for the poster picks the writing frame (intent rule
+// 25; #155). The ids stay in the API and the data block; the member sees the
+// purpose in plain words on the assumptions line.
+export const PURPOSES: readonly ['conversion', 'social', 'brand'] = ['conversion', 'social', 'brand'];
+export type Purpose = (typeof PURPOSES)[number];
+export const purposeSchema = z.enum(PURPOSES);
+
 export const copyRequestSchema = z
   .object({
     brief: z.string().trim().min(1).max(MAX_BRIEF_CHARS),
     brand_text: z.string().max(MAX_BRAND_TEXT_CHARS),
     provider: z.enum(['gemini', 'openai', 'xai']),
+    brand_profile: brandProfileSchema.optional(),
+    // Optional: the member states the purpose; absent it is assumed from the
+    // brief and marked "(assumed)" on the assumptions line.
+    purpose: purposeSchema.optional(),
   })
   .strict();
 
@@ -53,28 +142,74 @@ export const draftSchema = z
   })
   .strict();
 
-// The copy strategy (stage 3, #150): the framework a draft is built on and the
-// one or two Life Force 8 drivers (Whitman, Cashvertising) the brief and the
-// brand text support. It travels beside the five copy fields, never inside
-// them: the approval hash and the image job see the copy fields only.
-export const strategySchema = z
-  .object({
-    framework: z.literal('AIDA'),
-    life_forces: z
-      .array(z.number().int().min(1).max(8))
-      .min(1)
-      .max(2)
-      .refine((ids) => new Set(ids).size === ids.length, { message: 'life forces must be distinct' }),
-    rationale: z.string().trim().min(1).max(300),
+// A version the member sees (#155): the five copy fields plus `angle`, a
+// plain-language label for the approach ("store visit with friends"), and
+// `feeling`, one plain phrase for the human want it leans on. Framework names,
+// Life Force codes and rubric terms never enter them — the check refuses a
+// label that holds one; the internal tags go to the record and the logs only.
+export const MAX_ANGLE_CHARS = 80;
+export const MAX_FEELING_CHARS = 160;
+export const versionSchema = draftSchema
+  .extend({
+    angle: z.string().trim().min(1).max(MAX_ANGLE_CHARS),
+    feeling: z.string().trim().min(1).max(MAX_FEELING_CHARS).optional(),
   })
   .strict();
-export type Strategy = z.infer<typeof strategySchema>;
+export type CopyVersion = z.infer<typeof versionSchema>;
 
-// What a copy job returns: the five copy fields, the strategy and the id of
-// the prompt version that wrote them. The page splits it before it sends the
-// copy fields on to an image job.
-export interface CopyResult extends CopyDraft {
-  strategy: Strategy;
+// The assumptions line after a draft: purpose, audience and platform, each
+// marked whether the member gave it ("(you said)") or the engine inferred it
+// ("(assumed)"). No silent defaults.
+export const ASSUMPTION_FIELDS: readonly ['purpose', 'audience', 'platform'] = ['purpose', 'audience', 'platform'];
+export type AssumptionField = (typeof ASSUMPTION_FIELDS)[number];
+
+export const assumptionValueSchema = z
+  .object({ value: z.string().trim().min(1).max(160), given: z.boolean() })
+  .strict();
+export const purposeAssumptionSchema = z
+  .object({ value: purposeSchema, given: z.boolean() })
+  .strict();
+export const assumptionsSchema = z
+  .object({
+    purpose: purposeAssumptionSchema,
+    audience: assumptionValueSchema,
+    platform: assumptionValueSchema,
+  })
+  .strict();
+export type Assumptions = z.infer<typeof assumptionsSchema>;
+
+// One numbered question for a field still assumed. The member answers by
+// number or free text in the comment box.
+export const questionSchema = z
+  .object({
+    field: z.enum(ASSUMPTION_FIELDS),
+    text: z.string().trim().min(1).max(240),
+  })
+  .strict();
+export type Question = z.infer<typeof questionSchema>;
+
+// Questions in canonical field order, only for fields still assumed, at most
+// three (lesson: questions only after the draft, at most three).
+export function normalizeQuestions(questions: readonly Question[], assumptions: Assumptions): Question[] {
+  const seen = new Set<AssumptionField>();
+  const kept = questions.filter((q) => {
+    if (seen.has(q.field) || assumptions[q.field].given) return false;
+    seen.add(q.field);
+    return true;
+  });
+  return ASSUMPTION_FIELDS.map((f) => kept.find((q) => q.field === f))
+    .filter((q): q is Question => q !== undefined)
+    .slice(0, 3);
+}
+
+// What a copy job returns: the versions (three for a fresh draft, one for a
+// revision), the assumptions line, the pending questions and the id of the
+// prompt version that wrote them. The five copy fields of a version are what
+// approval and an image job see.
+export interface CopyResult {
+  versions: CopyVersion[];
+  assumptions: Assumptions;
+  questions: Question[];
   prompt_version: string;
 }
 
@@ -99,26 +234,6 @@ export function approvedCopyHash(d: CopyDraft): string {
 // Code places the logo in both modes.
 export type TextMode = 'compose' | 'model';
 export const TEXT_MODES: readonly TextMode[] = ['compose', 'model'];
-
-// Uploaded assets travel in the job body as base64 (stage 2 has no server
-// storage; sizes are decoded-byte caps).
-export const MAX_LOGO_BYTES = 1_000_000;
-export const MAX_PHOTO_BYTES = 4_000_000;
-export const MAX_PHOTOS = 6;
-export type ImageMime = 'image/png' | 'image/jpeg' | 'image/webp';
-export const IMAGE_MIMES: readonly ImageMime[] = ['image/png', 'image/jpeg', 'image/webp'];
-
-export const assetSchema = z
-  .object({
-    mime_type: z.enum(['image/png', 'image/jpeg', 'image/webp']),
-    // Base64 of the image bytes; the decoded-size cap is checked at validate.
-    data: z
-      .string()
-      .min(1)
-      .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'asset data must be base64'),
-  })
-  .strict();
-export type ImageAsset = z.infer<typeof assetSchema>;
 
 const hashSchema = z.string().regex(/^[0-9a-f]{64}$/, 'a sha256 hex of the approved copy');
 
@@ -169,6 +284,10 @@ export const imageJobRequestSchema = z
       .optional(),
     logo: assetSchema.optional(),
     photos: z.array(assetSchema).max(MAX_PHOTOS).optional(),
+    // The structured brand profile; when the job does not name a logo or
+    // photos itself, the profile's assets are the job's (see the validate
+    // node). The job's own fields win over the profile's.
+    brand_profile: brandProfileSchema.optional(),
     // Stage 2b revisions: `previous` alone recomposes with zero model
     // calls (the member changed copy or format); `previous` + `comment`
     // sends the previous picture to the provider's edit route.
@@ -199,12 +318,19 @@ export function sniffMime(data: Buffer): ImageMime | undefined {
 
 // A revision request is the draft request plus the version it revises and the
 // comment that names the fields to change. The two are a pair: either one
-// alone is not a valid request.
+// alone is not a valid request. The version's own label and the current
+// assumptions and pending questions travel with it, so the service can carry
+// them forward (the service stores nothing).
 export const reviseRequestSchema = copyRequestSchema
   .extend({
     previous: draftSchema,
-    // The strategy of `previous`; absent for a version made before stage 3.
-    strategy: strategySchema.optional(),
+    angle: z.string().trim().min(1).max(MAX_ANGLE_CHARS).optional(),
+    feeling: z.string().trim().min(1).max(MAX_FEELING_CHARS).optional(),
+    assumptions: assumptionsSchema.optional(),
+    questions: z.array(questionSchema).max(3).optional(),
+    // Accepted for versions stored before #155 (they carry `strategy`);
+    // ignored — the angle and the feeling took its place.
+    strategy: z.unknown().optional(),
     comment: z.string().trim().min(1).max(MAX_COMMENT_CHARS),
   })
   .strict();
@@ -222,18 +348,3 @@ export function parseCopyJobRequest(body: unknown): CopyJobRequest | undefined {
   const revise = reviseRequestSchema.safeParse(body);
   return revise.success ? revise.data : undefined;
 }
-
-// The model's answer to a revision: only the fields the comment names, with
-// their new text. The code merges them onto the previous version, so every
-// other field stays byte-identical.
-export const revisionPatchSchema = z
-  .object({
-    changes: draftSchema.partial().refine((c) => Object.keys(c).length > 0, {
-      message: 'changes must name at least one field',
-    }),
-    // Present only when the comment asks to change the strategy.
-    strategy: strategySchema.optional(),
-  })
-  .strict();
-
-export type RevisionPatch = z.infer<typeof revisionPatchSchema>;
