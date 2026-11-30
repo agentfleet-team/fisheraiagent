@@ -1016,6 +1016,80 @@ test('poster versions survive a reload and Generate after the reload adds a new 
   await context.close();
 });
 
+test('two tabs retain their separately committed poster versions on reload (#175)', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US', acceptDownloads: true });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  await page.click('#settings-btn');
+  await page.fill('#brand-input', BRAND);
+  await page.fill('#key-openai', KEY);
+  await page.click('#save-settings');
+  await page.click('#close-drawer');
+  await page.selectOption('#provider-select', 'openai');
+  setTexts(GOOD);
+  await page.fill('#brief-input', 'Poster for the autumn mug launch.');
+  await page.click('#submit-btn');
+  await page.waitForSelector('#result:not([hidden])');
+  await page.locator('#versions .version-card').nth(0).locator('.v-approve').click();
+  await page.waitForSelector('#final:not([hidden])');
+  const saved = (tab: Page, count: number) =>
+    tab.waitForFunction((n) => document.documentElement.dataset.posterSaved === String(n), count);
+  await page.click('#image-btn');
+  await saved(page, 1);
+  const tabB = await context.newPage();
+  await tabB.goto(base);
+  await tabB.waitForSelector(READY);
+  await tabB.click('#image-btn');
+  await saved(tabB, 2);
+  await tabB.fill('#e-headline', 'Unique headline committed by tab B');
+  await tabB.click('#recompose-btn');
+  await saved(tabB, 3);
+  await page.click('#image-btn');
+  await saved(page, 4);
+  await tabB.reload();
+  await tabB.waitForSelector(READY);
+  const tabs = tabB.locator('#iversions .version-tab');
+  assert.equal(await tabs.count(), 4);
+  await tabs.nth(2).click();
+  assert.equal(await tabB.inputValue('#e-headline'), 'Unique headline committed by tab B');
+  await context.close();
+});
+
+test('two tabs keep every brand profile version each one saved (#175)', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  await page.click('#settings-btn');
+  await page.fill('#key-openai', KEY);
+  await page.fill('#brand-input', BRAND);
+  await page.click('#save-settings');
+  await waitText(page, '#know-version', /version 1/);
+  const tabB = await context.newPage();
+  await tabB.goto(base);
+  await tabB.waitForSelector(READY);
+  await tabB.click('#settings-btn');
+  await tabB.fill('#brand-input', BRAND + '\nSaved by tab B, first.');
+  await tabB.click('#save-settings');
+  await waitText(tabB, '#know-version', /version 2/);
+  await tabB.fill('#brand-input', BRAND + '\nSaved by tab B, second.');
+  await tabB.click('#save-settings');
+  await waitText(tabB, '#know-version', /version 3/);
+  await page.fill('#brand-input', BRAND + '\nSaved by tab A, later.');
+  await page.click('#save-settings');
+  await waitText(page, '#know-version', /version 4/);
+  await tabB.reload();
+  await tabB.waitForSelector(READY);
+  const { store } = await readProfileRecord(tabB);
+  assert.deepEqual(store.versions.map(({ version }) => version), [1, 2, 3, 4]);
+  await context.close();
+});
+
 test('poster notes are plain words, and versions an older page kept in localStorage move to IndexedDB (#175)', async () => {
   oidc.email = 'alice@example.com';
   const context = await browser.newContext({ locale: 'en-US' });

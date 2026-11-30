@@ -709,20 +709,42 @@
     return structuredClone({ store, logo: logoId ? { asset: logoId } : null, photos: photoRefs });
   };
   let writeChain = Promise.resolve();
-  // Writes are queued. Each one works on a copy of the committed store and
-  // replaces brandStore only after the IndexedDB transaction completes, so
-  // brandStore is always what storage holds. `change(copy)` edits the copy
-  // and returns the result; returning `false` from `skip(copy)` writes
-  // nothing. Resolves with the result; rejects when the write fails, and
-  // then brandStore is unchanged.
+  // Writes are queued. Each one reads the store IndexedDB holds right now,
+  // inside the write transaction, applies the change to a copy of that and
+  // puts it back, so a version another tab committed is never overwritten by
+  // this page's older copy. brandStore becomes the new copy only after the
+  // transaction completes. `change(copy)` edits the copy and returns the
+  // result; returning `true` from `skip(copy)` writes nothing. Resolves with
+  // the result; rejects when the write fails, and then brandStore is
+  // unchanged.
   const saveProfile = (change, skip) => {
     const run = writeChain.then(async () => {
-      const next = structuredClone(brandStore);
-      const result = change ? change(next) : undefined;
-      if (skip && skip(next)) return result;
       if (!idb) throw new Error('no storage');
-      const record = buildRecord(next);
-      await idbTx(idb, 'readwrite', (os) => os.put(record, IDB_KEY));
+      let next = null;
+      let result;
+      let failure = null;
+      await new Promise((resolve, reject) => {
+        const tx = idb.transaction(IDB_STORE, 'readwrite');
+        const os = tx.objectStore(IDB_STORE);
+        const get = os.get(IDB_KEY);
+        get.onsuccess = () => {
+          try {
+            const rec = get.result;
+            const base = rec !== null && typeof rec === 'object' ? BV.parseStore(rec.store) : brandStore;
+            const copy = structuredClone(base);
+            result = change ? change(copy) : undefined;
+            next = copy;
+            if (skip && skip(copy)) return;
+            os.put(buildRecord(copy), IDB_KEY);
+          } catch (e) {
+            failure = e;
+            tx.abort();
+          }
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(failure ?? tx.error ?? new Error('transaction aborted'));
+      });
       brandStore = next;
       return result;
     });
@@ -1374,6 +1396,8 @@
 
   function clearPoster() {
     imageVersions = [];
+    posterKnown = 0;
+    posterFresh = true;
     iselected = -1;
     adopted = -1;
     posterBox.hidden = true;
@@ -1750,6 +1774,7 @@
       imageVersions = record.versions.filter(isImageVersion);
       const n = Number.isInteger(record.adopted) ? record.adopted : -1;
       adopted = n >= 0 && n < imageVersions.length ? n : -1;
+      posterKnown = imageVersions.length;
       markPosterSaved(imageVersions.length);
       return;
     }
@@ -1761,6 +1786,7 @@
       legacy = [];
     }
     imageVersions = legacy;
+    posterKnown = 0;
     const n = Number.parseInt(localStorage.getItem(LS_ADOPTED) || '', 10);
     adopted = n >= 1 && n <= imageVersions.length ? n - 1 : -1;
     if (legacy.length > 0) {
@@ -1787,12 +1813,54 @@
     document.documentElement.dataset.posterAdopted = String(adoptedNow + 1);
   };
   let posterChain = Promise.resolve();
-  const saveImageVersions = () => {
-    const record = structuredClone({ versions: imageVersions, adopted });
+  // How many leading versions of this page's chain storage held when it last
+  // read or wrote. Only the versions after that are this page's to add.
+  let posterKnown = 0;
+  // A new session starts a new chain on purpose; its first save replaces the
+  // stored chain instead of joining it.
+  let posterFresh = false;
+  // Appends this page's new versions to the history storage holds right now,
+  // inside one transaction, so another tab's committed versions are never
+  // overwritten. `change.adopted` (optional) sets the adopted index.
+  const saveImageVersions = (change = {}) => {
     const run = posterChain.then(async () => {
       if (!idb) throw new Error('no storage');
-      await idbTx(idb, 'readwrite', (os) => os.put(record, IDB_POSTER_KEY));
-      markPosterSaved(record.versions.length, record.adopted);
+      const taken = imageVersions.length;
+      const mine = structuredClone(imageVersions.slice(posterKnown));
+      const known = posterKnown;
+      const fresh = posterFresh;
+      const wantAdopted = 'adopted' in change ? change.adopted : adopted;
+      let merged = [];
+      let mergedAdopted = -1;
+      await new Promise((resolve, reject) => {
+        const tx = idb.transaction(IDB_STORE, 'readwrite');
+        const os = tx.objectStore(IDB_STORE);
+        const get = os.get(IDB_POSTER_KEY);
+        get.onsuccess = () => {
+          const rec = get.result;
+          const stored = !fresh && rec && Array.isArray(rec.versions) ? rec.versions.filter(isImageVersion) : [];
+          const shift = fresh ? 0 : stored.length - known;
+          const added = mine.map((v) => (Number.isInteger(v.parent) && v.parent > known ? { ...v, parent: v.parent + shift } : v));
+          merged = stored.concat(added);
+          const storedAdopted = !fresh && rec && Number.isInteger(rec.adopted) ? rec.adopted : -1;
+          const a = 'adopted' in change ? wantAdopted : fresh ? wantAdopted : storedAdopted;
+          mergedAdopted = a >= 0 && a < merged.length ? a : -1;
+          os.put({ versions: merged, adopted: mergedAdopted }, IDB_POSTER_KEY);
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error ?? new Error('transaction aborted'));
+      });
+      // Committed: this page now shows what storage holds, plus anything
+      // added while the write ran.
+      const shiftNow = merged.length - mine.length - known;
+      imageVersions = merged.concat(imageVersions.slice(taken));
+      if (iselected >= known) iselected += shiftNow;
+      adopted = mergedAdopted;
+      posterKnown = merged.length;
+      posterFresh = false;
+      markPosterSaved(merged.length, adopted);
+      if (shiftNow !== 0 && !posterBox.hidden) renderIVersions();
     });
     posterChain = run.catch(() => {});
     run.catch(() => {
@@ -2124,7 +2192,7 @@
   adoptBtn.addEventListener('click', () => {
     if (iselected < 0) return;
     adopted = iselected;
-    void saveImageVersions().catch(() => {});
+    void saveImageVersions({ adopted }).catch(() => {});
     renderIVersions();
     const v = imageVersions[adopted];
     const a = document.createElement('a');
