@@ -172,6 +172,10 @@
       needKey: 'Add the API key for the chosen model in Settings first.',
       queued: 'Job queued…',
       running: 'Writing the draft…',
+      stepWriting: 'Writing the draft…',
+      stepChecking: 'Checking the draft against your brief…',
+      stepImproving: 'Improving the draft…',
+      stepTranslating: 'Putting the notes into your language…',
       errNetwork: 'Cannot reach the service. Check your connection.',
       errInvalidRequest: 'The request was not valid. Shorten the brief or the brand text and try again.',
       errMissingKey: 'Add the API key for the chosen model in Settings first.',
@@ -360,6 +364,10 @@
       needKey: '請先在設定中輸入所選模型的 API 金鑰。',
       queued: '工作已排入佇列……',
       running: '撰寫草稿中……',
+      stepWriting: '正在撰寫草稿……',
+      stepChecking: '正在對照你的企劃檢查草稿……',
+      stepImproving: '正在改進草稿……',
+      stepTranslating: '正在整理提醒與說明……',
       errNetwork: '無法連線到服務，請檢查網路連線。',
       errInvalidRequest: '請求格式有誤，請縮短企劃或品牌文字後再試。',
       errMissingKey: '請先在設定中輸入所選模型的 API 金鑰。',
@@ -1855,7 +1863,8 @@
       const body = await res.json().catch(() => ({}));
       if (res.status !== 200) return { status: 'failed', error: body?.error ?? { code: 'internal_error' } };
       if (body.status === 'done' || body.status === 'failed') return body;
-      showStatus(t(body.status === 'queued' ? 'queued' : 'running'));
+      const step = { writing: 'stepWriting', checking: 'stepChecking', improving: 'stepImproving', translating: 'stepTranslating' }[body.step];
+      showStatus(t(body.status === 'queued' ? 'queued' : (step ?? 'running')));
     }
   }
 
