@@ -86,7 +86,18 @@
       adopt: 'Adopt this version',
       adoptedTag: 'adopted',
       reviseTextTitle: 'Text and layout',
-      reviseTextHint: 'Edit the copy or pick a format — the poster is recomposed with no model call.',
+      reviseTextHint: 'Edit the copy to recompose with no model call. A new template or format draws a new picture.',
+      templateTitle: 'Template',
+      templateLabel: 'Template',
+      purposeLabel: 'Purpose',
+      categoryLabel: 'Category',
+      allOption: 'All',
+      purpose_conversion: 'Conversion',
+      purpose_social: 'Social',
+      purpose_brand: 'Brand',
+      purpose_recruitment: 'Recruitment',
+      purpose_notice: 'Notice',
+      purpose_campaign: 'Campaign',
       revisePictureTitle: 'Picture',
       revisePictureHint: 'Describe what to change in the picture — the model redraws it, the copy stays.',
       recompose: 'Recompose',
@@ -206,7 +217,18 @@
       adopt: '採用此版本',
       adoptedTag: '已採用',
       reviseTextTitle: '文字與版面',
-      reviseTextHint: '修改文案或選擇版型 — 重新排版不呼叫模型。',
+      reviseTextHint: '修改文案會重新排版，不呼叫模型。換範本或版型會重繪圖片。',
+      templateTitle: '範本',
+      templateLabel: '範本',
+      purposeLabel: '用途',
+      categoryLabel: '類別',
+      allOption: '全部',
+      purpose_conversion: '促單',
+      purpose_social: '社群',
+      purpose_brand: '品牌',
+      purpose_recruitment: '徵才',
+      purpose_notice: '公告',
+      purpose_campaign: '活動檔期',
       revisePictureTitle: '圖片',
       revisePictureHint: '描述畫面要改的內容 — 模型會重繪圖片，文案不變。',
       recompose: '重新排版',
@@ -281,6 +303,7 @@
   const LS_PHOTOS = 'poster.photos';
   const LS_TEXT_MODE = 'poster.textMode';
   const LS_FORMAT = 'poster.format';
+  const LS_TEMPLATE = 'poster.template';
   const LS_IVERSIONS = 'poster.imageVersions';
   const LS_ADOPTED = 'poster.adopted';
   const LS_PRODUCTS = 'poster.products';
@@ -821,6 +844,7 @@
         sel.append(option);
       }
     }
+    initTemplatePicker();
     const lastFormat = localStorage.getItem(LS_FORMAT);
     if (lastFormat && (config.formats ?? []).some((f) => f.id === lastFormat)) formatSelect.value = lastFormat;
     briefInput.value = localStorage.getItem(LS_BRIEF) || '';
@@ -854,6 +878,110 @@
   providerSelect.addEventListener('change', () => localStorage.setItem(LS_PROVIDER, providerSelect.value));
   textModeSelect.addEventListener('change', () => localStorage.setItem(LS_TEXT_MODE, textModeSelect.value));
   formatSelect.addEventListener('change', () => localStorage.setItem(LS_FORMAT, formatSelect.value));
+
+  // Template picker (#136): templates come from /v1/config; the member
+  // filters by purpose and category and picks one thumbnail. Choosing a
+  // purpose preselects the default template for it. Render only: the
+  // thumbnail is a schematic of the template's zones, drawn from its data.
+  const purposeSelect = $('purpose-select');
+  const categorySelect = $('category-select');
+  const templateGrid = $('template-grid');
+  const eTemplate = $('e-template');
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  let selectedTemplate = '';
+  const templateName = (tpl) => tpl.name?.[lang === 'zh' ? 'zh-TW' : 'en'] || tpl.id;
+  const purposeName = (id) => STRINGS[lang]['purpose_' + id] ?? id;
+  const defaultFor = (purpose) => {
+    const list = (config.templates ?? []).filter((x) => x.purpose === purpose);
+    return list.find((x) => x.default_for_purpose) ?? list[0];
+  };
+
+  function thumbnail(tpl) {
+    const th = tpl.thumb;
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    const w = th?.canvas?.width ?? 4;
+    const h = th?.canvas?.height ?? 5;
+    svg.setAttribute('viewBox', '0 0 1 ' + h / w);
+    svg.setAttribute('aria-hidden', 'true');
+    const rect = (box, fill, opacity) => {
+      const r = document.createElementNS(SVG_NS, 'rect');
+      r.setAttribute('x', box[0]);
+      r.setAttribute('y', (box[1] * h) / w);
+      r.setAttribute('width', box[2]);
+      r.setAttribute('height', (box[3] * h) / w);
+      r.setAttribute('fill', fill);
+      if (opacity !== undefined) r.setAttribute('fill-opacity', opacity);
+      svg.append(r);
+    };
+    for (const b of th?.backings ?? []) rect(b.box, '#0b1d35', b.opacity);
+    for (const z of th?.zones ?? []) {
+      if (z.kind === 'picture') rect(z.box, '#e8c07a', 0.55);
+      else if (z.kind === 'text') rect([z.box[0], z.box[1] + z.box[3] * 0.25, z.box[2] * 0.7, z.box[3] * 0.4], '#f5efe3', 0.85);
+      else rect(z.box, '#ee886f', 0.9);
+    }
+    return svg;
+  }
+
+  function renderTemplateGrid() {
+    const purpose = purposeSelect.value;
+    const category = categorySelect.value;
+    templateGrid.replaceChildren();
+    for (const tpl of config.templates ?? []) {
+      if ((purpose && tpl.purpose !== purpose) || (category && tpl.category !== category)) continue;
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'template-card';
+      card.setAttribute('role', 'radio');
+      card.dataset.template = tpl.id;
+      card.setAttribute('aria-checked', String(tpl.id === selectedTemplate));
+      const name = document.createElement('span');
+      name.className = 't-name';
+      name.textContent = templateName(tpl);
+      card.append(thumbnail(tpl), name);
+      card.addEventListener('click', () => {
+        selectedTemplate = tpl.id;
+        localStorage.setItem(LS_TEMPLATE, tpl.id);
+        renderTemplateGrid();
+      });
+      templateGrid.append(card);
+    }
+  }
+
+  function initTemplatePicker() {
+    const list = config.templates ?? [];
+    $('template-picker').hidden = list.length === 0;
+    const fill = (sel, values, label) => {
+      sel.replaceChildren();
+      const all = document.createElement('option');
+      all.value = '';
+      all.textContent = t('allOption');
+      sel.append(all);
+      for (const v of values) {
+        const o = document.createElement('option');
+        o.value = v;
+        o.textContent = label(v);
+        sel.append(o);
+      }
+    };
+    fill(purposeSelect, [...new Set(list.map((x) => x.purpose))], purposeName);
+    fill(categorySelect, [...new Set(list.map((x) => x.category))], (c) => c);
+    eTemplate.replaceChildren();
+    for (const tpl of list) {
+      const o = document.createElement('option');
+      o.value = tpl.id;
+      o.textContent = templateName(tpl);
+      eTemplate.append(o);
+    }
+    const last = localStorage.getItem(LS_TEMPLATE);
+    selectedTemplate = list.some((x) => x.id === last) ? last : (defaultFor('conversion') ?? list[0])?.id ?? '';
+    renderTemplateGrid();
+  }
+  purposeSelect.addEventListener('change', () => {
+    const d = purposeSelect.value ? defaultFor(purposeSelect.value) : undefined;
+    if (d) selectedTemplate = d.id;
+    renderTemplateGrid();
+  });
+  categorySelect.addEventListener('change', renderTemplateGrid);
 
   // Versions in this browser -------------------------------------------
   const isDraft = (d) =>
@@ -1306,6 +1434,7 @@
     approved_hash: v.approved_hash,
     format: v.format,
     layout: v.layout,
+    ...(v.template ? { template: v.template, template_version: v.template_version } : {}),
     text_mode: v.text_mode,
     comment: v.comment,
     parent: v.parent,
@@ -1357,9 +1486,10 @@
     posterImg.src = posterUrl;
     posterImg.alt = draftAsMarkdown(v.copy);
     $('poster-version').textContent = `v${i + 1} · ${v.format}`;
-    if (Array.isArray(v.gaps) && v.gaps.length) {
+    const notes = [...(Array.isArray(v.gaps) ? v.gaps : []), ...(Array.isArray(v.flags) ? v.flags : [])];
+    if (notes.length) {
       posterGaps.hidden = false;
-      posterGaps.textContent = t('posterGaps') + v.gaps.join(', ');
+      posterGaps.textContent = t('posterGaps') + notes.join(', ');
     } else {
       posterGaps.hidden = true;
     }
@@ -1379,6 +1509,7 @@
     for (const id of EDIT_FIELDS) $(id).disabled = modelMode;
     $('model-text-hint').hidden = !modelMode;
     eFormat.value = v.format;
+    eTemplate.value = v.template || 'full-bleed-bottom-band';
     posterBox.hidden = false;
   }
 
@@ -1410,6 +1541,8 @@
       approved_hash: meta.approved_hash,
       format: result.format,
       layout: result.layout,
+      ...(result.template ? { template: result.template, template_version: result.template_version } : {}),
+      flags: Array.isArray(result.flags) ? result.flags : [],
       text_mode: meta.text_mode,
       comment: meta.comment,
       parent: meta.parent,
@@ -1454,6 +1587,7 @@
       provider: auth.provider,
       text_mode: textModeSelect.value,
       format: formatSelect.value,
+      ...(selectedTemplate ? { template: selectedTemplate } : {}),
       ...(profile ? { brand_profile: profile } : {}),
     };
     setBusy(true);
@@ -1507,15 +1641,21 @@
       brand_text: brandText(),
       provider: providerSelect.value,
       format: eFormat.value,
+      template: eTemplate.value,
       previous: versionForWire(v),
       ...(profile ? { brand_profile: profile } : {}),
     };
+    // A new template or format draws a new picture, so it needs the key.
+    const switching = eFormat.value !== v.format || eTemplate.value !== (v.template || 'full-bleed-bottom-band');
+    const auth = switching ? providerAuth() : null;
+    if (switching && !auth) return;
+    if (switching) payload.provider = auth.provider;
     const parent = iselected + 1;
     setBusy(true);
     setImageBusy(true);
-    showStatus(t('recomposing'));
+    showStatus(t(switching ? 'drawing' : 'recomposing'));
     try {
-      const job = await submitImageJob(payload, null);
+      const job = await submitImageJob(payload, auth);
       if (job.status === 'done' && job.result) {
         addImageVersion(job.result, { copy, approved_hash, text_mode: v.text_mode, comment: null, parent });
         setStage('image');

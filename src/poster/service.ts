@@ -25,7 +25,8 @@ import {
   type Provider,
 } from './contract.js';
 import { errorView, type PosterErrorCode } from './errors.js';
-import { FORMAT_IDS, FORMATS } from './formats.js';
+import { DEFAULT_FORMAT_ID, FORMAT_IDS, FORMATS } from './formats.js';
+import { activeTemplates, LEGACY_TEMPLATE_ID, pickerView, PURPOSES, resolveJobLayout } from './templates.js';
 import { ImageJobStore } from './imagejobs.js';
 import { createVisionModel, type VisionModel } from './visionmodels.js';
 import type { ImageModel } from './imagemodels.js';
@@ -256,6 +257,7 @@ export function createPosterService(options: PosterServiceOptions): Server {
         return;
       }
     }
+    const layout = resolveJobLayout(request, DEFAULT_FORMAT_ID);
     if (request.previous !== undefined) {
       const previousData = Buffer.from(request.previous.picture.data, 'base64');
       if (
@@ -274,11 +276,19 @@ export function createPosterService(options: PosterServiceOptions): Server {
         sendError(res, 400, 'invalid_request');
         return;
       }
+      // A picture comment edits the previous picture; a template or format
+      // switch draws a new one for the new zones. The two do not combine.
+      if (request.comment !== undefined && layout.switched) {
+        failValidate('invalid_request', request.provider);
+        sendError(res, 400, 'invalid_request');
+        return;
+      }
       // In model mode the text is drawn into the picture itself, so a
       // recompose can only change the layout; a changed copy needs the
       // model and must go through a picture revision.
       if (
         request.comment === undefined &&
+        !layout.switched &&
         request.previous.text_mode === 'model' &&
         request.approved_hash !== request.previous.approved_hash
       ) {
@@ -287,8 +297,9 @@ export function createPosterService(options: PosterServiceOptions): Server {
         return;
       }
     }
-    // A recompose makes no model call and needs no key.
-    const recompose = request.previous !== undefined && request.comment === undefined;
+    // A recompose makes no model call and needs no key. A template or
+    // format switch is a new picture, so it needs the key.
+    const recompose = request.previous !== undefined && request.comment === undefined && !layout.switched;
     const apiKey = recompose ? '' : keyOf(req, request.provider);
     if (apiKey === undefined) {
       failValidate('invalid_request', request.provider);
@@ -340,8 +351,10 @@ export function createPosterService(options: PosterServiceOptions): Server {
         text_modes: TEXT_MODES,
         formats: FORMAT_IDS.map((id) => {
           const f = FORMATS[id];
-          return { id, label: f.label, layout: f.layout, width: f.canvas.width, height: f.canvas.height };
+          return { id, label: f.label, layout: LEGACY_TEMPLATE_ID, width: f.canvas.width, height: f.canvas.height };
         }),
+        purposes: PURPOSES,
+        templates: activeTemplates().map(pickerView),
         providers: PROVIDERS.map((id) => ({
           id,
           model: options.models[id],

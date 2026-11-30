@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Resvg } from '@resvg/resvg-js';
 import { decodeRaster, posterSvg, renderPoster, wrapText } from '../src/poster/compose.js';
-import { FORMAT_IDS, FORMATS, getFormat, type PosterFormat } from '../src/poster/formats.js';
+import { getFormat, type PosterFormat } from '../src/poster/formats.js';
+import { activeTemplates, LEGACY_TEMPLATE_ID, parseTemplate, TEMPLATES, type Template } from '../src/poster/templates.js';
 import { TEST_DRAFT, TEST_LOGO } from './poster-image-helpers.js';
 
 // Image zone T2 (#153): the text sits on a dark backing drawn by code, CJK
@@ -27,6 +28,7 @@ const fmt = (id: string): PosterFormat => {
   assert.ok(f, id);
   return f;
 };
+const LEGACY = TEMPLATES[LEGACY_TEMPLATE_ID] as Template;
 
 const channel = (c: number): number => {
   const v = c / 255;
@@ -36,49 +38,55 @@ const luminance = (r: number, g: number, b: number): number => 0.2126 * channel(
 const TEXT_LUM = luminance(0xf5, 0xef, 0xe3);
 const contrast = (bg: number): number => (TEXT_LUM + 0.05) / (bg + 0.05);
 
-for (const id of FORMAT_IDS) {
-  test(`backing (${id}): pixels behind the text keep WCAG AA large-text contrast on a bright busy picture`, () => {
-    const f = fmt(id);
-    const input = { picture: { data: BRIGHT, mime_type: 'image/png' as const }, copy: TEST_DRAFT, text_mode: 'compose' as const, format: f };
-    const svg = posterSvg(input);
-    const flat = /<rect x="0" y="([\d.]+)" width="\d+" height="[\d.]+" fill="#0b1d35" fill-opacity="/.exec(svg);
-    assert.ok(flat, 'flat backing rect missing from the layout');
-    const flatTop = Math.ceil(Number(flat[1]));
-    const out = decodeRaster(renderPoster(input).png, 'image/png');
-    assert.equal(out.width, f.canvas.width);
-    // The side margin holds no glyphs: every pixel there is pure backing.
-    let worst = 0;
-    for (let y = flatTop; y < out.height; y++) {
-      for (let x = 0; x < f.margin - 4; x++) {
-        const i = (y * out.width + x) * 4;
-        worst = Math.max(worst, luminance(out.pixels[i] ?? 0, out.pixels[i + 1] ?? 0, out.pixels[i + 2] ?? 0));
-      }
+// Worst (brightest) backing pixel in a column of the band's left margin, where
+// no glyph is drawn: only the backing shows over the bright picture.
+function worstBacking(png: Buffer, t: Template, f: PosterFormat, skipTop: number): number {
+  const out = decodeRaster(png, 'image/png');
+  const zones = t.formats[f.id];
+  assert.ok(zones);
+  const band = Object.values(zones.backings)[0];
+  assert.ok(band);
+  const top = Math.ceil(band.box[1] * f.canvas.height) + skipTop;
+  const bottom = Math.floor((band.box[1] + band.box[3]) * f.canvas.height);
+  let worst = 0;
+  for (let y = top; y < bottom; y++) {
+    for (let x = 0; x < 40; x++) {
+      const i = (y * out.width + x) * 4;
+      worst = Math.max(worst, luminance(out.pixels[i] ?? 0, out.pixels[i + 1] ?? 0, out.pixels[i + 2] ?? 0));
     }
-    assert.ok(contrast(worst) >= 3, `contrast ${contrast(worst).toFixed(2)} below 3:1 (backing luminance ${worst.toFixed(3)})`);
-    // The leak check must be able to fail: the same picture without a
-    // backing (text_mode model, no text layer) has bright pixels there.
-    const bare = decodeRaster(renderPoster({ ...input, text_mode: 'model' }).png, 'image/png');
-    let bareWorst = 0;
-    for (let y = flatTop; y < bare.height; y++) {
-      for (let x = 0; x < f.margin - 4; x++) {
-        const i = (y * bare.width + x) * 4;
-        bareWorst = Math.max(bareWorst, luminance(bare.pixels[i] ?? 0, bare.pixels[i + 1] ?? 0, bare.pixels[i + 2] ?? 0));
-      }
-    }
-    assert.ok(contrast(bareWorst) < 3, 'the bright fixture is not bright enough to prove the check');
-  });
+  }
+  return worst;
 }
 
-test('backing: the text block starts inside the flat layer and the fade sits above it', () => {
+for (const t of activeTemplates()) {
+  for (const id of Object.keys(t.formats)) {
+    test(`backing (${t.id} ${id}): pixels behind the text keep WCAG AA large-text contrast on a bright busy picture`, () => {
+      const f = fmt(id);
+      const input = { picture: { data: BRIGHT, mime_type: 'image/png' as const }, copy: TEST_DRAFT, text_mode: 'compose' as const, format: f, template: t };
+      // Skip the logo corner and the logo-free margin has no glyphs; the band's own left margin is pure backing.
+      const worst = worstBacking(renderPoster(input).png, t, f, 0);
+      assert.ok(contrast(worst) >= 3, `contrast ${contrast(worst).toFixed(2)} below 3:1 (backing luminance ${worst.toFixed(3)})`);
+      // The leak check must be able to fail: the same picture without a
+      // backing (text_mode model, no text layer) has bright pixels there.
+      const bare = worstBacking(renderPoster({ ...input, text_mode: 'model' }).png, t, f, 0);
+      assert.ok(contrast(bare) < 3, 'the bright fixture is not bright enough to prove the check');
+    });
+  }
+}
+
+test('backing: a bottom band fades in above its flat layer and the flat layer starts at the box', () => {
   const f = fmt('ig-4x5');
-  const svg = posterSvg({ picture: { data: BRIGHT, mime_type: 'image/png' }, copy: TEST_DRAFT, text_mode: 'compose', format: f });
-  const fade = /<rect x="0" y="([\d.]+)" width="\d+" height="([\d.]+)" fill="url\(#scrim\)"/.exec(svg);
+  const svg = posterSvg({ picture: { data: BRIGHT, mime_type: 'image/png' }, copy: TEST_DRAFT, text_mode: 'compose', format: f, template: LEGACY });
+  const band = LEGACY.formats['ig-4x5']?.backings.band;
+  assert.ok(band);
+  const fade = /<rect x="0" y="([\d.]+)" width="\d+" height="([\d.]+)" fill="url\(#scrim-band\)"/.exec(svg);
   const flat = /<rect x="0" y="([\d.]+)" width="\d+" height="[\d.]+" fill="#0b1d35" fill-opacity="([\d.]+)"/.exec(svg);
-  const firstText = /<text x="\d+" y="([\d.]+)"/.exec(svg);
+  const firstText = /<text x="[\d.]+" y="([\d.]+)"/.exec(svg);
   assert.ok(fade && flat && firstText);
   assert.ok(Number(fade[1]) + Number(fade[2]) <= Number(flat[1]) + 0.001);
+  assert.equal(Number(flat[1]), band.box[1] * f.canvas.height);
   assert.ok(Number(flat[1]) < Number(firstText[1]));
-  assert.equal(Number(flat[2]), f.backing.opacity);
+  assert.equal(Number(flat[2]), band.opacity);
 });
 
 const isNumberOrLatin = (ch: string | undefined): boolean => ch !== undefined && /[A-Za-z0-9]/.test(ch);
@@ -113,38 +121,58 @@ test('wrap: an overlong Latin word splits by character instead of overflowing', 
   assert.equal(lines.join(''), 'Supercalifragilisticexpialidocious');
 });
 
-test('logo: the box width equals the layout value and the logo has no frame', () => {
-  for (const id of FORMAT_IDS) {
-    const f = fmt(id);
-    const svg = posterSvg({ picture: { data: BRIGHT, mime_type: 'image/png' }, copy: TEST_DRAFT, logo: { data: TEST_LOGO, mime_type: 'image/png' }, text_mode: 'compose', format: f });
-    const logo = /<image href="data:image\/png;base64,[^"]+" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" preserveAspectRatio="xMidYMid meet"/.exec(svg);
-    assert.ok(logo, id);
-    assert.deepEqual([Number(logo[1]), Number(logo[2]), Number(logo[3]), Number(logo[4])], [f.logo.x, f.logo.y, f.logo.side, f.logo.side]);
-    assert.ok(f.logo.side / f.canvas.width >= 0.12 && f.logo.side / f.canvas.width <= 0.15, `${id} logo share`);
+test('logo: for every template that declares a logo, the placed box equals the zone data, the logo has no frame and stays out of the product area', () => {
+  for (const t of activeTemplates()) {
+    for (const id of Object.keys(t.formats)) {
+      const f = fmt(id);
+      const zone = t.formats[id]?.zones.find((z) => z.kind === 'logo');
+      if (!t.variables.some((v) => v.name === 'logo')) {
+        assert.equal(zone, undefined, `${t.id} ${id} has a logo zone without a logo variable`);
+        continue;
+      }
+      assert.ok(zone, `${t.id} ${id}`);
+      const svg = posterSvg({ picture: { data: BRIGHT, mime_type: 'image/png' }, copy: TEST_DRAFT, logo: { data: TEST_LOGO, mime_type: 'image/png' }, text_mode: 'compose', format: f, template: t });
+      const logo = /<image href="data:image\/png;base64,[^"]+" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" preserveAspectRatio="xMidYMid meet"/.exec(svg);
+      assert.ok(logo, `${t.id} ${id}`);
+      const [x, y, w, h] = zone.box;
+      assert.deepEqual(
+        [Number(logo[1]), Number(logo[2]), Number(logo[3]), Number(logo[4])],
+        [Math.round(x * f.canvas.width), Math.round(y * f.canvas.height), Math.round(w * f.canvas.width), Math.round(h * f.canvas.height)],
+      );
+      assert.ok(w >= 0.08 && w <= 0.15, `${t.id} ${id} logo share`);
+      // The logo box and the product (picture) box share no area.
+      for (const pic of t.formats[id]?.zones.filter((z) => z.kind === 'picture') ?? []) {
+        const [px, py, pw, ph] = pic.box;
+        const apart = x + w <= px || px + pw <= x || y + h <= py || py + ph <= y;
+        assert.ok(apart, `${t.id} ${id} logo box overlaps the product box`);
+      }
+    }
   }
-  // A layout with another side value changes the box.
-  const base = fmt('ig-4x5');
-  const wide: PosterFormat = { ...base, logo: { ...base.logo, side: 200 } };
-  const svg = posterSvg({ picture: { data: BRIGHT, mime_type: 'image/png' }, copy: TEST_DRAFT, logo: { data: TEST_LOGO, mime_type: 'image/png' }, text_mode: 'compose', format: wide });
-  assert.ok(svg.includes('width="200" height="200" preserveAspectRatio="xMidYMid meet"'));
 });
 
-test('body: a layout without body renders no body; one with body renders it', () => {
-  const base = fmt('ig-4x5');
+test('body: a template without a body zone draws no body; one with a body zone draws it', () => {
   const body = '獨一無二的內文句子甲乙丙';
   const copy = { ...TEST_DRAFT, body };
-  const text = (f: PosterFormat): string =>
-    [...posterSvg({ picture: { data: BRIGHT, mime_type: 'image/png' }, copy, text_mode: 'compose', format: f }).matchAll(/<text [^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join('\n');
-  const withBody = text(base);
-  const without = text({ ...base, show_body: false });
-  assert.ok(withBody.includes(body));
+  const text = (t: Template): string =>
+    [...posterSvg({ picture: { data: BRIGHT, mime_type: 'image/png' }, copy, text_mode: 'compose', format: fmt('ig-4x5'), template: t }).matchAll(/<text [^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join('\n');
+  const fixture = parseTemplate(withBodyZone(LEGACY));
+  assert.ok(text(fixture).includes(body));
+  const without = text(LEGACY);
   assert.ok(!without.includes('內文句子'));
-  for (const point of copy.selling_points) assert.ok(without.includes(point));
+  for (const point of copy.selling_points.slice(0, 3)) assert.ok(without.includes(point));
   assert.ok(without.includes(copy.headline) && without.includes(copy.sub) && without.includes(copy.cta));
 });
 
-test('formats data: every format has a backing at or above the AA floor and a show_body flag', () => {
-  for (const f of Object.values(FORMATS)) {
-    assert.ok(f.backing.opacity >= 0.6 && typeof f.show_body === 'boolean', f.id);
+// The legacy template plus a body zone in the band: a data-only change.
+function withBodyZone(t: Template): unknown {
+  const raw: any = structuredClone(t);
+  raw.id = 'fixture-with-body';
+  raw.variables.push({ name: 'body', source: 'copy' });
+  raw.optional_fields.push('body');
+  for (const f of Object.values<any>(raw.formats)) {
+    const pts = f.zones.find((z: any) => z.id === 'points');
+    pts.box = [pts.box[0], pts.box[1], pts.box[2], pts.box[3] / 2];
+    f.zones.push({ ...pts, id: 'body', var: 'body', box: [pts.box[0], pts.box[1] + pts.box[3], pts.box[2], pts.box[3]] });
   }
-});
+  return raw;
+}

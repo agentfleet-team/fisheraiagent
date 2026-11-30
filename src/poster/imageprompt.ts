@@ -1,6 +1,7 @@
 import type { CopyDraft, ImageJobRequest } from './contract.js';
 import type { PosterFormat } from './formats.js';
 import type { PhotoRole } from './imagecheck.js';
+import type { Template } from './templates.js';
 
 // Picture prompts: the one place that words what the image model is asked to
 // draw. Shape follows the image-prompt lessons (the link below): a short,
@@ -21,10 +22,6 @@ export const PICTURE_PROMPT_VERSION: Readonly<PicturePromptVersion> = {
   lessons:
     'https://github.com/fisherivco/allen-state/blob/main/research/agentfleet-poster-20261130/research-image-prompt-lessons.md',
 };
-
-// Frame share left to the product, in percent, after the text area and a
-// fixed margin above it.
-const SUBJECT_MARGIN_PCT = 8;
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
 
@@ -77,19 +74,12 @@ function referenceLines(hasPrevious: boolean, photoCount: number, roles: readonl
   return lines;
 }
 
-interface Geometry {
-  textPct: number;
-  subjectPct: number;
-  position: string;
-}
+// What the template says about the picture: subject, frame share, position
+// and the empty area for type (#136). Every number is the template's data.
+const pct = (fraction: number): number => Math.round(fraction * 100);
 
-function geometry(format: PosterFormat): Geometry {
-  const textPct = Math.round(format.text_zone * 100);
-  return { textPct, subjectPct: Math.max(10, 100 - textPct - SUBJECT_MARGIN_PCT), position: format.picture.text_area };
-}
-
-const LIGHT =
-  'Light: soft window light from the upper left, diffused, with a gentle highlight on the product surface and a soft shadow falling to the lower right.';
+const FALLBACK_LIGHT =
+  'soft window light from the upper left, diffused, with a gentle highlight on the product surface and a soft shadow falling to the lower right.';
 const REGISTER =
   'Photographic, editorial product photography, natural texture, no over-retouched stock-photo look. Shallow depth of field, the background softly out of focus.';
 // The model never draws text or brand marks on an object (intent rules 26-27,
@@ -103,6 +93,7 @@ const NEGATIVE_MODEL = `No logos or watermarks anywhere in the picture. Apart fr
 export interface ImagePromptInput {
   request: ImageJobRequest;
   format: PosterFormat;
+  template: Template;
   textMode: 'compose' | 'model';
   // Whether the previous picture is the first input image (a revision).
   hasPrevious: boolean;
@@ -115,8 +106,8 @@ export interface ImagePromptInput {
 }
 
 export function buildImagePrompt(input: ImagePromptInput): string {
-  const { request, format, textMode, hasPrevious, photoCount, comment, photoRoles = [] } = input;
-  const g = geometry(format);
+  const { request, format, template, textMode, hasPrevious, photoCount, comment, photoRoles = [] } = input;
+  const pic = template.picture;
   const aspect = format.picture.aspect;
   const revising = comment !== undefined;
   const lines: string[] = [];
@@ -129,19 +120,19 @@ export function buildImagePrompt(input: ImagePromptInput): string {
   lines.push(...referenceLines(hasPrevious, photoCount, photoRoles));
   // subject, scene, composition, light, depth, negative, mood
   lines.push(
-    'Subject and arrangement: the product the brief and the brand text describe, one hero subject, on a plain surface with at most one supporting prop that the sources name.',
-    `Composition: ${aspect} frame. The product fills about ${g.subjectPct} percent of the frame, centred in the area above the text area.`,
+    `Subject and arrangement: ${pic.subject}.`,
+    `Composition: ${aspect} frame. The product fills about ${pct(pic.frame_share)} percent of the frame height, placed in the ${pic.position} part of the frame.`,
   );
   if (textMode === 'compose') {
     lines.push(
-      `The ${g.position} ${g.textPct} percent of the frame is an empty, calm, evenly toned area with nothing in it. Type is added there later.`,
+      `The ${pic.empty_area.position} ${pct(pic.empty_area.share)} percent of the frame is an empty, calm, evenly toned area with nothing in it. Type is added there later.`,
     );
   } else {
     lines.push(
-      `Set the text in the ${g.position} ${g.textPct} percent of the frame, on a calm, evenly toned area, with no object behind the type.`,
+      `Set the text in the ${pic.empty_area.position} ${pct(pic.empty_area.share)} percent of the frame, on a calm, evenly toned area, with no object behind the type.`,
     );
   }
-  lines.push(LIGHT, REGISTER, textMode === 'compose' ? NEGATIVE_COMPOSE : NEGATIVE_MODEL);
+  lines.push(`Light: ${pic.light ?? FALLBACK_LIGHT}`, REGISTER, textMode === 'compose' ? NEGATIVE_COMPOSE : NEGATIVE_MODEL);
   if (textMode === 'model') {
     lines.push('Render EXACTLY this text, glyph-correct and legible:', ...copyBlock(request.copy));
   } else {
