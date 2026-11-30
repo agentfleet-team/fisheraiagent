@@ -192,6 +192,7 @@ components:
         text_mode: { $ref: '#/components/schemas/TextMode' }
         comment: { type: string, nullable: true, maxLength: 1000, description: 'The picture comment that produced this version; null on the first.' }
         parent: { type: integer, nullable: true, description: 'The 1-based index of the version it was based on; null on the first.' }
+        picture_prompt_version: { $ref: '#/components/schemas/PicturePromptVersion' }
     ImageJobRequest:
       type: object
       additionalProperties: false
@@ -217,9 +218,19 @@ components:
         picture: { $ref: '#/components/schemas/ImageAsset', description: 'The raw picture the compose node drew on — the page keeps it in the version record for the next revision.' }
         format: { type: string, description: 'The format id the poster was rendered on.' }
         layout: { type: string, description: 'The layout variant inside the format record.' }
+        picture_prompt_version: { $ref: '#/components/schemas/PicturePromptVersion' }
         width: { type: integer }
         height: { type: integer }
         gaps: { type: array, items: { type: string, enum: [logo, photos] }, description: 'Inputs the job ran without.' }
+    PicturePromptVersion:
+      type: object
+      additionalProperties: false
+      required: [id, date, lessons]
+      description: Which picture prompt drew the picture, with the date and the link to the lessons it follows.
+      properties:
+        id: { type: string }
+        date: { type: string }
+        lessons: { type: string }
     ImageJobView:
       type: object
       required: [job_id, status, stage, provider]

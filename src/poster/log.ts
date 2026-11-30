@@ -20,6 +20,7 @@ export interface PosterLogFields {
   port?: number;
   node?: PosterNode;
   attempt?: number;
+  picture_prompt_version?: string;
 }
 
 export type PosterLogSink = (line: string) => void;
@@ -38,5 +39,8 @@ export function logLine(sink: PosterLogSink, event: PosterLogEvent, fields: Post
   if (fields.port !== undefined) safe.port = fields.port;
   if (fields.node !== undefined && /^(validate|draft|revise|check|picture|compose)$/.test(fields.node)) safe.node = fields.node;
   if (fields.attempt !== undefined && Number.isInteger(fields.attempt) && fields.attempt >= 0) safe.attempt = fields.attempt;
+  if (fields.picture_prompt_version !== undefined && /^[a-z0-9.-]{1,40}$/.test(fields.picture_prompt_version)) {
+    safe.picture_prompt_version = fields.picture_prompt_version;
+  }
   sink(JSON.stringify({ event, ...safe }));
 }

@@ -127,6 +127,11 @@ const hashSchema = z.string().regex(/^[0-9a-f]{64}$/, 'a sha256 hex of the appro
 // image model returned — not the composed PNG — so a recompose or an edit
 // call can reuse it byte for byte. A revision request sends the previous
 // version whole.
+export const pictureVersionSchema = z
+  .object({ id: z.string().min(1).max(40), date: z.string().min(1).max(10), lessons: z.string().min(1).max(300) })
+  .strict();
+export type PictureVersionRecord = z.infer<typeof pictureVersionSchema>;
+
 export const imageVersionSchema = z
   .object({
     picture: assetSchema,
@@ -139,6 +144,9 @@ export const imageVersionSchema = z
     // index of the version it was based on; null on the first version.
     comment: z.string().max(MAX_COMMENT_CHARS).nullable(),
     parent: z.number().int().min(0).nullable(),
+    // Which picture prompt drew this version (rule 28). Absent on versions
+    // made before the field existed.
+    picture_prompt_version: pictureVersionSchema.optional(),
   })
   .strict();
 export type ImageVersion = z.infer<typeof imageVersionSchema>;

@@ -13,6 +13,7 @@ import {
   type Provider,
 } from '../src/poster/contract.js';
 import { DEFAULT_FORMAT_ID, FORMATS } from '../src/poster/formats.js';
+import { buildImagePrompt, PICTURE_PROMPT_VERSION } from '../src/poster/imageprompt.js';
 import { createImageModel } from '../src/poster/imagemodels.js';
 import { createPosterService } from '../src/poster/service.js';
 import { fakeImageProviderFetch, type FakeImageCall } from './fakes-poster.js';
@@ -225,7 +226,8 @@ for (const provider of PROVIDERS) {
     });
     const out = await model({
       prompt: 'draw a poster background',
-      references: [{ mime_type: 'image/png', data: TEST_LOGO }],
+      references: [{ mime_type: 'image/png', data: TEST_PICTURE }],
+      aspect: '4:5',
     });
     assert.equal(out.mime_type, 'image/jpeg');
     assert.equal(calls.length, 1);
@@ -241,7 +243,7 @@ test('image port: the gemini adapter asks for image/jpeg only', async () => {
     model: MODELS.gemini,
     fetchImpl: fakeImageProviderFetch({ provider: 'gemini', apiKey: KEYS.gemini, images: [JPEG_B64], calls }, MODELS.gemini),
   });
-  await model({ prompt: 'p', references: [] });
+  await model({ prompt: 'p', references: [], aspect: '4:5' });
   const fmt = JSON.parse(calls[0]?.body ?? '{}').response_format;
   assert.equal(fmt.mime_type, 'image/jpeg');
 });
@@ -263,7 +265,7 @@ test('image fakes: gemini rejects image/png output (the live API does too), unkn
   const ok = {
     model: MODELS.gemini,
     input: [{ type: 'text', text: 'p' }],
-    response_format: { type: 'image', mime_type: 'image/jpeg', aspect_ratio: '2:3', image_size: '1K' },
+    response_format: { type: 'image', mime_type: 'image/jpeg', aspect_ratio: '4:5', image_size: '1K' },
   };
   assert.equal(await rawImageCall('gemini', url, ok), 200);
   assert.equal(
@@ -287,13 +289,13 @@ test('image fakes: gemini rejects image/png output (the live API does too), unkn
 test('image fakes: openai rejects images on generations, bad size and a non-image data URL', async () => {
   const gen = 'https://api.openai.com/v1/images/generations';
   const edits = 'https://api.openai.com/v1/images/edits';
-  const ok = { model: MODELS.openai, prompt: 'p', size: '1024x1536', quality: 'medium', output_format: 'png', n: 1 };
+  const ok = { model: MODELS.openai, prompt: 'p', size: '1024x1280', quality: 'medium', output_format: 'png', n: 1 };
   assert.equal(await rawImageCall('openai', gen, ok), 200);
   assert.equal(await rawImageCall('openai', gen, { ...ok, images: [{ image_url: 'data:image/png;base64,AAAA' }] }), 400);
   assert.equal(await rawImageCall('openai', edits, { ...ok, images: [{ image_url: 'data:image/png;base64,AAAA' }] }), 200);
   assert.equal(await rawImageCall('openai', edits, { ...ok }), 400);
   assert.equal(await rawImageCall('openai', edits, { ...ok, images: [{ image_url: 'https://x/y.png' }] }), 400);
-  assert.equal(await rawImageCall('openai', gen, { ...ok, size: '2000x2000' }), 400);
+  assert.equal(await rawImageCall('openai', gen, { ...ok, size: '1000x1250' }), 400);
   assert.equal(await rawImageCall('openai', gen, ok, KEYS.gemini), 401);
 });
 
@@ -304,7 +306,7 @@ test('image fakes: xai rejects url edits without images, bad resolution and a wr
     model: MODELS.xai,
     prompt: 'p',
     n: 1,
-    aspect_ratio: '2:3',
+    aspect_ratio: '3:4',
     resolution: '1k',
     quality: 'medium',
     response_format: 'b64_json',
@@ -328,7 +330,7 @@ test('image port: xai url fallback fetches the returned image URL', async () => 
       MODELS.xai,
     ),
   });
-  const out = await model({ prompt: 'p', references: [] });
+  const out = await model({ prompt: 'p', references: [], aspect: '4:5' });
   assert.equal(out.mime_type, 'image/png');
   assert.equal(calls.length, 2);
 });
@@ -341,7 +343,7 @@ test('image port: a wrong key is key_rejected on every provider', async () => {
       model: MODELS[provider],
       fetchImpl: fakeImageProviderFetch({ provider, apiKey: KEYS[provider], images: [JPEG_B64], calls: [] }, MODELS[provider]),
     });
-    await assert.rejects(model({ prompt: 'p', references: [] }), { code: 'key_rejected' });
+    await assert.rejects(model({ prompt: 'p', references: [], aspect: '4:5' }), { code: 'key_rejected' });
   }
 });
 
@@ -477,7 +479,7 @@ test('image job: a full request returns a PNG, stage image, and picture+compose 
     assert.deepEqual(imageDims(png), { width: job.result.width, height: job.result.height });
     // The reference images went to the provider; the key did not go to the logs.
     const wire = JSON.parse(h.calls[0]?.body ?? '{}');
-    assert.ok(Array.isArray(wire.images) && wire.images.length === 2, JSON.stringify(wire).slice(0, 200));
+    assert.ok(Array.isArray(wire.images) && wire.images.length === 1, JSON.stringify(wire).slice(0, 200));
     const nodes = h.logs.map((l) => JSON.parse(l)).filter((l) => l.node).map((l) => `${l.event}:${l.node}`);
     for (const want of ['node_start:picture', 'node_end:picture', 'node_start:compose', 'node_end:compose']) {
       assert.ok(nodes.includes(want), `missing ${want} in ${nodes.join(',')}`);
@@ -501,7 +503,7 @@ test('image job: text_mode model sends no logo to the model; code still places i
     assert.equal(wire.images.length, 1, 'only the photo is a reference');
     assert.ok(wire.images[0].image_url.includes(TEST_PICTURE_B64));
     assert.ok(!JSON.stringify(wire).includes(TEST_LOGO.toString('base64')), 'logo bytes reached the model');
-    assert.ok(!/logo/i.test(wire.prompt), 'prompt has a logo instruction');
+    assert.ok(!/logo (top|placed|in the)/i.test(wire.prompt), 'prompt has a logo instruction');
     const png = Buffer.from(job.result.png, 'base64');
     const picture = { data: TEST_PICTURE, mime_type: 'image/png' as const };
     const withLogo = renderPoster({ picture, copy: TEST_DRAFT, logo: { data: TEST_LOGO, mime_type: 'image/png' }, text_mode: 'model', format: FMT });
@@ -559,6 +561,240 @@ test('image job: no session is 401; a crossed key header is invalid_request', as
     assert.equal(crossed.status, 400);
     assert.equal(((await crossed.json()) as any).error.code, 'invalid_request');
     assert.equal(h.calls.length, 0);
+  } finally {
+    await h.close();
+  }
+});
+
+// --- image zone: photographic prompt, roles, aspect, prompt version -------
+
+const PHOTO_B = Buffer.from(
+  new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="#a08040"/></svg>')
+    .render()
+    .asPng(),
+);
+const asset = (data: Buffer) => ({ mime_type: 'image/png', data: data.toString('base64') });
+const LOGO_B64 = TEST_LOGO.toString('base64');
+
+const previousOf = (result: any, over: Record<string, unknown> = {}) => ({
+  picture: result.picture,
+  copy: TEST_DRAFT,
+  approved_hash: approvedCopyHash(TEST_DRAFT),
+  format: result.format,
+  layout: result.layout,
+  text_mode: 'compose',
+  comment: null,
+  parent: null,
+  ...over,
+});
+
+// The prompt text and the base64 image inputs of one provider call.
+function wireOf(provider: Provider, call: FakeImageCall): { prompt: string; images: string[] } {
+  const body = JSON.parse(call.body);
+  if (provider === 'gemini') {
+    return {
+      prompt: body.input.find((i: any) => i.type === 'text').text,
+      images: body.input.filter((i: any) => i.type === 'image').map((i: any) => i.data),
+    };
+  }
+  const urls: string[] = (body.images ?? []).map((i: any) => i.image_url ?? i.url);
+  return { prompt: body.prompt, images: urls.map((u) => u.slice(u.indexOf(',') + 1)) };
+}
+
+const BANNED = /\b(flat|minimal|vector|illustration|cartoon)/i;
+
+test('picture prompts: no style word asks for an illustration, over every mode, kind and format', () => {
+  const request = parseImageJobRequest(jobBody({ provider: 'openai' }));
+  assert.ok(request);
+  for (const format of Object.values(FORMATS)) {
+    for (const textMode of ['compose', 'model'] as const) {
+      for (const comment of [undefined, 'make the light warmer']) {
+        for (const photoCount of [0, 1, 3]) {
+          const prompt = buildImagePrompt({
+            request,
+            format,
+            textMode,
+            hasPrevious: comment !== undefined,
+            photoCount,
+            ...(comment === undefined ? {} : { comment }),
+          });
+          assert.ok(!BANNED.test(prompt), `${format.id} ${textMode} ${comment} ${photoCount}: ${BANNED.exec(prompt)?.[0]}`);
+          assert.ok(prompt.includes(`${format.picture.aspect}`), 'prompt states the aspect');
+          assert.ok(prompt.includes('editorial product photography, natural texture, no over-retouched stock-photo look'));
+          assert.match(prompt, /No (text, letters, numbers, )?logos or watermarks/);
+        }
+      }
+    }
+  }
+  // Negative control: the check fails on a seeded word.
+  assert.ok(BANNED.test('Style: minimal flat-design marketing poster'));
+  assert.ok(!BANNED.test('Photographic, editorial product photography'));
+});
+
+test('picture prompts: the text area comes from the format data', () => {
+  const request = parseImageJobRequest(jobBody());
+  assert.ok(request);
+  for (const format of Object.values(FORMATS)) {
+    const prompt = buildImagePrompt({ request, format, textMode: 'compose', hasPrevious: false, photoCount: 0 });
+    assert.ok(prompt.includes(`${format.picture.text_area} ${Math.round(format.text_zone * 100)} percent of the frame`), prompt);
+  }
+});
+
+test('picture prompts: a revision names one change and keeps the rest', () => {
+  const request = parseImageJobRequest(jobBody());
+  assert.ok(request);
+  const prompt = buildImagePrompt({ request, format: FMT, textMode: 'compose', hasPrevious: true, photoCount: 1, comment: 'make the light warmer' });
+  assert.ok(prompt.startsWith('Change only this: make the light warmer'));
+  assert.ok(prompt.includes('Keep the subject, product, framing and empty text area.'));
+  assert.ok(prompt.includes('Input image 1 is the previous picture.'));
+  assert.ok(prompt.includes('Input image 2 is product photo 1 of 1.'));
+});
+
+const PROVIDER_KINDS = ['fresh-compose', 'fresh-model', 'revise-compose', 'revise-model', 'recompose'] as const;
+
+for (const provider of PROVIDERS) {
+  test(`image job ${provider}: the logo bytes never reach the provider in any mode or job kind`, async () => {
+    const h = await startImageService();
+    try {
+      const logo = asset(TEST_LOGO);
+      const photos = [asset(PHOTO_B)];
+      const first = await postImage(h, jobBody({ provider, logo, photos }), provider);
+      const job1 = await pollImage(h, first.body.job_id);
+      assert.equal(job1.status, 'done');
+      for (const kind of PROVIDER_KINDS) {
+        const before = h.calls.length;
+        const model = kind.endsWith('model');
+        const body: Record<string, unknown> = { provider, logo, photos, ...(model ? { text_mode: 'model' } : {}) };
+        if (kind.startsWith('revise')) {
+          Object.assign(body, { previous: previousOf(job1.result, { text_mode: model ? 'model' : 'compose' }), comment: 'make the light warmer' });
+        } else if (kind === 'recompose') {
+          Object.assign(body, { previous: previousOf(job1.result) });
+        }
+        const res = await postImage(h, jobBody(body), provider);
+        assert.equal(res.status, 202, kind);
+        const job = await pollImage(h, res.body.job_id);
+        assert.equal(job.status, 'done', kind);
+        assert.equal(h.calls.length - before, kind === 'recompose' ? 0 : 1, `${kind} call count`);
+      }
+      assert.ok(h.calls.length >= 5);
+      for (const call of h.calls) assertNoLeak(call.body, [LOGO_B64], `${provider} wire`);
+    } finally {
+      await h.close();
+    }
+  });
+}
+
+test('logo leak check negative control: a logo sent as a photo is caught on the wire', async () => {
+  const h = await startImageService();
+  try {
+    const res = await postImage(h, jobBody({ provider: 'openai', photos: [asset(TEST_LOGO)] }), 'openai');
+    const job = await pollImage(h, res.body.job_id);
+    assert.equal(job.status, 'done');
+    assert.throws(() => assertNoLeak(h.calls[0]?.body ?? '', [LOGO_B64], 'seeded wire'), /seeded wire holds/);
+  } finally {
+    await h.close();
+  }
+});
+
+for (const provider of PROVIDERS) {
+  test(`image job ${provider}: each product photo is an image input, in order, with its role line`, async () => {
+    const h = await startImageService();
+    try {
+      const photos = [asset(PHOTO_B), asset(TEST_PICTURE)];
+      const first = await postImage(h, jobBody({ provider, photos }), provider);
+      const job1 = await pollImage(h, first.body.job_id);
+      const fresh = wireOf(provider, h.calls[0] as FakeImageCall);
+      assert.deepEqual(fresh.images, photos.map((p) => p.data));
+      assert.ok(fresh.prompt.includes('Input image 1 is product photo 1 of 2. It is the only source of the product\'s shape, colour, portion and arrangement.'));
+      assert.ok(fresh.prompt.includes('Input image 2 is product photo 2 of 2.'));
+
+      const rev = await postImage(h, jobBody({ provider, photos, previous: previousOf(job1.result), comment: 'warmer light' }), provider);
+      await pollImage(h, rev.body.job_id);
+      const edit = wireOf(provider, h.calls[1] as FakeImageCall);
+      assert.deepEqual(edit.images, [job1.result.picture.data, ...photos.map((p) => p.data)]);
+      assert.ok(edit.prompt.includes('Input image 1 is the previous picture.'));
+      assert.ok(edit.prompt.includes('Input image 2 is product photo 1 of 2.'));
+      assert.ok(edit.prompt.includes('Input image 3 is product photo 2 of 2.'));
+      assert.ok(edit.prompt.startsWith('Change only this: warmer light'));
+    } finally {
+      await h.close();
+    }
+  });
+}
+
+// What each provider's request must carry for each format. OpenAI takes a
+// pixel size; xAI has no 4:5, so it gets 3:4; the prompt states the ratio.
+const EXPECTED_ASPECT: Record<Provider, Record<string, string>> = {
+  gemini: { '4:5': '4:5', '9:16': '9:16' },
+  openai: { '4:5': '1024x1280', '9:16': '1152x2048' },
+  xai: { '4:5': '3:4', '9:16': '9:16' },
+};
+
+function requestedAspect(provider: Provider, call: FakeImageCall): string {
+  const body = JSON.parse(call.body);
+  return provider === 'gemini' ? body.response_format.aspect_ratio : provider === 'openai' ? body.size : body.aspect_ratio;
+}
+
+for (const provider of PROVIDERS) {
+  test(`image job ${provider}: the request asks for the format's ratio and the prompt states it`, async () => {
+    const h = await startImageService();
+    try {
+      for (const format of Object.values(FORMATS)) {
+        const res = await postImage(h, jobBody({ provider, format: format.id }), provider);
+        const job = await pollImage(h, res.body.job_id);
+        assert.equal(job.status, 'done');
+        const call = h.calls[h.calls.length - 1] as FakeImageCall;
+        assert.equal(requestedAspect(provider, call), EXPECTED_ASPECT[provider][format.picture.aspect], `${provider} ${format.id}`);
+        assert.ok(wireOf(provider, call).prompt.includes(`one ${format.picture.aspect} photograph`));
+        assert.ok(!wireOf(provider, call).prompt.includes('2:3'));
+      }
+      assert.equal(h.calls.length, Object.keys(FORMATS).length);
+    } finally {
+      await h.close();
+    }
+  });
+}
+
+test('image fakes: a missing or wrong aspect is rejected where the real API takes one', async () => {
+  const gem = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+  const gemOk = { model: MODELS.gemini, input: [{ type: 'text', text: 'p' }], response_format: { type: 'image', mime_type: 'image/jpeg', aspect_ratio: '4:5', image_size: '1K' } };
+  assert.equal(await rawImageCall('gemini', gem, gemOk), 200);
+  const { aspect_ratio: _a, ...noAspect } = gemOk.response_format;
+  assert.equal(await rawImageCall('gemini', gem, { ...gemOk, response_format: noAspect }), 400);
+  assert.equal(await rawImageCall('gemini', gem, { ...gemOk, response_format: { ...gemOk.response_format, aspect_ratio: '7:5' } }), 400);
+
+  const oai = 'https://api.openai.com/v1/images/generations';
+  const oaiOk = { model: MODELS.openai, prompt: 'p', size: '1024x1280', quality: 'medium', output_format: 'png', n: 1 };
+  assert.equal(await rawImageCall('openai', oai, oaiOk), 200);
+  const { size: _s, ...noSize } = oaiOk;
+  assert.equal(await rawImageCall('openai', oai, noSize), 400);
+  assert.equal(await rawImageCall('openai', oai, { ...oaiOk, size: '1000x1250' }), 400);
+
+  const xai = 'https://api.x.ai/v1/images/generations';
+  const xaiOk = { model: MODELS.xai, prompt: 'p', n: 1, aspect_ratio: '3:4', resolution: '1k', quality: 'medium', response_format: 'b64_json' };
+  assert.equal(await rawImageCall('xai', xai, xaiOk), 200);
+  const { aspect_ratio: _x, ...noXai } = xaiOk;
+  assert.equal(await rawImageCall('xai', xai, noXai), 400);
+  assert.equal(await rawImageCall('xai', xai, { ...xaiOk, aspect_ratio: '4:5' }), 400);
+});
+
+test('image job: picture_prompt_version rides the result, the next version and the node log', async () => {
+  const h = await startImageService();
+  try {
+    const res = await postImage(h, jobBody({ provider: 'openai' }), 'openai');
+    const job = await pollImage(h, res.body.job_id);
+    const v = job.result.picture_prompt_version;
+    assert.equal(v.id, PICTURE_PROMPT_VERSION.id);
+    assert.match(v.date, /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(v.lessons.endsWith('research-image-prompt-lessons.md'));
+    const logged = h.logs.map((l) => JSON.parse(l)).filter((l) => l.event === 'node_start' && l.node === 'picture');
+    assert.deepEqual(logged.map((l) => l.picture_prompt_version), [PICTURE_PROMPT_VERSION.id]);
+    // The page sends the record back; the recompose keeps it, a picture revision stamps the current one.
+    const previous = previousOf(job.result, { picture_prompt_version: v });
+    const re = await postImage(h, jobBody({ provider: 'openai', previous }), 'openai');
+    assert.deepEqual((await pollImage(h, re.body.job_id)).result.picture_prompt_version, v);
+    const rev = await postImage(h, jobBody({ provider: 'openai', previous, comment: 'warmer light' }), 'openai');
+    assert.deepEqual((await pollImage(h, rev.body.job_id)).result.picture_prompt_version, { ...PICTURE_PROMPT_VERSION });
   } finally {
     await h.close();
   }
