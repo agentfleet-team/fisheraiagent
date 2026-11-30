@@ -8,7 +8,7 @@ import { isCjkBrief } from './guide/expert.js';
 import { applyAnswers, applyReplacements, parseComment } from './comment.js';
 import { COPY_PROMPT_VERSION, FRAME_OF } from './copyprompt.js';
 import { isOpenField, isReviseRequest, type Assumptions, type CopyDraft, type CopyResult, type CopyVersion, type CopyJobRequest, type CopyRequest, type Provider, type Purpose, type Question, type ReviseRequest, type Stage } from './contract.js';
-import { errorView, PosterError, posterCodeOf, type PosterErrorCode, type PosterErrorView } from './errors.js';
+import { errorView, faultOf, PosterError, posterCodeOf, type PosterErrorCode, type PosterErrorView } from './errors.js';
 import { logLine, type PosterLogFields, type PosterLogSink, type PosterNode } from './log.js';
 import type { CopyModel } from './models.js';
 import { brandSourceText, buildDraftPrompt, buildRepairPrompt, buildRevisePrompt, buildReviseRepairPrompt, SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE } from './prompt.js';
@@ -174,7 +174,8 @@ async function timed<T>(ctx: NodeLogContext, fields: PosterLogFields, run: () =>
     logLine(ctx.sink, 'node_end', { ...fields, ms: ctx.now() - t0 });
     return out;
   } catch (err) {
-    logLine(ctx.sink, 'node_fail', { ...fields, code: posterCodeOf(err), ms: ctx.now() - t0 });
+    const reason = faultOf(err);
+    logLine(ctx.sink, 'node_fail', { ...fields, code: posterCodeOf(err), ...(reason === undefined ? {} : { reason }), ms: ctx.now() - t0 });
     throw err;
   }
 }
@@ -201,7 +202,8 @@ interface Pipeline {
 }
 
 type Judge = (headlines: readonly string[]) => Promise<number[]>;
-type Scorer = (input: ScoreInput) => Promise<VersionScore[]>;
+// undefined: the scorer reply was unreadable twice, so the facts were not checked by the model.
+type Scorer = (input: ScoreInput) => Promise<VersionScore[] | undefined>;
 
 // The model node and the check node: one model call, then up to
 // MAX_REPAIR_CALLS repair calls that name the failed checks. Every model
@@ -209,7 +211,7 @@ type Scorer = (input: ScoreInput) => Promise<VersionScore[]>;
 // logs node_start then node_end, or node_fail with the fixed code that
 // ends the job.
 // `literal` marks a revision made of the member's own text only: the job makes no model call at all, so its reply lines stay in the guide's language.
-type Made = { versions: CopyVersion[]; assumptions: Assumptions; questions: Question[]; strategies: InternalStrategy[]; brief?: FrozenBrief | undefined; literal?: true };
+type Made = { unchecked?: true; versions: CopyVersion[]; assumptions: Assumptions; questions: Question[]; strategies: InternalStrategy[]; brief?: FrozenBrief | undefined; literal?: true };
 
 async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogContext): Promise<Made> {
   const call = (attempt: number, prompt: string): Promise<string> => {
@@ -218,14 +220,30 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
   };
   let output = await call(0, pipeline.firstPrompt);
   // The first candidate that passed every shape and fact check and carries only hints.
-  let standing: { candidate: CheckPass; problems: readonly string[] } | undefined;
+  let standing: { candidate: CheckPass; problems: readonly string[]; unchecked: boolean } | undefined;
   for (let attempt = 0; ; attempt += 1) {
     const fields: PosterLogFields = { node: 'check', job_id: ctx.job_id, provider: ctx.provider, attempt };
     logLine(ctx.sink, 'node_start', fields);
     ctx.step('checking');
     const checkStart = ctx.now();
     const judge: Judge = (headlines) => timed(ctx, { node: 'judge', job_id: ctx.job_id, provider: ctx.provider, attempt }, () => judgeHeadlines(model, headlines));
-    const score: Scorer = (input) => timed(ctx, { node: 'score', job_id: ctx.job_id, provider: ctx.provider, attempt }, () => scoreVersions(model, input));
+    let unchecked = false;
+    // An unreadable scorer reply is retried once with the same input; a second
+    // unreadable reply leaves the facts unchecked instead of failing the job.
+    // Any other failure (timeout, key, quota) still ends the job.
+    const score: Scorer = async (input) => {
+      for (let tries = 0; ; tries += 1) {
+        try {
+          return await timed(ctx, { node: 'score', job_id: ctx.job_id, provider: ctx.provider, attempt }, () => scoreVersions(model, input));
+        } catch (err) {
+          if (faultOf(err) === undefined) throw err;
+          if (tries >= 1) {
+            unchecked = true;
+            return undefined;
+          }
+        }
+      }
+    };
     let checked: CheckResult;
     try {
       checked = await pipeline.check(output, judge, score);
@@ -237,28 +255,28 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     // candidate stands with its hints, and the log counts the problems left. An unsupported claim is the one
     // failure that withholds: the candidate stands without those versions, and
     // a draft with none left fails as an invented fact.
-    const stand = (c: CheckPass, problems: readonly string[]): Made => {
+    const stand = (c: CheckPass, problems: readonly string[], wasUnchecked: boolean): Made => {
       const kept = c.versions.map((v, i) => ({ v, i })).filter(({ i }) => !c.unsupported.includes(i));
       if (kept.length === 0) {
         logLine(ctx.sink, 'node_fail', { ...fields, code: 'invented_fact', ms: ctx.now() - checkStart });
         throw new PosterError('invented_fact');
       }
       logLine(ctx.sink, 'node_end', { ...fields, mismatches: problems.length, ms: ctx.now() - checkStart });
-      return { versions: kept.map(({ v }) => v), assumptions: c.assumptions, questions: c.questions, strategies: kept.flatMap(({ i }) => c.strategies[i] ?? []), brief: c.brief };
+      return { ...(wasUnchecked ? { unchecked: true } : {}), versions: kept.map(({ v }) => v), assumptions: c.assumptions, questions: c.questions, strategies: kept.flatMap(({ i }) => c.strategies[i] ?? []), brief: c.brief };
     };
     // A shape-valid, grounded draft with only hints ships after one writer call.
-    if (!checked.ok && checked.kind === 'advisory') return stand(checked.candidate, checked.problems);
+    if (!checked.ok && checked.kind === 'advisory') return stand(checked.candidate, checked.problems, unchecked);
     if (!checked.ok && checked.kind === 'unsupported') {
-      if (attempt >= MAX_REPAIR_CALLS) return stand(checked.candidate, checked.problems);
-      standing = { candidate: checked.candidate, problems: checked.problems };
+      if (attempt >= MAX_REPAIR_CALLS) return stand(checked.candidate, checked.problems, unchecked);
+      standing = { candidate: checked.candidate, problems: checked.problems, unchecked };
     }
     if (checked.ok) {
       logLine(ctx.sink, 'node_end', { ...fields, ms: ctx.now() - checkStart });
-      return { versions: checked.versions, assumptions: checked.assumptions, questions: checked.questions, strategies: checked.strategies, brief: checked.brief };
+      return { ...(unchecked ? { unchecked: true } : {}), versions: checked.versions, assumptions: checked.assumptions, questions: checked.questions, strategies: checked.strategies, brief: checked.brief };
     }
     if (attempt >= MAX_REPAIR_CALLS) {
       // The repair is optional: a grounded, shape-valid first candidate stands with its hints.
-      if (standing !== undefined) return stand(standing.candidate, standing.problems);
+      if (standing !== undefined) return stand(standing.candidate, standing.problems, standing.unchecked);
       const code: PosterErrorCode = checked.kind === 'invented' ? 'invented_fact' : 'bad_model_output';
       logLine(ctx.sink, 'node_fail', { ...fields, code, ms: ctx.now() - checkStart });
       throw new PosterError(code);
@@ -269,7 +287,7 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
       output = await call(attempt + 1, pipeline.repairPrompt(output, checked.problems));
     } catch (err) {
       if (standing === undefined) throw err;
-      return stand(standing.candidate, standing.problems);
+      return stand(standing.candidate, standing.problems, standing.unchecked);
     }
   }
 }
@@ -466,6 +484,11 @@ function rebuild(g: GuideLines, lines: readonly string[]): GuideLines {
 // lines translated by one call, and none of them when the call fails. Keys
 // follow the output template: the versions, then the notes block, then the
 // adjust title.
+// The one plain line a member reads when the scorer could not be read twice.
+// The English line is translated with the other lines of a non-CJK brief.
+const UNCHECKED_LINE_EN = 'Some facts could not be checked automatically; please confirm prices, dates and claims.';
+const UNCHECKED_LINE_CJK = '部分事實無法自動查核，請自行確認價格、日期與宣稱是否正確。';
+
 async function resultOf(made: Made, request: CopyJobRequest, model: CopyModel, ctx: NodeLogContext): Promise<CopyResult> {
   const cjk = isCjkBrief(request.brief);
   const revising = isReviseRequest(request);
@@ -500,6 +523,14 @@ async function resultOf(made: Made, request: CopyJobRequest, model: CopyModel, c
     if (blocks.notes.length > 0) guide.notesTitle = NOTES_TITLE;
     guide.suggestions = blocks.suggestions('{{cta}}');
     if (guide.suggestions.length > 0) guide.adjustTitle = SUGGESTIONS_TITLE;
+  }
+  if (made.unchecked === true) {
+    const line = cjk ? UNCHECKED_LINE_CJK : UNCHECKED_LINE_EN;
+    if (revising) guide.scope = guide.scope === undefined ? line : `${guide.scope} ${line}`;
+    else {
+      guide.notes = [...guide.notes, line];
+      guide.notesTitle ??= NOTES_TITLE;
+    }
   }
   let lines: GuideLines | undefined = guide;
   if (!cjk && made.literal === true) lines = englishLiteralLines(made.assumptions, changedFields(made, request));

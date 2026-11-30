@@ -562,27 +562,6 @@ test('job: every version unsupported after the repair fails the job as an invent
   assert.equal(r.view?.error?.code, 'invented_fact');
 });
 
-test('job: an unreadable scorer reply fails closed; it is never read as supported', async () => {
-  const calls: FakeCall[] = [];
-  const store = new CopyJobStore({
-    logSink: () => undefined,
-    modelFactory: () => async (req) => {
-      calls.push({ provider: 'gemini', url: '', headers: {}, body: req.system });
-      return req.system === SCORE_SYSTEM_PROMPT ? 'maybe fine' : cjkDraft();
-    },
-  });
-  const out = store.submit('m', { brief: CJK_BRIEF, brand_text: '', provider: 'gemini', purpose: 'conversion' }, KEY);
-  assert.equal(out.kind, 'accepted');
-  if (out.kind !== 'accepted') throw new Error('not accepted');
-  let view: CopyJobView | undefined;
-  for (let i = 0; i < 400 && view?.status !== 'done' && view?.status !== 'failed'; i += 1) {
-    await new Promise((r) => setTimeout(r, 5));
-    view = store.get('m', out.jobId);
-  }
-  assert.equal(view?.status, 'failed');
-  assert.equal(view?.error?.code, 'bad_model_output');
-});
-
 test('job: a pack term the member did not write is refused for a tenant that selected the pack; the same term the member wrote passes', async () => {
   const claimed = (i: number, v: Record<string, unknown>): Record<string, unknown> => (i === 0 ? { ...v, headline: '限量冬季茶罐上市' } : v);
   const refused = await run([cjkDraft(claimed), cjkDraft(claimed)], { profile: TW_FOOD });

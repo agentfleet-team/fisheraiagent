@@ -38,6 +38,8 @@ export interface FakeProviderOptions {
   // version count and the prompt and returns one score object per version. The
   // default is a scorer that passes every row and finds every claim supported.
   score?: (count: number, prompt: string) => unknown[];
+  // Replaces the whole text of the nth scorer reply (0-based, counted per fake) when it returns a string.
+  scoreText?: (call: number) => string | undefined;
   scoreCalls?: FakeCall[];
   // The translation call for the guide lines of a brief in another language
   // (its own system prompt) gets the numbered lines and returns one string per
@@ -174,6 +176,7 @@ function leadsOf(text: string): number[] {
 
 export function fakeProviderFetch(options: FakeProviderOptions, model: string): typeof fetch {
   let n = 0;
+  let scoreN = 0;
   let lastWriter = '';
   return async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
@@ -227,7 +230,8 @@ export function fakeProviderFetch(options: FakeProviderOptions, model: string): 
       const prompt = userOf(options.provider, body);
       const count = [...prompt.matchAll(/^<version index="\d+">$/gm)].length;
       const purpose = (/^purpose: (\w+)$/m.exec(prompt)?.[1] ?? 'conversion') as Purpose;
-      text = JSON.stringify({ scores: options.score?.(count, prompt) ?? Array.from({ length: count }, () => passingScore({ purpose })) });
+      text = options.scoreText?.(scoreN) ?? JSON.stringify({ scores: options.score?.(count, prompt) ?? Array.from({ length: count }, () => passingScore({ purpose })) });
+      scoreN += 1;
     } else if (localizing) {
       const lines = [...userOf(options.provider, body).matchAll(/^\d+\. (.*)$/gm)].map((m) => m[1] ?? '');
       text = JSON.stringify({ lines: options.localize?.(lines, userOf(options.provider, body)) ?? lines });
