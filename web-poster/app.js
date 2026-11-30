@@ -38,6 +38,8 @@
       copyFailed: 'Copy failed. Select the text and copy it manually.',
       commentLabel: 'Revision comment',
       basedOn: 'based on',
+      strategyLabel: 'Strategy',
+      lifeForces: ['survival and enjoyment of life', 'food and drink', 'freedom from fear and pain', 'romance', 'comfortable living', 'being superior or winning', 'care for loved ones', 'social approval'],
       revise: 'Revise',
       revising: 'Revising the draft…',
       approve: 'Approve this version',
@@ -127,6 +129,8 @@
       copyFailed: '複製失敗，請選取文字後手動複製。',
       commentLabel: '修改意見',
       basedOn: '基於',
+      strategyLabel: '策略',
+      lifeForces: ['生存與享受生活', '飲食', '免於恐懼與痛苦', '愛情', '舒適的生活', '優越或獲勝', '關愛親人', '社會認同'],
       revise: '修改',
       revising: '正在修改草稿……',
       approve: '定稿此版本',
@@ -498,6 +502,7 @@
       selected = versions.length - 1;
       renderVersions();
       renderDraft(versions[selected].draft);
+      renderStrategy(versions[selected].strategy);
     }
     imageVersions = loadImageVersions();
     adopted = loadAdopted();
@@ -597,6 +602,7 @@
     selected = i;
     renderVersions();
     renderDraft(versions[i].draft);
+    renderStrategy(versions[i].strategy);
   }
 
   function renderDraft(d) {
@@ -614,12 +620,31 @@
     resultBox.hidden = false;
   }
 
-  function addVersion(draft, comment, from) {
-    versions.push({ draft, comment, from });
+  // One muted line under the version tabs: the framework, the Life Force 8
+  // drivers and the reason. A version made before the strategy field has none.
+  function renderStrategy(s) {
+    const line = $('r-strategy');
+    if (!s || !Array.isArray(s.life_forces)) {
+      line.hidden = true;
+      line.textContent = '';
+      return;
+    }
+    const names = s.life_forces.map((n) => t('lifeForces')[n - 1]).filter(Boolean).join(', ');
+    line.textContent = `${t('strategyLabel')}: ${s.framework} · ${names} — ${s.rationale}`;
+    line.hidden = false;
+  }
+
+  // The job result holds the five copy fields plus strategy and prompt_version.
+  // The copy fields stay the version's draft (approval and image jobs take
+  // those only); the strategy is kept beside them.
+  function addVersion(result, comment, from) {
+    const { strategy = null, prompt_version = null, ...draft } = result;
+    versions.push({ draft, strategy, prompt_version, comment, from });
     selected = versions.length - 1;
     saveVersions();
     renderVersions();
     renderDraft(draft);
+    renderStrategy(strategy);
   }
 
   // Copy job ---------------------------------------------------------
@@ -705,12 +730,13 @@
     if (!auth) return;
     const brief = briefInput.value.trim();
     const previous = versions[selected].draft;
+    const strategy = versions[selected].strategy;
     const from = selected + 1;
     setBusy(true);
     showStatus(t('queued'));
     try {
       const job = await submitJob(
-        { brief, brand_text: brandText(), provider: auth.provider, previous, comment },
+        { brief, brand_text: brandText(), provider: auth.provider, previous, ...(strategy ? { strategy } : {}), comment },
         auth,
       );
       if (job.status === 'done' && job.result) {
@@ -858,7 +884,6 @@
     text_mode: v.text_mode,
     comment: v.comment,
     parent: v.parent,
-    ...(v.picture_prompt_version ? { picture_prompt_version: v.picture_prompt_version } : {}),
   });
 
   const EDIT_FIELDS = ['e-headline', 'e-sub', 'e-points', 'e-body', 'e-cta'];
@@ -939,7 +964,6 @@
       approved_hash: meta.approved_hash,
       format: result.format,
       layout: result.layout,
-      picture_prompt_version: result.picture_prompt_version,
       text_mode: meta.text_mode,
       comment: meta.comment,
       parent: meta.parent,
