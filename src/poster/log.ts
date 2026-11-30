@@ -29,6 +29,8 @@ export interface PosterLogFields {
   purpose?: string;
   frames?: string;
   picture_prompt_version?: string;
+  // The check rule whose failure sent the repair call (a fixed id only).
+  trigger?: string;
   // The count of listed mismatches a check node found (a number only).
   mismatches?: number;
   // How many failed-row reasons the scorer wrote (a number only); the text is never logged.
@@ -63,6 +65,7 @@ export function logLine(sink: PosterLogSink, event: PosterLogEvent, fields: Post
   if (fields.retry !== undefined && Number.isInteger(fields.retry) && fields.retry >= 1 && fields.retry <= 9) safe.retry = fields.retry;
   if (fields.purpose !== undefined && /^(conversion|social|brand)$/.test(fields.purpose)) safe.purpose = fields.purpose;
   if (fields.frames !== undefined && /^[a-z0-9_|,.:-]{1,160}$/.test(fields.frames)) safe.frames = fields.frames;
+  if (fields.trigger !== undefined && /^(unreadable|invented|advisory|unsupported)$/.test(fields.trigger)) safe.trigger = fields.trigger;
   if (fields.mismatches !== undefined && Number.isInteger(fields.mismatches) && fields.mismatches >= 0) safe.mismatches = fields.mismatches;
   if (fields.score_reasons !== undefined && Number.isInteger(fields.score_reasons) && fields.score_reasons >= 0) safe.score_reasons = fields.score_reasons;
   if (fields.ms !== undefined && Number.isInteger(fields.ms) && fields.ms >= 0) safe.ms = fields.ms;

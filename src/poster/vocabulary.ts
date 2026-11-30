@@ -84,7 +84,15 @@ export const LABEL_SOURCE = `(?<![A-Za-z0-9])(?:${LABEL_WORDS.join('|')})\\s*[:�
 
 const termSource = (t: string): string => `${before(t)}${escape(t)}${after(t)}`;
 const ASCII_BOUND = (source: string): string => `(?<![A-Za-z0-9])${source}(?![A-Za-z0-9])`;
-export const INTERNAL_TERM_SOURCE = `${[...INTERNAL_TERMS.map(termSource), ...CODE_PATTERNS.map(ASCII_BOUND)].join('|')}|${LABEL_SOURCE}`;
+
+// A frame's plain-word codes (`codes` on a library row: the audience
+// temperature levels) are refused only written as a code — a bracketed tag
+// like "（warm）" hung on a value. The plain word ("a warm cup") is ordinary
+// copy, so the words never join INTERNAL_TERMS themselves.
+const TAG_CODES = [...new Set(FRAME_LIBRARY.flatMap((f) => f.codes ?? []))];
+const TAGGED_CODE = TAG_CODES.length === 0 ? '' : `[(\\[（【]\\s*(?:${TAG_CODES.map(escape).join('|')})\\s*[)\\]）】]`;
+
+export const INTERNAL_TERM_SOURCE = `${[...INTERNAL_TERMS.map(termSource), ...CODE_PATTERNS.map(ASCII_BOUND), ...(TAGGED_CODE === '' ? [] : [TAGGED_CODE])].join('|')}|${LABEL_SOURCE}`;
 export const internalTermPattern = (flags = 'iu'): RegExp => new RegExp(INTERNAL_TERM_SOURCE, flags);
 
 // A menu option or a purpose code is internal vocabulary when a member reads it

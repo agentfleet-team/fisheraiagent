@@ -425,15 +425,27 @@ export interface AssumptionsLike {
   platform: { value: string; given: boolean };
 }
 
+// The opener is chosen by the data (#212): the guide's "我先這樣假設" (I
+// assume) opens a line that still holds an assumed value; when the member
+// gave every field the line opens "you told me" instead. zh is the guide's
+// language — a brief in another language gets the line translated; the en
+// head serves the literal revision, which builds its lines in code.
+const TOLD_ME_HEAD: Readonly<Record<MemberLanguage, string>> = { zh: '照你說的', en: 'You told me' };
+const ASSUMED_HEAD_EN = 'I assumed';
+
+export function assumptionsHead(a: AssumptionsLike, language: MemberLanguage): string {
+  if (a.purpose.given && a.audience.given && a.platform.given) return TOLD_ME_HEAD[language];
+  return language === 'zh' ? need(assumptionsPattern.split('：')[0], 'the assumptions line head') : ASSUMED_HEAD_EN;
+}
+
 // "我先這樣假設：目標＝…；對象＝…；平台＝…", each value the member gave marked.
 // A menu value (the purpose, a platform option) shows its member label, never
 // the internal code; the audience and a member's own platform words stay as
 // written.
 export function assumptionsLine(a: AssumptionsLike): string {
-  const head = need(assumptionsPattern.split('：')[0], 'the assumptions line head');
   const part = (label: string | undefined, v: { value: string; given: boolean }, menu = false): string =>
     `${label}＝${menu ? menuLabel(v.value, 'zh') : v.value}${v.given ? givenMark : ''}`;
-  return `${head}：${[part(GOAL_LABEL, a.purpose, true), part(AUDIENCE_LABEL, a.audience), part(PLATFORM_LABEL, a.platform, true)].join('；')}`;
+  return `${assumptionsHead(a, 'zh')}：${[part(GOAL_LABEL, a.purpose, true), part(AUDIENCE_LABEL, a.audience), part(PLATFORM_LABEL, a.platform, true)].join('；')}`;
 }
 
 const scopeRule = lineWith(S216, '- After a revision');
