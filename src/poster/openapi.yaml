@@ -487,6 +487,7 @@ components:
         job_id: { type: string }
         status: { type: string, enum: [queued, running, done, failed] }
         stage: { $ref: '#/components/schemas/Stage' }
+        step: { type: string, enum: [writing, checking, improving, translating], description: 'What a running job is doing now. The page words it in plain language. Absent unless the job is running.' }
         provider: { $ref: '#/components/schemas/Provider' }
         brand_profile_version: { type: integer, minimum: 1, description: 'The brand-profile version the job carried, when it named one.' }
         result: { $ref: '#/components/schemas/CopyResult' }

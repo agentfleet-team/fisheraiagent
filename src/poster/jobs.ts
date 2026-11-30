@@ -14,11 +14,16 @@ import type { CopyModel } from './models.js';
 import { brandSourceText, buildDraftPrompt, buildRepairPrompt, buildRevisePrompt, buildReviseRepairPrompt, SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE } from './prompt.js';
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'failed';
+// The part of a running job: writing the draft, checking it, improving it
+// after a failed check, or putting the notes into the member's language.
+export type CopyStep = 'writing' | 'checking' | 'improving' | 'translating';
 
 export interface CopyJobView {
   job_id: string;
   status: JobStatus;
   stage: Stage;
+  // What a running job is doing now; the page words it in plain language.
+  step?: CopyStep;
   provider: Provider;
   // The brand-profile version the job carried, echoed back (#160).
   brand_profile_version?: number;
@@ -47,6 +52,7 @@ interface JobRecord {
   provider: Provider;
   brandProfileVersion?: number;
   status: JobStatus;
+  step?: CopyStep;
   finishedAt?: number;
   result?: CopyResult;
   error?: PosterErrorView;
@@ -92,6 +98,7 @@ export class CopyJobStore {
       stage: record.status === 'done' ? 'copy' : 'empty',
       provider: record.provider,
     };
+    if (record.status === 'running' && record.step !== undefined) view.step = record.step;
     if (record.brandProfileVersion !== undefined) view.brand_profile_version = record.brandProfileVersion;
     if (record.result !== undefined) view.result = record.result;
     if (record.error !== undefined) view.error = record.error;
@@ -104,7 +111,15 @@ export class CopyJobStore {
     record.status = 'running';
     try {
       const model = this.deps.modelFactory(request.provider, apiKey);
-      const ctx = { job_id: id, provider: request.provider, sink: this.deps.logSink };
+      const ctx: NodeLogContext = {
+        job_id: id,
+        provider: request.provider,
+        sink: this.deps.logSink,
+        now: () => this.now(),
+        step: (step) => {
+          record.step = step;
+        },
+      };
       const made = isReviseRequest(request)
         ? await reviseAndCheck(model, request, ctx)
         : await draftAndCheck(model, request, ctx);
@@ -144,6 +159,34 @@ interface NodeLogContext {
   job_id: string;
   provider: Provider;
   sink: PosterLogSink;
+  // The clock for per-node durations and the setter of the member-visible step.
+  now: () => number;
+  step: (step: CopyStep) => void;
+}
+
+// Runs one model-call node and logs node_start, then node_end or node_fail,
+// each end with the whole milliseconds the node took (never member text).
+async function timed<T>(ctx: NodeLogContext, fields: PosterLogFields, run: () => Promise<T>): Promise<T> {
+  const t0 = ctx.now();
+  logLine(ctx.sink, 'node_start', fields);
+  try {
+    const out = await run();
+    logLine(ctx.sink, 'node_end', { ...fields, ms: ctx.now() - t0 });
+    return out;
+  } catch (err) {
+    logLine(ctx.sink, 'node_fail', { ...fields, code: posterCodeOf(err), ms: ctx.now() - t0 });
+    throw err;
+  }
+}
+
+// Two independent calls run together. Both finish before this returns; if
+// either fails, the first one's error is thrown, so the failure code does not
+// depend on which call answered first.
+async function together<A, B>(a: () => Promise<A>, b: () => Promise<B>): Promise<[A, B]> {
+  const [ra, rb] = await Promise.allSettled([a(), b()]);
+  if (ra.status === 'rejected') throw ra.reason;
+  if (rb.status === 'rejected') throw rb.reason;
+  return [ra.value, rb.value];
 }
 
 interface Pipeline {
@@ -169,17 +212,9 @@ type Scorer = (input: ScoreInput) => Promise<VersionScore[]>;
 type Made = { versions: CopyVersion[]; assumptions: Assumptions; questions: Question[]; strategies: InternalStrategy[]; brief?: FrozenBrief | undefined; literal?: true };
 
 async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogContext): Promise<Made> {
-  const call = async (attempt: number, prompt: string): Promise<string> => {
-    const fields: PosterLogFields = { node: pipeline.node, job_id: ctx.job_id, provider: ctx.provider, attempt };
-    logLine(ctx.sink, 'node_start', fields);
-    try {
-      const out = await model({ system: pipeline.system, prompt });
-      logLine(ctx.sink, 'node_end', fields);
-      return out;
-    } catch (err) {
-      logLine(ctx.sink, 'node_fail', { ...fields, code: posterCodeOf(err) });
-      throw err;
-    }
+  const call = (attempt: number, prompt: string): Promise<string> => {
+    ctx.step(attempt === 0 ? 'writing' : 'improving');
+    return timed(ctx, { node: pipeline.node, job_id: ctx.job_id, provider: ctx.provider, attempt }, () => model({ system: pipeline.system, prompt }));
   };
   let output = await call(0, pipeline.firstPrompt);
   // The first candidate that passed every shape and fact check and carries only hints.
@@ -187,35 +222,15 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
   for (let attempt = 0; ; attempt += 1) {
     const fields: PosterLogFields = { node: 'check', job_id: ctx.job_id, provider: ctx.provider, attempt };
     logLine(ctx.sink, 'node_start', fields);
-    const judge: Judge = async (headlines) => {
-      const jf: PosterLogFields = { node: 'judge', job_id: ctx.job_id, provider: ctx.provider, attempt };
-      logLine(ctx.sink, 'node_start', jf);
-      try {
-        const judged = await judgeHeadlines(model, headlines);
-        logLine(ctx.sink, 'node_end', jf);
-        return judged;
-      } catch (err) {
-        logLine(ctx.sink, 'node_fail', { ...jf, code: posterCodeOf(err) });
-        throw err;
-      }
-    };
-    const score: Scorer = async (input) => {
-      const sf: PosterLogFields = { node: 'score', job_id: ctx.job_id, provider: ctx.provider, attempt };
-      logLine(ctx.sink, 'node_start', sf);
-      try {
-        const scored = await scoreVersions(model, input);
-        logLine(ctx.sink, 'node_end', sf);
-        return scored;
-      } catch (err) {
-        logLine(ctx.sink, 'node_fail', { ...sf, code: posterCodeOf(err) });
-        throw err;
-      }
-    };
+    ctx.step('checking');
+    const checkStart = ctx.now();
+    const judge: Judge = (headlines) => timed(ctx, { node: 'judge', job_id: ctx.job_id, provider: ctx.provider, attempt }, () => judgeHeadlines(model, headlines));
+    const score: Scorer = (input) => timed(ctx, { node: 'score', job_id: ctx.job_id, provider: ctx.provider, attempt }, () => scoreVersions(model, input));
     let checked: CheckResult;
     try {
       checked = await pipeline.check(output, judge, score);
     } catch (err) {
-      logLine(ctx.sink, 'node_fail', { ...fields, code: posterCodeOf(err) });
+      logLine(ctx.sink, 'node_fail', { ...fields, code: posterCodeOf(err), ms: ctx.now() - checkStart });
       throw err;
     }
     // S20 and the quality checks are hints: after the repair call the
@@ -225,29 +240,31 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     const stand = (c: CheckPass, problems: readonly string[]): Made => {
       const kept = c.versions.map((v, i) => ({ v, i })).filter(({ i }) => !c.unsupported.includes(i));
       if (kept.length === 0) {
-        logLine(ctx.sink, 'node_fail', { ...fields, code: 'invented_fact' });
+        logLine(ctx.sink, 'node_fail', { ...fields, code: 'invented_fact', ms: ctx.now() - checkStart });
         throw new PosterError('invented_fact');
       }
-      logLine(ctx.sink, 'node_end', { ...fields, mismatches: problems.length });
+      logLine(ctx.sink, 'node_end', { ...fields, mismatches: problems.length, ms: ctx.now() - checkStart });
       return { versions: kept.map(({ v }) => v), assumptions: c.assumptions, questions: c.questions, strategies: kept.flatMap(({ i }) => c.strategies[i] ?? []), brief: c.brief };
     };
-    if (!checked.ok && (checked.kind === 'advisory' || checked.kind === 'unsupported')) {
+    // A shape-valid, grounded draft with only hints ships after one writer call.
+    if (!checked.ok && checked.kind === 'advisory') return stand(checked.candidate, checked.problems);
+    if (!checked.ok && checked.kind === 'unsupported') {
       if (attempt >= MAX_REPAIR_CALLS) return stand(checked.candidate, checked.problems);
       standing = { candidate: checked.candidate, problems: checked.problems };
     }
     if (checked.ok) {
-      logLine(ctx.sink, 'node_end', fields);
+      logLine(ctx.sink, 'node_end', { ...fields, ms: ctx.now() - checkStart });
       return { versions: checked.versions, assumptions: checked.assumptions, questions: checked.questions, strategies: checked.strategies, brief: checked.brief };
     }
     if (attempt >= MAX_REPAIR_CALLS) {
       // The repair is optional: a grounded, shape-valid first candidate stands with its hints.
       if (standing !== undefined) return stand(standing.candidate, standing.problems);
       const code: PosterErrorCode = checked.kind === 'invented' ? 'invented_fact' : 'bad_model_output';
-      logLine(ctx.sink, 'node_fail', { ...fields, code });
+      logLine(ctx.sink, 'node_fail', { ...fields, code, ms: ctx.now() - checkStart });
       throw new PosterError(code);
     }
     // The check ran and named problems; the repair call is the next attempt.
-    logLine(ctx.sink, 'node_end', fields);
+    logLine(ctx.sink, 'node_end', { ...fields, ms: ctx.now() - checkStart });
     try {
       output = await call(attempt + 1, pipeline.repairPrompt(output, checked.problems));
     } catch (err) {
@@ -267,17 +284,22 @@ function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogConte
       repairPrompt: (output, problems) => buildRepairPrompt(request, output, problems),
       check: async (output, judge, score) => {
         const parsed = parseDraft(output);
-        const headlineDesires = parsed === undefined ? undefined : await judge(parsed.versions.map((v) => v.headline));
-        const scores =
+        // The headline judge and the scorer read the same draft and do not
+        // depend on each other: one wait, not two.
+        const [headlineDesires, scores] =
           parsed === undefined
-            ? undefined
-            : await score({
-                brief: request.brief,
-                brandText: brandSourceText(request),
-                purpose: request.purpose ?? parsed.purpose.value,
-                proposition: parsed.brief.proposition.value,
-                versions: parsed.versions.map((v) => ({ ...v, selling_points: v.selling_points.map(sellingPointText) })),
-              });
+            ? [undefined, undefined]
+            : await together(
+                () => judge(parsed.versions.map((v) => v.headline)),
+                () =>
+                  score({
+                    brief: request.brief,
+                    brandText: brandSourceText(request),
+                    purpose: request.purpose ?? parsed.purpose.value,
+                    proposition: parsed.brief.proposition.value,
+                    versions: parsed.versions.map((v) => ({ ...v, selling_points: v.selling_points.map(sellingPointText) })),
+                  }),
+              );
         return checkDraft(output, {
           brief: request.brief,
           brandText: brandSourceText(request),
@@ -349,23 +371,21 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
         // unless the member's own literal headline replaced it.
         const patch = parseRevision(output);
         const headline = parsed.replacements.headline ?? patch?.changes.headline ?? request.previous.headline;
-        const judged =
-          patch?.life_forces !== undefined && parsed.replacements.headline === undefined
-            ? (await judge([headline]))[0]
-            : undefined;
-        let scored: VersionScore | undefined;
-        if (patch !== undefined) {
-          const { selling_points: points, ...text } = patch.changes;
-          const revised: CopyDraft = { ...request.previous, ...text, ...(points === undefined ? {} : { selling_points: points.map(sellingPointText) }), ...parsed.replacements };
-          scored = (
-            await score({
+        const [judged, scoredAll] = await together(
+          async () => (patch?.life_forces !== undefined && parsed.replacements.headline === undefined ? (await judge([headline]))[0] : undefined),
+          async (): Promise<VersionScore[] | undefined> => {
+            if (patch === undefined) return undefined;
+            const { selling_points: points, ...text } = patch.changes;
+            const revised: CopyDraft = { ...request.previous, ...text, ...(points === undefined ? {} : { selling_points: points.map(sellingPointText) }), ...parsed.replacements };
+            return score({
               brief: request.brief,
               brandText: brandSourceText(request),
               purpose: assumptions.purpose.value,
               versions: [{ ...revised, feeling: patch.feeling ?? request.feeling, angle: patch.angle ?? request.angle }],
-            })
-          )[0];
-        }
+            });
+          },
+        );
+        const scored: VersionScore | undefined = scoredAll?.[0];
         return checkRevision(output, {
           headlineDesire: judged,
           score: scored,
@@ -485,9 +505,11 @@ async function resultOf(made: Made, request: CopyJobRequest, model: CopyModel, c
   if (!cjk && made.literal === true) lines = englishLiteralLines(made.assumptions, changedFields(made, request));
   else if (!cjk) {
     const logged: PosterLogFields = { node: 'localize', job_id: ctx.job_id, provider: ctx.provider };
+    ctx.step('translating');
     logLine(ctx.sink, 'node_start', logged);
+    const t0 = ctx.now();
     const translated = await localizeLines(model, request.brief, flatten(guide));
-    logLine(ctx.sink, translated === undefined ? 'node_fail' : 'node_end', translated === undefined ? { ...logged, code: 'bad_model_output' } : logged);
+    logLine(ctx.sink, translated === undefined ? 'node_fail' : 'node_end', translated === undefined ? { ...logged, code: 'bad_model_output', ms: ctx.now() - t0 } : { ...logged, ms: ctx.now() - t0 });
     lines = translated === undefined ? undefined : rebuild(guide, translated);
   }
   if (lines === undefined) return base;

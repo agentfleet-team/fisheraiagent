@@ -412,23 +412,21 @@ async function runJob(texts: string[], judge: (h: string[]) => number[]) {
   return { view, calls, judgeCalls, lines };
 }
 
-test('S20 job: a lying writer is caught by the judge, repaired once, and the repair prompt names the check', async () => {
+test('S20 job: a lying writer is caught by the judge and the hint ships after one writer call', async () => {
   const lying = draftWith(COMFORT_ROMANCE);
-  const fixed = draftWith({});
-  const r = await runJob([lying, fixed], () => HONEST);
+  const r = await runJob([lying, draftWith({})], () => HONEST);
   assert.equal(r.view?.status, 'done');
-  assert.equal(r.calls.length, 2, 'one repair call');
-  assert.equal(r.judgeCalls.length, 2, 'the judge ran on each attempt');
-  assert.match(r.calls[1]?.body ?? '', /expresses a different desire/);
+  assert.equal(r.calls.length, 1, 'no repair call for a hint');
+  assert.equal(r.judgeCalls.length, 1, 'the judge ran once');
   for (const c of r.judgeCalls) assert.doesNotMatch(c.body, /life_forces|headline_leads/, 'the judge saw no writer tag');
   assert.ok(r.lines.some((l) => l.includes('"node":"judge"')));
 });
 
-test('S20 job: a hint, not a gate: a repair that still misreads ships the candidate and logs the count', async () => {
+test('S20 job: a hint, not a gate: a misread headline ships the candidate after one writer call and logs the count', async () => {
   const lying = draftWith(COMFORT_ROMANCE);
   const r = await runJob([lying, lying], () => HONEST);
   assert.equal(r.view?.status, 'done');
-  assert.equal(r.calls.length, 2);
+  assert.equal(r.calls.length, 1, 'headline hint skips repair');
   assert.ok(r.lines.some((l) => l.includes('"mismatches":1')), r.lines.join('\n'));
 });
 
