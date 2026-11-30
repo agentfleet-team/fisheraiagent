@@ -651,25 +651,36 @@
   };
   // The record a save writes: the history store plus the working logo and
   // photo references into it. Built and cloned now, written in order.
-  const buildRecord = () => {
-    const logoId = logo ? BV.intern(brandStore, logo) : null;
+  const buildRecord = (store) => {
+    const logoId = logo ? BV.intern(store, logo) : null;
     const photoRefs = photos.map((p) => ({
-      asset: BV.intern(brandStore, p),
+      asset: BV.intern(store, p),
       ...(p.product === undefined ? {} : { product: p.product }),
       ...(p.description === undefined ? {} : { description: p.description }),
     }));
-    BV.prune(brandStore, [...(logoId ? [logoId] : []), ...photoRefs.map((r) => r.asset)]);
-    return structuredClone({ store: brandStore, logo: logoId ? { asset: logoId } : null, photos: photoRefs });
+    BV.prune(store, [...(logoId ? [logoId] : []), ...photoRefs.map((r) => r.asset)]);
+    return structuredClone({ store, logo: logoId ? { asset: logoId } : null, photos: photoRefs });
   };
   let writeChain = Promise.resolve();
-  // Resolves when the record is in IndexedDB; rejects when it is not. One
-  // transaction, so a failure leaves the previous record untouched.
-  const saveProfile = () => {
-    if (!idb) return Promise.reject(new Error('no storage'));
-    const record = buildRecord();
-    const done = writeChain.then(() => idbTx(idb, 'readwrite', (os) => os.put(record, IDB_KEY)));
-    writeChain = done.catch(() => {});
-    return done;
+  // Writes are queued. Each one works on a copy of the committed store and
+  // replaces brandStore only after the IndexedDB transaction completes, so
+  // brandStore is always what storage holds. `change(copy)` edits the copy
+  // and returns the result; returning `false` from `skip(copy)` writes
+  // nothing. Resolves with the result; rejects when the write fails, and
+  // then brandStore is unchanged.
+  const saveProfile = (change, skip) => {
+    const run = writeChain.then(async () => {
+      const next = structuredClone(brandStore);
+      const result = change ? change(next) : undefined;
+      if (skip && skip(next)) return result;
+      if (!idb) throw new Error('no storage');
+      const record = buildRecord(next);
+      await idbTx(idb, 'readwrite', (os) => os.put(record, IDB_KEY));
+      brandStore = next;
+      return result;
+    });
+    writeChain = run.catch(() => {});
+    return run;
   };
   const persistAssets = () => {
     saveProfile().catch(storageFailed);
@@ -767,18 +778,24 @@
   // one; returns the version number, or null when nothing was ever saved.
   // The drawer's Save, an import and every job call it, so a job always
   // names a version that exists in the history.
-  // A failed save rolls the version back and returns undefined, so no job
-  // ever names a version that is not in storage.
+  // The commit waits for any pending save and works on the committed store,
+  // so a job never names a version storage does not hold. A failed save
+  // leaves the previous version, shows the error and returns undefined.
   const commitProfile = async () => {
     const wire = brandProfile(true);
-    const before = brandStore.versions.length;
-    const version = BV.commit(brandStore, wire ?? {}, Date.now());
-    if (brandStore.versions.length === before) return version;
+    const now = Date.now();
+    let unchanged = false;
     try {
-      await saveProfile();
-      return version;
+      return await saveProfile(
+        (next) => {
+          const count = next.versions.length;
+          const version = BV.commit(next, wire ?? {}, now);
+          unchanged = next.versions.length === count;
+          return version;
+        },
+        () => unchanged,
+      );
     } catch {
-      brandStore.versions.length = before;
       storageFailed();
       return undefined;
     }

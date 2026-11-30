@@ -835,3 +835,66 @@ test('a remaining mismatch shows as one plain line under the poster and never bl
   await page.screenshot({ path: join(SHOTS, 'poster-check-line.png'), fullPage: true });
   await context.close();
 });
+
+test('failed save followed immediately by Generate never submits an unsaved brand version (agentfleet-team/fisheraiagent#160)', async (t) => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  page.setDefaultTimeout(4000);
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  await page.selectOption('#provider-select', 'openai');
+  await page.fill('#brief-input', 'Poster for the autumn mug launch. Highlight the 350 ml stoneware mug in moss green.');
+  await page.click('#settings-btn');
+  await page.fill('#key-openai', KEY);
+  await page.fill('#brand-input', BRAND);
+  await page.click('#save-settings');
+  await waitText(page, '#know-version', /version 1/);
+  await page.fill('#brand-input', BRAND + '\nSeasonal collection.');
+  setTexts(GOOD);
+  const requests: number[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/v1/copy-jobs')) {
+      requests.push(request.postDataJSON()?.brand_profile_version);
+    }
+  });
+  await page.evaluate(`(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('poster-brand', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const hold = db.transaction('kv', 'readwrite');
+    const store = hold.objectStore('kv');
+    let release = false;
+    document.addEventListener('release-verifier-hold', () => { release = true; }, { once: true });
+    const next = () => store.get('profile').addEventListener('success', () => {
+      if (!release) next();
+    });
+    next();
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function(value, key) {
+      const request = put.call(this, value, key);
+      request.addEventListener('success', () => this.transaction.abort());
+      return request;
+    };
+  })()`);
+  await page.click('#save-settings');
+  await page.click('#close-drawer');
+  await page.click('#submit-btn');
+  await page.evaluate(() => document.dispatchEvent(new Event('release-verifier-hold')));
+  await waitText(page, '#assets-state', /could not save/);
+  await page.waitForFunction(() => !document.querySelector('#submit-btn').hasAttribute('disabled'));
+  if (requests.length) {
+    await page.waitForSelector('#result:not([hidden])');
+    console.log('Completed copy job sent profile version', requests[0]);
+  }
+  await page.reload();
+  await page.waitForSelector(READY);
+  const { store } = await readProfileRecord(page);
+  const versions = store.versions.map(({ version }) => version);
+  assert.deepEqual(versions, [1]);
+  assert.deepEqual(requests, [], 'Generate must not post an unsaved profile version after the write aborts');
+});
