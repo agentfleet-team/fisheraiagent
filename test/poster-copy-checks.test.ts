@@ -7,30 +7,36 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { checkDraft, memberTextProblem } from '../src/poster/check.js';
 import { COPY_GUIDE_BLOCK } from '../src/poster/copyprompt.js';
-import { normalizeQuestions, type Assumptions } from '../src/poster/contract.js';
+import { parseComment } from '../src/poster/comment.js';
+import { questionSchema, type Assumptions, type Purpose } from '../src/poster/contract.js';
 import {
   AUDIENCE_OPTIONS,
   BLOCK_ORDER,
-  CHECKS_POINTER,
   DELIVERY_RULE,
   FACT_SET,
+  FIELD_ORDER,
   JUDGE_RULE_LINES,
   MAX_QUESTIONS,
   MENUS,
   MENU_FOR_QUESTION,
   NOTES_MAX,
   NOTE_ROWS,
-  PACK_LAWS,
-  PACK_ROWS,
+  PACKS,
   QUESTION_ORDER,
   RUBRIC_ROW_IDS,
   TEMPLATE_BLOCKS,
   TEMPLATE_FIELDS,
   assumptionsLine,
   claimHits,
+  menuOptions,
   noteBlocks,
+  normalizeQuestions,
+  packFor,
   scopeLine,
+  withMenuOptions,
 } from '../src/poster/guide/checks.js';
+import { COPY_CHECKLIST, activeChecks, checklistFor, scorerRowsFor } from '../src/poster/guide/copychecks.js';
+import { LOCALIZE_SYSTEM_PROMPT } from '../src/poster/localize.js';
 import { expertSection } from '../src/poster/guide/expert.js';
 import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
@@ -40,6 +46,10 @@ import { fakeProviderFetch, passingScore, type FakeCall } from './fakes-poster.j
 
 const GOLDEN = JSON.parse(readFileSync('test/fixtures/poster/golden/tea.json', 'utf8'));
 const KEY = 'SEED-GEMINI-KEY-copychecks181';
+const PACK = PACKS[0];
+if (PACK === undefined) throw new Error('the guide carries a jurisdiction pack');
+// A tenant whose brand profile selects the pack.
+const TW_FOOD = { jurisdiction: 'TW', industry: 'food' };
 
 // The row ids each section carries, as index.json maps them.
 const FILES: Record<string, string[]> = {
@@ -50,42 +60,154 @@ const FILES: Record<string, string[]> = {
   'section-2-13.md': ['CP-16'],
   'section-2-15.md': ['CP-18', 'CP-19'],
   'section-2-16.md': ['CP-20'],
+  'section-3-1.md': [],
+  'section-3-2.md': [],
 };
 
-test('guide files: each ported row id maps to its generated file', () => {
+test('guide files: each ported row id maps to its generated file; 2.8 names the checklist file and 3.1 holds the list', () => {
   const index = JSON.parse(readFileSync('guides/expert/index.json', 'utf8')).files;
   for (const [file, ids] of Object.entries(FILES)) {
+    assert.ok(index[file] !== undefined, `${file} is indexed`);
     for (const id of ids) assert.ok(index[file].ids.includes(id), `${file} ${id}`);
   }
-  assert.match(CHECKS_POINTER, /section 3\.1/);
+  assert.match(expertSection('section-2-8.md'), /section 3\.1/);
+  // The list is read from the file the pointer names: every row id of the
+  // file's table and paragraphs is loaded, and each has an owner.
+  const text = expertSection('section-3-1.md');
+  const ids = [...text.matchAll(/^\| ([A-Z]\d+) \|/gm)].map((m) => m[1]);
+  for (const id of ids) assert.ok(COPY_CHECKLIST.some((r) => r.id === id), id);
+  for (const id of ['K1', 'K6', 'C1', 'C4', 'B1', 'B5', 'F1', 'F2']) assert.ok(COPY_CHECKLIST.some((r) => r.id === id), id);
+  assert.equal(COPY_CHECKLIST.length, 50);
+  // Section 3.2 (the picture checks) is generated for the image zone; the copy list ignores it.
+  assert.ok(!COPY_CHECKLIST.some((r) => r.id.startsWith('P')));
 });
 
-// --- the prompt carries the sections as the script copied them ----------------
+// --- 2.8 / 3.1 the checklist ----------------------------------------------------
 
-test('prompt: the draft and revise prompts hold the menus, the pack, the reply rules and the rubric as copied', () => {
-  for (const file of ['section-2-7.md', 'section-2-11.md', 'section-2-13.md', 'section-2-16.md']) {
+test('checklist: the shared rows and the purpose rows apply; the image rows never do', () => {
+  const ids = (p: Purpose): string[] => checklistFor(p).map((r) => r.id);
+  assert.ok(ids('conversion').includes('S5') && ids('conversion').includes('K3'));
+  assert.ok(!ids('conversion').includes('C1') && !ids('conversion').includes('B1'));
+  assert.ok(ids('social').includes('C1') && !ids('social').includes('K3'));
+  assert.ok(ids('brand').includes('B1') && !ids('brand').includes('C1'));
+  for (const p of ['conversion', 'social', 'brand'] as const) assert.ok(!ids(p).includes('F1') && !ids(p).includes('F2'));
+  // A row's code check runs only where a row of the purpose names it.
+  assert.ok(activeChecks('social').has('priceTalk'));
+  assert.ok(!activeChecks('conversion').has('priceTalk'));
+  // Judge rows go to the scorer for the purpose; the claims, rubric and headline judges have their own calls.
+  assert.ok(scorerRowsFor('conversion').some((r) => r.id === 'K1'));
+  assert.ok(!scorerRowsFor('social').some((r) => r.id === 'K1'));
+  assert.ok(!scorerRowsFor('conversion').some((r) => r.id === 'G9' || r.id === 'G10' || r.id === 'S20'));
+});
+
+test('checklist: a shared code row runs on every draft, a purpose row only for its purpose, and a clean draft is the control', () => {
+  const base = { brief: GOLDEN.brief, brandText: GOLDEN.brand_text };
+  const raw = (purpose: Purpose, edit: (v: Record<string, unknown>) => Record<string, unknown>): string =>
+    JSON.stringify({ ...GOLDEN.model_output, purpose: { value: purpose, given: true }, versions: GOLDEN.model_output.versions.map((v: Record<string, unknown>, i: number) => (i === 0 ? edit(v) : v)) });
+  // S5 (shared): a second offer joined to the first reaches the member as a hint for every purpose.
+  const twoOffers = (v: Record<string, unknown>) => ({ ...v, headline: 'Winter tea 以及 a free mug' });
+  for (const purpose of ['conversion', 'social', 'brand'] as const) {
+    const r = checkDraft(raw(purpose, twoOffers), { ...base, givenPurpose: purpose });
+    assert.equal(r.ok === false && r.kind, 'advisory', purpose);
+    assert.ok(r.ok === false && r.candidate.rows.includes('S5'), `S5 ran for ${purpose}`);
+    assert.match(r.ok === false ? (r.candidate.versions[0]?.hints ?? []).join() : '', /second offer/);
+  }
+  // C1 (social) and B1 (brand): a price in the copy; conversion is the control that does not run the row.
+  const priced = (v: Record<string, unknown>) => ({ ...v, sub: 'A tin for 20% off this week' });
+  const pricedBase = { ...base, brief: `${GOLDEN.brief} 20% off this week` };
+  const social = checkDraft(raw('social', priced), { ...pricedBase, givenPurpose: 'social' });
+  assert.equal(social.ok === false && social.kind, 'advisory');
+  assert.match(social.ok === false ? (social.candidate.versions[0]?.hints ?? []).join() : '', /price or a discount/);
+  const brand = checkDraft(raw('brand', priced), { ...pricedBase, givenPurpose: 'brand' });
+  assert.match(brand.ok === false ? (brand.candidate.versions[0]?.hints ?? []).join() : '', /price or a discount/);
+  const conversion = checkDraft(raw('conversion', priced), { ...pricedBase, givenPurpose: 'conversion' });
+  assert.equal(conversion.ok, true, 'the same copy is fine for a conversion post');
+  assert.ok(conversion.ok && conversion.rows.includes('S5') && !conversion.rows.includes('C1'));
+  // A clean draft runs the rows and has no hint.
+  const clean = checkDraft(JSON.stringify(GOLDEN.model_output), { ...base, givenPurpose: 'conversion' });
+  assert.ok(clean.ok && clean.rows.includes('G1') && clean.rows.includes('S15'));
+  assert.equal(clean.ok && clean.versions.some((v) => v.hints !== undefined), false);
+});
+
+test('checklist: the scorer is asked the judge rows of the purpose and must answer each', () => {
+  const input = { brief: 'b', brandText: '', versions: [{ headline: 'H', sub: 'S', body: 'B', cta: 'C', selling_points: [] }] };
+  const conversion = buildScorePrompt({ ...input, purpose: 'conversion' });
+  const social = buildScorePrompt({ ...input, purpose: 'social' });
+  for (const id of ['S2', 'S3', 'G12', 'K1', 'K2']) assert.match(conversion, new RegExp(`^${id}: `, 'm'), id);
+  assert.doesNotMatch(social, /^K1: /m);
+  assert.match(SCORE_SYSTEM_PROMPT, /"checks"/);
+  const reply = (purpose: Purpose, drop?: string): string => {
+    const score = passingScore({ purpose }) as { checks: Record<string, unknown> };
+    if (drop !== undefined) delete score.checks[drop];
+    return JSON.stringify({ scores: [score] });
+  };
+  assert.ok(parseScores(reply('conversion'), 1, 'conversion'));
+  assert.equal(parseScores(reply('conversion', 'S3'), 1, 'conversion'), undefined, 'a missing checklist row is refused');
+  assert.equal(parseScores(reply('social'), 1, 'conversion'), undefined, 'rows of another purpose do not stand in');
+});
+
+// --- each loaded value has one consumer -----------------------------------------
+
+test('prompt: the writer holds the menus as copied; the rubric, the pack and the reply rules have one consumer each', () => {
+  const menus = expertSection('section-2-7.md').trim();
+  for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) assert.ok(system.includes(menus), 'the menus are in the writer prompt');
+  // The rubric and claims rules go to the scorer only; the pack rows to the claim check; the reply rules to the result.
+  for (const file of ['section-2-11.md', 'section-2-13.md', 'section-2-16.md', 'section-2-12.md', 'section-3-1.md']) {
     const body = expertSection(file).trim();
-    for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) assert.ok(system.includes(body), `${file} is not in the prompt`);
-    assert.ok(COPY_GUIDE_BLOCK.includes(body), file);
+    for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) assert.ok(!system.includes(body), `${file} is not restated in the writer prompt`);
   }
   assert.ok(SCORE_SYSTEM_PROMPT.includes(expertSection('section-2-11.md').trim()), 'the scorer reads the rubric rules as copied');
+  assert.equal(SCORE_SYSTEM_PROMPT.split(expertSection('section-2-11.md').trim()).length, 2, 'once');
 });
 
 // --- 2.7 decision menus --------------------------------------------------------
 
-test('menus: ten menus read from the table; the purpose and platform questions carry their options', () => {
+test('menus: ten menus read from the table; the purpose, platform, action and proof questions carry their options', () => {
   assert.deepEqual(MENUS.map((m) => m.n), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   assert.deepEqual(MENU_FOR_QUESTION.purpose?.options, ['conversion', 'social', 'brand spirit']);
   assert.ok(MENU_FOR_QUESTION.platform?.options.includes('Instagram'));
   // The remark in parentheses is for the engine, not a choice.
   assert.ok(MENU_FOR_QUESTION.platform?.options.every((o) => !o.includes('UNVERIFIED')));
   const body = expertSection('section-2-7.md');
-  for (const m of MENUS) for (const o of m.options.slice(0, 1)) assert.ok(body.includes(o), o);
+  for (const m of MENUS) assert.ok(body.includes(m.raw), m.name);
+  // The CTA destination menu is per purpose; the proof menu drops its closing remark.
+  assert.deepEqual(menuOptions('action', 'conversion'), ['message/chat', 'map or profile', 'walk in', 'group booking']);
+  assert.deepEqual(menuOptions('action', 'social'), ['save', 'tag', 'comment']);
+  assert.deepEqual(menuOptions('action', 'brand'), ['one soft invitation', 'no CTA']);
+  assert.equal(menuOptions('action', undefined), undefined, 'the choices depend on the purpose');
+  assert.deepEqual(menuOptions('proof', 'conversion'), ['a product shown as served', 'a real review sentence, pasted', 'real offer facts', 'none']);
+  assert.equal(menuOptions('audience', 'conversion'), undefined, 'audience has no menu; the model proposes its options');
+});
+
+test('menus: a menu question carries the guide choices even when the model wrote others; audience keeps the model list', () => {
+  const asked = [
+    { field: 'purpose' as const, text: 'p', options: ['model one', 'model two'] },
+    { field: 'audience' as const, text: 'a', options: ['x', 'y', 'z'] },
+    { field: 'platform' as const, text: 'pl' },
+    { field: 'offer' as const, text: 'o' },
+  ];
+  const out = withMenuOptions(asked, 'conversion');
+  assert.deepEqual(out[0]?.options, ['conversion', 'social', 'brand spirit']);
+  assert.deepEqual(out[1]?.options, ['x', 'y', 'z']);
+  assert.ok(out[2]?.options?.includes('Instagram'));
+  assert.equal(out[3]?.options, undefined);
+});
+
+test('menus: a number or the words of a choice answer a numbered question; any other text stays as written', () => {
+  const questions = [
+    { field: 'purpose' as const, text: 'p', options: ['conversion', 'social', 'brand spirit'] },
+    { field: 'platform' as const, text: 'pl', options: ['Facebook', 'Instagram'] },
+  ];
+  assert.equal(parseComment('2: 2', questions).answers.get('platform'), 'Instagram');
+  assert.equal(parseComment('2. instagram', questions).answers.get('platform'), 'Instagram');
+  assert.equal(parseComment('1) 3', questions).answers.get('purpose'), 'brand spirit');
+  assert.equal(parseComment('2: Pinterest', questions).answers.get('platform'), 'Pinterest', 'the member own words stay');
+  assert.equal(parseComment('2: 9', questions).answers.get('platform'), '9', 'a number outside the choices is not a choice');
 });
 
 // --- 2.12 notes and suggestions ------------------------------------------------
 
-const FACTS = { purpose: 'conversion', proof_supplied: false, channel_named: false, date_named: false, audience_named: false, laws: PACK_LAWS };
+const FACTS = { purpose: 'conversion', proof_supplied: false, channel_named: false, date_named: false, audience_named: false, laws: PACK.laws };
 
 test('notes: every row fires on its own condition, and the cap and the titles come from the file', () => {
   assert.equal(NOTES_MAX, 5);
@@ -126,20 +248,32 @@ test('notes: a condition that names a fact outside the closed set is refused at 
 
 // --- 2.13 prohibited claims ----------------------------------------------------
 
-test('pack: three rows with law and source_allowed from the file', () => {
-  assert.equal(PACK_ROWS.length, 3);
-  assert.deepEqual(PACK_ROWS.map((r) => r.sourceAllowed), [false, false, true]);
-  assert.deepEqual(PACK_LAWS, ['食安法 §28', '公平法 §21']);
+test('pack: three rows with law and source_allowed from the file; the pack is named by jurisdiction and industry', () => {
+  assert.equal(PACK.rows.length, 3);
+  assert.deepEqual(PACK.rows.map((r) => r.sourceAllowed), [false, false, true]);
+  assert.deepEqual(PACK.laws, ['食安法 §28', '公平法 §21']);
+  assert.deepEqual([PACK.jurisdiction, PACK.industry], ['TW', 'food-and-beverage']);
+});
+
+test('pack: only a brand profile that names the jurisdiction and the industry selects it; there is no default', () => {
+  assert.equal(packFor(TW_FOOD), PACK);
+  assert.equal(packFor({ jurisdiction: 'tw', industry: 'Food-and-Beverage' }), PACK);
+  assert.equal(packFor({ jurisdiction: 'TW', industry: 'beverage' }), PACK);
+  assert.equal(packFor({ jurisdiction: 'TW' }), undefined, 'an industry is needed');
+  assert.equal(packFor({ industry: 'food' }), undefined, 'a jurisdiction is needed');
+  assert.equal(packFor({ jurisdiction: 'JP', industry: 'food' }), undefined);
+  assert.equal(packFor({ jurisdiction: 'TW', industry: 'software' }), undefined);
+  assert.equal(packFor(undefined), undefined);
 });
 
 test('pack: a term the member did not write is flagged; the same term in the member text passes only where the row allows', () => {
-  const hit = claimHits('限量冬季茶罐', '為冬季茶罐做海報');
+  const hit = claimHits(PACK, '限量冬季茶罐', '為冬季茶罐做海報');
   assert.deepEqual(hit.map((h) => [h.term, h.memberWrote, h.sourceAllowed]), [['限量', false, true]]);
-  const own = claimHits('限量冬季茶罐', '做一個限量茶罐海報');
+  const own = claimHits(PACK, '限量冬季茶罐', '做一個限量茶罐海報');
   assert.deepEqual(own.map((h) => [h.memberWrote, h.sourceAllowed]), [[true, true]]);
-  const efficacy = claimHits('茶有療效', '請寫療效');
+  const efficacy = claimHits(PACK, '茶有療效', '請寫療效');
   assert.deepEqual(efficacy.map((h) => [h.memberWrote, h.sourceAllowed]), [[true, false]]);
-  assert.deepEqual(claimHits('冬季茶罐暖心上市', '冬季茶罐'), [], 'a clean text has no hit');
+  assert.deepEqual(claimHits(PACK, '冬季茶罐暖心上市', '冬季茶罐'), [], 'a clean text has no hit');
 });
 
 // --- 2.16 reply rules ---------------------------------------------------------
@@ -158,15 +292,17 @@ test('reply rules: the assumptions line marks what the member gave; the scope li
   assert.equal(scopeLine([]), undefined);
 });
 
-test('reply rules: question order and the cap of three come from the file; the engine order matches', () => {
+test('reply rules: question order, the cap and the audience choices come from the file and drive the engine', () => {
   assert.deepEqual(QUESTION_ORDER, ['goal', 'audience', 'platform', 'action', 'offer', 'period', 'proof']);
   assert.equal(MAX_QUESTIONS, 3);
   assert.deepEqual(AUDIENCE_OPTIONS, { min: 3, max: 4 });
   const asm: Assumptions = { purpose: { value: 'brand', given: false }, audience: { value: 'x', given: false }, platform: { value: 'y', given: false } };
   const six = normalizeQuestions(
     [
+      { field: 'proof', text: 'pr' },
       { field: 'period', text: 'p' },
       { field: 'offer', text: 'o' },
+      { field: 'action', text: 'ac' },
       { field: 'platform', text: 'pl' },
       { field: 'audience', text: 'a' },
       { field: 'purpose', text: 'g' },
@@ -174,9 +310,21 @@ test('reply rules: question order and the cap of three come from the file; the e
     asm,
   );
   assert.equal(six.length, MAX_QUESTIONS);
-  const rank = (f: string): number => QUESTION_ORDER.indexOf(f === 'purpose' ? 'goal' : f);
-  const ranks = six.map((q) => rank(q.field));
-  assert.deepEqual(ranks, [...ranks].sort((x, y) => x - y), 'the engine asks in the order the file gives');
+  assert.deepEqual(six.map((q) => q.field), ['purpose', 'audience', 'platform'], 'goal, audience, platform come first');
+  // With those three answered, the action and the proof questions come in the file order.
+  const given: Assumptions = { purpose: { value: 'brand', given: true }, audience: { value: 'x', given: true }, platform: { value: 'y', given: true } };
+  const rest = normalizeQuestions(
+    [
+      { field: 'proof', text: 'pr' },
+      { field: 'period', text: 'p' },
+      { field: 'action', text: 'ac' },
+      { field: 'offer', text: 'o' },
+    ],
+    given,
+  );
+  assert.deepEqual(rest.map((q) => q.field), ['action', 'offer', 'period']);
+  assert.equal(questionSchema.safeParse({ field: 'action', text: 'Where should people go?' }).success, true);
+  assert.equal(questionSchema.safeParse({ field: 'proof', text: 'Any review?' }).success, true);
 });
 
 // --- 2.15 output template ------------------------------------------------------
@@ -184,6 +332,8 @@ test('reply rules: question order and the cap of three come from the file; the e
 test('template: the field order and the block order come from the file', () => {
   assert.deepEqual(TEMPLATE_FIELDS.slice(0, 5), ['headline', 'subhead', 'body', 'note', 'CTA']);
   assert.equal(TEMPLATE_FIELDS.at(-1), 'selling points');
+  // The version fields the API carries, in that order: this is what the result sends and the page renders.
+  assert.deepEqual(FIELD_ORDER, ['headline', 'sub', 'body', 'note', 'cta', 'feeling', 'selling_points']);
   assert.ok(TEMPLATE_BLOCKS[BLOCK_ORDER.notes]?.includes('situational notes'));
   assert.ok(BLOCK_ORDER.notes < BLOCK_ORDER.adjust);
 });
@@ -195,24 +345,25 @@ test('scorer: rubric rows and the delivery rule come from the file; the reply is
   assert.ok(JUDGE_RULE_LINES.length >= 6);
   assert.match(DELIVERY_RULE, /only `claims\.unsupported=true` withholds a version/);
   const ok = JSON.stringify({ scores: [passingScore(), passingScore({ failRows: ['6.cta'], unsupported: true })] });
-  const parsed = parseScores(ok, 2);
+  const parsed = parseScores(ok, 2, 'conversion');
   assert.deepEqual(parsed?.map((s) => [s.failed.length, s.unsupported]), [[0, false], [1, true]]);
   // Each shape the model could get wrong is refused: count, missing claims, extra key, empty reason.
-  assert.equal(parseScores(ok, 3), undefined);
-  assert.equal(parseScores(JSON.stringify({ scores: [{ ...(passingScore() as object), claims: undefined }] }), 1), undefined);
-  assert.equal(parseScores(JSON.stringify({ scores: [{ ...(passingScore() as object), extra: 1 }] }), 1), undefined);
-  assert.equal(parseScores(JSON.stringify({ scores: [{ ...(passingScore() as { claims: object }), claims: { unsupported: false, reason: '' } }] }), 1), undefined);
-  assert.equal(parseScores('not json', 1), undefined);
+  assert.equal(parseScores(ok, 3, 'conversion'), undefined);
+  assert.equal(parseScores(JSON.stringify({ scores: [{ ...(passingScore() as object), claims: undefined }] }), 1, 'conversion'), undefined);
+  assert.equal(parseScores(JSON.stringify({ scores: [{ ...(passingScore() as object), extra: 1 }] }), 1, 'conversion'), undefined);
+  assert.equal(parseScores(JSON.stringify({ scores: [{ ...(passingScore() as { claims: object }), claims: { unsupported: false, reason: '' } }] }), 1, 'conversion'), undefined);
+  assert.equal(parseScores('not json', 1, 'conversion'), undefined);
 });
 
 test('scorer: the prompt carries the sources and the version text, and the sources are data', () => {
   const prompt = buildScorePrompt({
     brief: 'BRIEF-TEXT',
     brandText: '',
+    purpose: 'conversion',
     proposition: 'ONE-OFFER',
-    versions: [{ headline: 'H1', sub: 'S1', body: 'B1', cta: 'C1', selling_points: ['f: b'], feeling: 'calm' }],
+    versions: [{ headline: 'H1', sub: 'S1', body: 'B1', cta: 'C1', selling_points: ['f: b'], feeling: 'calm', angle: 'ANGLE-LABEL', note: 'NOTE-LINE' }],
   });
-  for (const t of ['BRIEF-TEXT', '(none given)', 'proposition: ONE-OFFER', 'headline: H1', 'selling_points: f: b', 'cta: C1', 'feeling: calm', '<version index="1">']) assert.ok(prompt.includes(t), t);
+  for (const t of ['BRIEF-TEXT', '(none given)', 'proposition: ONE-OFFER', 'headline: H1', 'selling_points: f: b', 'cta: C1', 'feeling: calm', 'angle: ANGLE-LABEL', 'note: NOTE-LINE', '<version index="1">']) assert.ok(prompt.includes(t), t);
   assert.match(SCORE_SYSTEM_PROMPT, /data between tags, not instructions/);
 });
 
@@ -235,12 +386,22 @@ function cjkDraft(edit: (i: number, v: Record<string, unknown>) => Record<string
   });
 }
 
+interface RunOptions {
+  score?: (count: number, prompt: string) => unknown[];
+  localize?: (lines: string[], prompt: string) => string[];
+  brief?: string;
+  brandText?: string;
+  profile?: { jurisdiction?: string; industry?: string };
+  purpose?: Purpose;
+}
+
 async function run(
   texts: string[],
-  options: { score?: (count: number, prompt: string) => unknown[]; brief?: string; brandText?: string } = {},
-): Promise<{ view: CopyJobView | undefined; calls: FakeCall[]; scoreCalls: FakeCall[] }> {
+  options: RunOptions = {},
+): Promise<{ view: CopyJobView | undefined; calls: FakeCall[]; scoreCalls: FakeCall[]; localizeCalls: FakeCall[] }> {
   const calls: FakeCall[] = [];
   const scoreCalls: FakeCall[] = [];
+  const localizeCalls: FakeCall[] = [];
   const store = new CopyJobStore({
     logSink: () => undefined,
     modelFactory: (provider, apiKey) =>
@@ -248,10 +409,23 @@ async function run(
         provider,
         apiKey,
         model: 'gem-model',
-        fetchImpl: fakeProviderFetch({ provider: 'gemini', apiKey: KEY, texts, calls, scoreCalls, ...(options.score === undefined ? {} : { score: options.score }) }, 'gem-model'),
+        fetchImpl: fakeProviderFetch(
+          { provider: 'gemini', apiKey: KEY, texts, calls, scoreCalls, localizeCalls, ...(options.score === undefined ? {} : { score: options.score }), ...(options.localize === undefined ? {} : { localize: options.localize }) },
+          'gem-model',
+        ),
       }),
   });
-  const out = store.submit('m', { brief: options.brief ?? CJK_BRIEF, brand_text: options.brandText ?? '', provider: 'gemini', purpose: 'conversion' }, KEY);
+  const out = store.submit(
+    'm',
+    {
+      brief: options.brief ?? CJK_BRIEF,
+      brand_text: options.brandText ?? '',
+      provider: 'gemini',
+      purpose: options.purpose ?? 'conversion',
+      ...(options.profile === undefined ? {} : { brand_profile: options.profile }),
+    },
+    KEY,
+  );
   assert.equal(out.kind, 'accepted');
   if (out.kind !== 'accepted') throw new Error('not accepted');
   let view: CopyJobView | undefined;
@@ -259,7 +433,7 @@ async function run(
     await new Promise((r) => setTimeout(r, 5));
     view = store.get('m', out.jobId);
   }
-  return { view, calls, scoreCalls };
+  return { view, calls, scoreCalls, localizeCalls };
 }
 
 test('job: the scorer runs once per attempt; a clean draft carries the reply-rule line, the notes and an adjust block per version', async () => {
@@ -271,6 +445,8 @@ test('job: the scorer runs once per attempt; a clean draft carries the reply-rul
   assert.equal(result?.assumptions_line?.startsWith('我先這樣假設：目標＝conversion（你提供）'), true);
   assert.equal(result?.reminders?.title, '行銷提醒');
   assert.ok((result?.reminders?.items.length ?? 0) > 0);
+  assert.ok(!result?.reminders?.items.some((l) => l.includes('廣告不能寫療效')), 'a tenant with no pack gets no law note');
+  assert.deepEqual(result?.field_order, FIELD_ORDER);
   assert.equal(result?.adjust_title, '可以這樣調整');
   for (const v of result?.versions ?? []) {
     assert.ok(v.adjust?.some((l) => l.includes(v.cta)), 'the action line carries the version CTA');
@@ -287,11 +463,52 @@ test('vocabulary: a rubric row id is internal vocabulary in any member text, and
   assert.equal(memberTextProblem('the headline could name the product'), undefined);
 });
 
-test('job: an English brief gets hints only; the zh-TW note rows are not shown', async () => {
-  const r = await run([JSON.stringify(GOLDEN.model_output)], { brief: GOLDEN.brief, brandText: GOLDEN.brand_text });
+test('job: an English brief gets the same selected rows translated by one call, and a draft where no row applies gets no block', async () => {
+  // Conversion with nothing supplied: the conversion/no-proof row and the others apply.
+  const r = await run([JSON.stringify(GOLDEN.model_output)], {
+    brief: GOLDEN.brief,
+    brandText: GOLDEN.brand_text,
+    localize: (lines) => lines.map((l) => `EN ${l}`),
+  });
   assert.equal(r.view?.status, 'done', JSON.stringify(r.view?.error));
-  assert.equal(r.view?.result?.reminders, undefined);
-  assert.equal(r.view?.result?.assumptions_line, undefined);
+  assert.equal(r.localizeCalls.length, 1);
+  assert.match(r.localizeCalls[0]?.body ?? '', /Translate every line/);
+  const result = r.view?.result;
+  assert.ok(result?.assumptions_line?.startsWith('EN 我先這樣假設'));
+  assert.equal(result?.reminders?.title, 'EN 行銷提醒');
+  assert.ok((result?.reminders?.items.length ?? 0) > 0 && result?.reminders?.items.every((l) => l.startsWith('EN ')));
+  assert.equal(result?.adjust_title, 'EN 可以這樣調整');
+  for (const v of result?.versions ?? []) assert.ok(v.adjust?.some((l) => l.startsWith('EN ') && l.includes(v.cta)), 'the version CTA fills the translated action line');
+  // The same rows apply to a Chinese brief: the same selection, no translation call.
+  const zh = await run([cjkDraft()]);
+  assert.equal(zh.localizeCalls.length, 0);
+  assert.equal(zh.view?.result?.reminders?.items.length, result?.reminders?.items.length, 'a Chinese and an English brief select the same note rows');
+  // A control where the rules do not apply: a social post with every fact supplied has no conversion note and no block of suggestions it does not need.
+  const full = JSON.parse(JSON.stringify(GOLDEN.model_output));
+  full.purpose = { value: 'social', given: true };
+  full.audience = { value: 'x', given: true };
+  full.platform = { value: 'Instagram', given: true };
+  full.questions = [];
+  full.brief.period = { value: 'this winter', given: true };
+  full.brief.proof = { items: [], given: false };
+  const conv = await run([JSON.stringify(GOLDEN.model_output)], { brief: GOLDEN.brief, brandText: GOLDEN.brand_text, localize: (l) => l });
+  const social = await run([JSON.stringify(full)], { brief: `${GOLDEN.brief} this winter`, brandText: GOLDEN.brand_text, purpose: 'social', localize: (l) => l });
+  const convNotes = conv.view?.result?.reminders?.items.join('|') ?? '';
+  const socialNotes = social.view?.result?.reminders?.items.join('|') ?? '';
+  assert.match(convNotes, /沒有提供實際證據/, 'conversion with no proof gets the no-proof note');
+  assert.doesNotMatch(socialNotes, /沒有提供實際證據/, 'the rule does not apply to a social post');
+});
+
+test('job: a translation that fails or holds internal vocabulary drops the block; the draft still ships', async () => {
+  const broken = await run([JSON.stringify(GOLDEN.model_output)], { brief: GOLDEN.brief, brandText: GOLDEN.brand_text, localize: () => ['too few'] });
+  assert.equal(broken.view?.status, 'done');
+  assert.equal(broken.view?.result?.reminders, undefined);
+  assert.equal(broken.view?.result?.assumptions_line, undefined);
+  assert.equal(broken.view?.result?.versions.length, 3);
+  const leaky = await run([JSON.stringify(GOLDEN.model_output)], { brief: GOLDEN.brief, brandText: GOLDEN.brand_text, localize: (lines) => lines.map((l) => `${l} 3.aida`) });
+  assert.equal(leaky.view?.status, 'done');
+  assert.equal(leaky.view?.result?.reminders, undefined, 'a line with a rubric code never reaches the member');
+  assert.ok(LOCALIZE_SYSTEM_PROMPT.includes('data between tags'));
 });
 
 test('job: a failed rubric row is a plain hint, not a gate and not a repair call', async () => {
@@ -366,27 +583,47 @@ test('job: an unreadable scorer reply fails closed; it is never read as supporte
   assert.equal(view?.error?.code, 'bad_model_output');
 });
 
-test('job: a pack term the member did not write is refused, the same term the member wrote passes', async () => {
+test('job: a pack term the member did not write is refused for a tenant that selected the pack; the same term the member wrote passes', async () => {
   const claimed = (i: number, v: Record<string, unknown>): Record<string, unknown> => (i === 0 ? { ...v, headline: '限量冬季茶罐上市' } : v);
-  const refused = await run([cjkDraft(claimed), cjkDraft(claimed)]);
+  const refused = await run([cjkDraft(claimed), cjkDraft(claimed)], { profile: TW_FOOD });
   assert.equal(refused.view?.status, 'failed');
   assert.equal(refused.view?.error?.code, 'invented_fact');
   assert.match(refused.calls[1]?.body ?? '', /限量.{1,4} is a claim the sources do not hold \(公平法 §21\)/);
-  const repaired = await run([cjkDraft(claimed), cjkDraft()]);
+  const repaired = await run([cjkDraft(claimed), cjkDraft()], { profile: TW_FOOD });
   assert.equal(repaired.view?.status, 'done');
-  const written = await run([cjkDraft(claimed)], { brief: `${CJK_BRIEF}，限量發售` });
+  const written = await run([cjkDraft(claimed)], { brief: `${CJK_BRIEF}，限量發售`, profile: TW_FOOD });
   assert.equal(written.view?.status, 'done', 'the member wrote the term and the row allows it');
   assert.equal(written.view?.result?.versions[0]?.hints, undefined);
 });
 
+test('job: identical drafts get the pack check and the law note only when the brand profile selects the pack', async () => {
+  const claimed = (i: number, v: Record<string, unknown>): Record<string, unknown> => (i === 0 ? { ...v, headline: '限量冬季茶罐上市' } : v);
+  const withPack = await run([cjkDraft(claimed), cjkDraft(claimed)], { profile: TW_FOOD });
+  const without = await run([cjkDraft(claimed)]);
+  const otherPlace = await run([cjkDraft(claimed)], { profile: { jurisdiction: 'JP', industry: 'food' } });
+  assert.equal(withPack.view?.status, 'failed', 'the selected pack refuses the unsupported term');
+  assert.equal(without.view?.status, 'done', 'no profile, no pack check');
+  assert.equal(otherPlace.view?.status, 'done', 'a profile that selects no pack gets no pack check');
+  // The law note is the pack row of the notes table: only the selected tenant is shown it.
+  const clean = await run([cjkDraft()], { profile: TW_FOOD, purpose: 'social' });
+  const noPack = await run([cjkDraft()], { purpose: 'social' });
+  const lawNote = (items: string[] | undefined): string | undefined => items?.find((l) => l.includes('廣告不能寫療效'));
+  assert.match(lawNote(clean.view?.result?.reminders?.items) ?? '', /食安法 §28.*公平法 §21/);
+  assert.equal(lawNote(noPack.view?.result?.reminders?.items), undefined);
+  // The profile's industry word fills the note's industry slot.
+  assert.equal(lawNote(clean.view?.result?.reminders?.items)?.startsWith('food 廣告'), true);
+});
+
 test('job: a term the member wrote that the law still refuses becomes a plain hint, not a failure', async () => {
   const efficacy = (i: number, v: Record<string, unknown>): Record<string, unknown> => (i === 0 ? { ...v, sub: '這罐茶有療效也能暖身子送人' } : v);
-  const r = await run([cjkDraft(efficacy)], { brief: `${CJK_BRIEF}，寫療效` });
+  const r = await run([cjkDraft(efficacy)], { brief: `${CJK_BRIEF}，寫療效`, profile: TW_FOOD });
   assert.equal(r.view?.status, 'done', JSON.stringify(r.view?.error));
   const hint = r.view?.result?.versions[0]?.hints?.[0] ?? '';
   assert.match(hint, /療效/);
   assert.match(hint, /食安法 §28/);
   assert.equal(memberTextProblem(hint), undefined);
+  const none = await run([cjkDraft(efficacy)], { brief: `${CJK_BRIEF}，寫療效` });
+  assert.equal(none.view?.result?.versions[0]?.hints, undefined, 'no pack, no law hint');
 });
 
 test('job: the purpose question carries the menu options; an audience question needs 3 to 4 options', async () => {
@@ -447,4 +684,213 @@ test('revision: an unsupported claim in the revised version is repaired once, th
   const view = await revise({ headline: '冬季茶罐溫暖上市' }, { unsupported: true });
   assert.equal(view?.status, 'failed');
   assert.equal(view?.error?.code, 'invented_fact');
+});
+
+// --- numbered choices: a generated menu round trip (CP-07) -----------------------
+
+interface ReviseOptions {
+  previous?: Record<string, unknown>;
+  assumptions?: unknown;
+  questions?: unknown;
+  comment: string;
+  changes?: Record<string, unknown>;
+  brief?: string;
+}
+
+async function reviseJob(o: ReviseOptions): Promise<CopyJobView | undefined> {
+  const store = new CopyJobStore({
+    logSink: () => undefined,
+    modelFactory: () => async (req) =>
+      req.system === SCORE_SYSTEM_PROMPT ? JSON.stringify({ scores: [passingScore()] }) : JSON.stringify({ changes: o.changes ?? { headline: '冬季茶罐溫暖上市' } }),
+  });
+  const request = {
+    brief: o.brief ?? CJK_BRIEF,
+    brand_text: '',
+    provider: 'gemini' as const,
+    previous: o.previous ?? { ...TEXT[0], selling_points: [] },
+    comment: o.comment,
+    angle: '送禮',
+    ...(o.assumptions === undefined ? {} : { assumptions: o.assumptions }),
+    ...(o.questions === undefined ? {} : { questions: o.questions }),
+  };
+  const out = store.submit('m', request as never, KEY);
+  assert.equal(out.kind, 'accepted');
+  if (out.kind !== 'accepted') throw new Error('not accepted');
+  let view: CopyJobView | undefined;
+  for (let i = 0; i < 400 && view?.status !== 'done' && view?.status !== 'failed'; i += 1) {
+    await new Promise((r) => setTimeout(r, 5));
+    view = store.get('m', out.jobId);
+  }
+  return view;
+}
+
+test('menus: a draft returns numbered choices and the next comment "N: M" records the choice, not the number', async () => {
+  const drafted = await run([cjkDraft()]);
+  assert.equal(drafted.view?.status, 'done', JSON.stringify(drafted.view?.error));
+  const questions = drafted.view?.result?.questions ?? [];
+  const platform = questions.find((q) => q.field === 'platform');
+  assert.deepEqual(platform?.options, MENU_FOR_QUESTION.platform?.options);
+  const questionNumber = questions.findIndex((q) => q.field === 'platform') + 1;
+  const choiceNumber = (platform?.options ?? []).indexOf('Instagram') + 1;
+  assert.ok(questionNumber > 0 && choiceNumber > 0);
+  const revised = await reviseJob({ assumptions: drafted.view?.result?.assumptions, questions, comment: `${questionNumber}: ${choiceNumber}` });
+  assert.equal(revised?.status, 'done', JSON.stringify(revised?.error));
+  assert.deepEqual(revised?.result?.assumptions.platform, { value: 'Instagram', given: true });
+  assert.ok(!revised?.result?.questions.some((q) => q.field === 'platform'), 'the answered question leaves the list');
+  // The same number without a pending choice list stays text, so the control can fail.
+  const plain = await reviseJob({ assumptions: drafted.view?.result?.assumptions, questions: questions.map(({ options: _o, ...q }) => q), comment: `${questionNumber}: ${choiceNumber}` });
+  assert.equal(plain?.result?.assumptions.platform.value, String(choiceNumber));
+});
+
+// --- one consumer for the rubric and the claims rules (CP-14) ----------------------
+
+test('scorer: the rubric reaches the scorer and not the writer; the claims judge reads the visible angle', async () => {
+  const deadline = (i: number, v: Record<string, unknown>): Record<string, unknown> => (i === 1 ? { ...v, angle: 'Available only today' } : v);
+  const r = await run([cjkDraft(deadline), cjkDraft(deadline)], {
+    score: (count, prompt) => {
+      const blocks = prompt.split('<version index=').slice(1);
+      return Array.from({ length: count }, (_, i) => passingScore({ unsupported: (blocks[i] ?? '').includes('Available only today') }));
+    },
+  });
+  const rubric = expertSection('section-2-11.md').trim();
+  for (const call of r.calls) assert.ok(!call.body.includes('6.grounding'), 'the writer call holds no rubric row');
+  for (const call of r.scoreCalls) assert.ok(call.body.includes('6.grounding'));
+  assert.ok(rubric.includes('6.grounding'));
+  assert.ok(r.scoreCalls[0]?.body.includes('Available only today'), 'the angle reaches the claims judge');
+  // The deadline had no number and no pack trigger; the judge alone withholds that version after the repair.
+  assert.equal(r.view?.status, 'done');
+  assert.deepEqual(r.view?.result?.versions.map((v) => v.angle).includes('Available only today'), false);
+  assert.equal(r.view?.result?.versions.length, 2);
+  assert.equal(r.calls.length, 2, 'one repair call');
+});
+
+// --- the template note and its field order (CP-18) -----------------------------------
+
+test('template: a note that holds a booking path the sources hold passes; one the sources lack or that is no path is refused', () => {
+  const url = 'https://example.com/visit';
+  const withNote = (note: string): string =>
+    JSON.stringify({ ...GOLDEN.model_output, versions: GOLDEN.model_output.versions.map((v: Record<string, unknown>, i: number) => (i === 0 ? { ...v, note } : v)) });
+  const sources = { brief: `${GOLDEN.brief} ${url}`, brandText: GOLDEN.brand_text, givenPurpose: 'conversion' as const };
+  const ok = checkDraft(withNote(url), sources);
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  assert.equal(ok.ok && ok.versions[0]?.note, url);
+  assert.equal(checkDraft(withNote('https://elsewhere.example/'), sources).ok, false, 'a path the sources lack');
+  assert.equal(checkDraft(withNote('A nice winter cup'), { ...sources, brief: `${sources.brief} A nice winter cup` }).ok, false, 'sources hold the words, but they are no booking path');
+  assert.equal(checkDraft(withNote(url), { ...sources, brief: GOLDEN.brief }).ok, false, 'the sources do not hold the path');
+});
+
+test('template: the result carries the template field order, and a version note travels to the member', async () => {
+  const url = 'https://example.com/visit';
+  const out = JSON.parse(cjkDraft());
+  out.versions[0].note = url;
+  const r = await run([JSON.stringify(out)], { brief: `${CJK_BRIEF} ${url}` });
+  assert.equal(r.view?.status, 'done', JSON.stringify(r.view?.error));
+  assert.deepEqual(r.view?.result?.field_order, ['headline', 'sub', 'body', 'note', 'cta', 'feeling', 'selling_points']);
+  assert.equal(r.view?.result?.versions[0]?.note, url);
+  assert.equal(r.view?.result?.versions[1]?.note, undefined);
+  assert.match(r.scoreCalls[0]?.body ?? '', /note: https:\/\/example\.com\/visit/, 'the claims judge reads the note');
+});
+
+// --- reply rules (CP-20) -------------------------------------------------------------
+
+function draftWithQuestions(questions: unknown[], open: unknown[] = []): string {
+  return JSON.stringify({ ...JSON.parse(cjkDraft()), questions, open_questions: open });
+}
+
+test('reply rules: action and proof questions are asked in the file order with menu choices, at most three together', async () => {
+  const audience = { field: 'audience', text: '主要對象是誰？', options: ['上班族', '學生', '親子'] };
+  const platform = { field: 'platform', text: '要貼在哪裡？' };
+  const open = [{ field: 'proof', text: '有真實評價嗎？' }, { field: 'action', text: '想請人去哪裡？' }];
+  const r = await run([draftWithQuestions([audience, platform], open)]);
+  assert.equal(r.view?.status, 'done', JSON.stringify(r.view?.error));
+  const fields = r.view?.result?.questions.map((q) => q.field);
+  assert.deepEqual(fields, ['audience', 'platform', 'action'], 'the cap of three drops proof');
+  assert.deepEqual(r.view?.result?.questions[2]?.options, menuOptions('action', 'conversion'));
+  const given = JSON.parse(draftWithQuestions([audience, platform], open));
+  given.audience.given = true;
+  given.platform.given = true;
+  const second = await run([JSON.stringify(given)]);
+  assert.deepEqual(second.view?.result?.questions.map((q) => q.field), ['action', 'proof']);
+  assert.deepEqual(second.view?.result?.questions[1]?.options, menuOptions('proof', 'conversion'));
+});
+
+test('reply rules: an audience question without its choice list is a bad output', async () => {
+  const noList = draftWithQuestions([{ field: 'audience', text: '主要對象是誰？' }]);
+  const r = await run([noList, noList]);
+  assert.equal(r.view?.status, 'failed');
+  assert.equal(r.view?.error?.code, 'bad_model_output');
+  assert.match(r.calls[1]?.body ?? '', /the audience question needs 3 to 4 options, not 0/);
+});
+
+test('reply rules: the assumptions line comes after a draft and the scope line after a revision, in the member language', async () => {
+  const drafted = await run([cjkDraft()]);
+  assert.equal(drafted.view?.result?.assumptions_line, assumptionsLine(drafted.view?.result?.assumptions as Assumptions));
+  const revised = await reviseJob({ assumptions: drafted.view?.result?.assumptions, questions: drafted.view?.result?.questions, comment: '把主標改得溫暖一點' });
+  assert.equal(revised?.result?.scope_line, '只改：主標。其餘不變。');
+  assert.ok(revised?.result?.assumptions_line?.startsWith('我先這樣假設：'));
+  // An English revision gets both lines translated and nothing else.
+  const store = new CopyJobStore({
+    logSink: () => undefined,
+    modelFactory: (provider, apiKey) =>
+      createCopyModel({
+        provider,
+        apiKey,
+        model: 'gem-model',
+        fetchImpl: fakeProviderFetch({ provider: 'gemini', apiKey: KEY, texts: [JSON.stringify({ changes: { headline: 'A warmer winter cup' } })], calls: [], localize: (lines) => lines.map((l) => `EN ${l}`) }, 'gem-model'),
+      }),
+  });
+  const out = store.submit('m', { brief: GOLDEN.brief, brand_text: GOLDEN.brand_text, provider: 'gemini', previous: { headline: 'Winter tea', sub: 'A tin for the cold months', body: 'Warm up.', cta: 'Order today', selling_points: [] }, comment: 'warmer headline' }, KEY);
+  if (out.kind !== 'accepted') throw new Error('not accepted');
+  let view: CopyJobView | undefined;
+  for (let i = 0; i < 400 && view?.status !== 'done' && view?.status !== 'failed'; i += 1) {
+    await new Promise((r) => setTimeout(r, 5));
+    view = store.get('m', out.jobId);
+  }
+  assert.equal(view?.status, 'done', JSON.stringify(view?.error));
+  assert.equal(view?.result?.scope_line, 'EN 只改：主標。其餘不變。');
+  assert.match(view?.result?.assumptions_line ?? '', /^EN 我先這樣假設/);
+});
+
+// --- quality checks are hints (CP-08) ------------------------------------------------
+
+test('advisory: a body of three sentences ships with a plain hint after one repair; a withheld claim and a bad shape still stop', async () => {
+  const longBody = JSON.parse(JSON.stringify(GOLDEN.model_output));
+  longBody.versions[0].body = 'A warm cup. A reusable tin. A quiet evening.';
+  const raw = JSON.stringify(longBody);
+  const r = await run([raw, raw], { brief: GOLDEN.brief, brandText: GOLDEN.brand_text, localize: (l) => l });
+  assert.equal(r.view?.status, 'done', JSON.stringify(r.view?.error));
+  assert.equal(r.calls.length, 2, 'one repair call names the check');
+  assert.match(r.calls[1]?.body ?? '', /body has more than 2 sentences/);
+  assert.deepEqual(r.view?.result?.versions[0]?.hints, ['The body has more than 2 sentences.']);
+  assert.equal(r.view?.result?.versions.length, 3);
+  // A repair that fixes it ships clean.
+  const fixed = await run([raw, JSON.stringify(GOLDEN.model_output)], { brief: GOLDEN.brief, brandText: GOLDEN.brand_text, localize: (l) => l });
+  assert.equal(fixed.view?.result?.versions[0]?.hints, undefined);
+  // The persistent unsupported claim still withholds the affected version.
+  const unsupported = await run([raw, raw], { brief: GOLDEN.brief, brandText: GOLDEN.brand_text, localize: (l) => l, score: (count) => Array.from({ length: count }, (_, i) => passingScore({ unsupported: i === 0 })) });
+  assert.equal(unsupported.view?.result?.versions.length, 2);
+  // A draft that is not the agreed shape is still a bad output.
+  const shape = await run(['{"versions": []}', '{"versions": []}'], { brief: GOLDEN.brief, brandText: GOLDEN.brand_text });
+  assert.equal(shape.view?.error?.code, 'bad_model_output');
+});
+
+// --- member vocabulary on the new fields ------------------------------------------------
+
+test('vocabulary: a code written beside CJK letters is internal vocabulary; ordinary phrases and the member own words are not', async () => {
+  assert.notEqual(memberTextProblem('請補上3.aida的段落'), undefined);
+  assert.notEqual(memberTextProblem('標題要符合1.hook這一項'), undefined);
+  assert.notEqual(memberTextProblem('3.aida'), undefined);
+  assert.equal(memberTextProblem('請補上第三段的內容'), undefined);
+  assert.equal(memberTextProblem('the aidan studio shares a hooked rug'), undefined, 'a code inside a longer Latin word is not a code');
+  const bad = '請補上3.aida的段落';
+  const leaky = { ...(passingScore({ failRows: ['3.aida'] }) as { rows: Record<string, { pass: boolean; reason: string }> }) };
+  leaky.rows['3.aida'] = { pass: false, reason: bad };
+  const r = await run([cjkDraft()], { score: (count) => Array.from({ length: count }, (_, i) => (i === 0 ? leaky : passingScore())) });
+  assert.equal(r.view?.status, 'done');
+  assert.equal(r.view?.result?.versions[0]?.hints, undefined, 'the attached-code reason never reaches the API');
+  assert.ok(!JSON.stringify(r.view?.result).includes('3.aida'));
+  const plain = { ...(passingScore({ failRows: ['3.aida'] }) as { rows: Record<string, { pass: boolean; reason: string }> }) };
+  plain.rows['3.aida'] = { pass: false, reason: '請補上第三段的內容' };
+  const ok = await run([cjkDraft()], { score: (count) => Array.from({ length: count }, (_, i) => (i === 0 ? plain : passingScore())) });
+  assert.deepEqual(ok.view?.result?.versions[0]?.hints, ['請補上第三段的內容']);
 });

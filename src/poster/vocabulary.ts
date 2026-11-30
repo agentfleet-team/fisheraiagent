@@ -60,6 +60,13 @@ const escape = (t: string): string =>
 // not rows: the numbers are an internal record.
 const CODE_PATTERNS = ['lf\\s*-?\\s*\\d', 'life\\s*force\\s*-?\\s*(?:\\d|eight)'];
 
+// A term is a whole word at its edges. A Latin or digit edge is bounded by
+// Latin letters and digits only, so a code written beside CJK text
+// ("請補上3.aida的段落") is found; any other edge is bounded by any letter or digit.
+const edgeIsAscii = (c: string | undefined): boolean => c !== undefined && /[A-Za-z0-9]/.test(c);
+const before = (term: string): string => (edgeIsAscii(term.at(0)) ? '(?<![A-Za-z0-9])' : '(?<![\\p{L}\\p{N}])');
+const after = (term: string): string => (edgeIsAscii(term.at(-1)) ? '(?![A-Za-z0-9])' : '(?![\\p{L}\\p{N}])');
+
 // An explicit framework label followed by a loaded hook code or label. The
 // labels are the framework names; the codes come from the data. A plain word
 // that equals a code ("Curiosity") is not a label.
@@ -68,7 +75,9 @@ const labelCodes = [...HOOKS, ...VARIANT_FORMULAS, ...FRAME_IDS, ...FRAME_LIBRAR
   .map((c) => c.toLowerCase().trim())
   .filter((c) => c !== '')
   .sort((a, b) => b.length - a.length);
-export const LABEL_SOURCE = `(?<![\\p{L}\\p{N}])(?:${LABEL_WORDS.join('|')})\\s*[:：=\\-–]\\s*(?:${labelCodes.map(escape).join('|')})(?![\\p{L}\\p{N}])`;
+export const LABEL_SOURCE = `(?<![A-Za-z0-9])(?:${LABEL_WORDS.join('|')})\\s*[:：=\\-–]\\s*(?:${labelCodes.map((c) => `${escape(c)}${after(c)}`).join('|')})`;
 
-export const INTERNAL_TERM_SOURCE = `(?<![\\p{L}\\p{N}])(?:${[...INTERNAL_TERMS.map(escape), ...CODE_PATTERNS].join('|')})(?![\\p{L}\\p{N}])|${LABEL_SOURCE}`;
+const termSource = (t: string): string => `${before(t)}${escape(t)}${after(t)}`;
+const ASCII_BOUND = (source: string): string => `(?<![A-Za-z0-9])${source}(?![A-Za-z0-9])`;
+export const INTERNAL_TERM_SOURCE = `${[...INTERNAL_TERMS.map(termSource), ...CODE_PATTERNS.map(ASCII_BOUND)].join('|')}|${LABEL_SOURCE}`;
 export const internalTermPattern = (flags = 'iu'): RegExp => new RegExp(INTERNAL_TERM_SOURCE, flags);

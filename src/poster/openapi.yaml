@@ -287,6 +287,8 @@ components:
         same uploads, each photo optionally linked to a product by name.
       properties:
         story: { type: string, maxLength: 50000, description: 'The free brand text.' }
+        jurisdiction: { type: string, maxLength: 120, description: 'Where the brand advertises (for example TW). With industry it selects a prohibited-claim pack the guide carries; no pack applies unless both match.' }
+        industry: { type: string, maxLength: 120, description: 'What the brand sells (for example food). See jurisdiction.' }
         products: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/BrandProduct' } }
         audience: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/AudienceSegment' } }
         colours: { type: array, maxItems: 3, items: { type: string, pattern: '^#[0-9a-fA-F]{6}$' }, description: 'Up to three brand colours as #rrggbb codes: one main plus tints and one accent.' }
@@ -379,6 +381,7 @@ components:
           properties:
             angle: { type: string, maxLength: 80 }
             feeling: { type: string, maxLength: 160 }
+            note: { type: string, maxLength: 200, description: 'Optional. Only a booking path, map link, URL or phone number the member own text holds.' }
             hints:
               type: array
               maxItems: 12
@@ -415,13 +418,13 @@ components:
       additionalProperties: false
       required: [field, text]
       properties:
-        field: { type: string, enum: [purpose, audience, platform, offer, price, period] }
+        field: { type: string, enum: [purpose, audience, platform, action, offer, price, period, proof] }
         text: { type: string, maxLength: 240 }
         options:
           type: array
           maxItems: 8
           items: { type: string, maxLength: 80 }
-          description: The choices of a decision menu, as plain options.
+          description: 'The numbered choices of a question: a decision menu (purpose, platform, action, proof) or the 3 to 4 audience choices. The member answers by the number of the question and of the choice, for example 2: 1.'
     CopyResult:
       description: |
         The copy versions (three for a fresh draft, one for a revision),
@@ -434,8 +437,9 @@ components:
       properties:
         versions: { type: array, items: { $ref: '#/components/schemas/CopyVersion' } }
         assumptions: { $ref: '#/components/schemas/Assumptions' }
-        assumptions_line: { type: string, description: 'The assumptions line (zh-TW briefs).' }
-        scope_line: { type: string, description: 'After a revision: the fields it changed (zh-TW briefs).' }
+        assumptions_line: { type: string, description: 'The assumptions line, in the language of the brief.' }
+        scope_line: { type: string, description: 'After a revision: the fields it changed, in the language of the brief.' }
+        field_order: { type: array, items: { type: string, enum: [headline, sub, body, note, cta, feeling, selling_points] }, description: 'The version fields in the order of the output template.' }
         questions: { type: array, items: { $ref: '#/components/schemas/Question' } }
         reminders:
           type: object

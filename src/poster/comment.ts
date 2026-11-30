@@ -13,7 +13,7 @@
 // direction, alone or beside replacements, goes to the model and the
 // replacements still win over the model's change.
 import { draftSchema, type AssumptionField, type Assumptions, type CopyDraft, type Purpose, type Question } from './contract.js';
-import { isOpenField, normalizeQuestions, type OpenField } from './contract.js';
+import { isOpenField, type OpenField } from './contract.js';
 
 export interface ParsedComment {
   // Copy field → the member's replacement text, applied verbatim.
@@ -70,6 +70,19 @@ function setReplacement(replacements: Partial<CopyDraft>, field: keyof CopyDraft
   return true;
 }
 
+// A question that lists numbered choices is answered by a choice's number or
+// by its words: "2" picks the second choice, "instagram" picks the choice with
+// those letters. Any other text is the member's own answer, kept as written.
+export function choiceOf(q: Question, said: string): string {
+  const options = q.options ?? [];
+  const text = said.trim();
+  if (/^\d{1,2}$/.test(text)) {
+    const picked = options[Number(text) - 1];
+    if (picked !== undefined) return picked;
+  }
+  return options.find((o) => o.toLowerCase() === text.toLowerCase()) ?? said;
+}
+
 // A line "N: text", "N. text", "N) text" or "N、text" answers pending
 // question N (its number on the page). Numbers outside the pending list are
 // direction text, not answers.
@@ -78,7 +91,8 @@ export function parseComment(comment: string, questions: readonly Question[]): P
   const answers = new Map<AssumptionField, string>();
   const openAnswers = new Map<OpenField, string>();
   const direction: string[] = [];
-  const answer = (q: Question, text: string): void => {
+  const answer = (q: Question, said: string): void => {
+    const text = choiceOf(q, said);
     if (isOpenField(q.field)) {
       openAnswers.set(q.field, text);
       direction.push(`${q.field}: ${text}`);

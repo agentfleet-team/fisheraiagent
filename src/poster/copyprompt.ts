@@ -10,6 +10,7 @@
 import { PURPOSES } from './contract.js';
 import { EXPERT_PROMPT_LINES, EXPERT_VERSION, FRAME_OF, HOOKS, MAX_FAB, VARIANT_FORMULAS } from './guide/expert.js';
 import { CHECKS_PROMPT_LINES, CHECKS_VERSION } from './guide/checks.js';
+import { COPY_CHECKLIST_VERSION } from './guide/copychecks.js';
 import { LATIN_GUIDE, LATIN_VERSION } from './guide/latin.js';
 import { BLIND_SPOTS, BLIND_SPOTS_VERSION } from './guide/blindspots.js';
 import { FRAME_LIBRARY, FRAMES_VERSION } from './guide/frames.js';
@@ -33,6 +34,7 @@ export const GUIDE_DATA_VERSIONS: Readonly<Record<string, string>> = {
   blindspots: BLIND_SPOTS_VERSION,
   expert: EXPERT_VERSION,
   checks: CHECKS_VERSION,
+  checklist: COPY_CHECKLIST_VERSION,
   latin: LATIN_VERSION,
 };
 

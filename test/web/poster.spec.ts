@@ -72,7 +72,7 @@ before(async () => {
         provider,
         apiKey,
         model: MODELS[provider],
-        fetchImpl: fakeProviderFetch({ provider, apiKey: KEY, texts: TEXTS, calls }, MODELS[provider]),
+        fetchImpl: fakeProviderFetch({ provider, apiKey: KEY, texts: TEXTS, calls, localize: (lines) => lines.map((l) => `EN ${l}`) }, MODELS[provider]),
       }),
     imageModels: MODELS,
     imageModelFactory: (provider, apiKey) =>
@@ -167,11 +167,11 @@ test('an invited member signs in, stores brand text and a key, and gets a draft'
   assert.equal(await page.locator('#versions .version-card').count(), 3);
   const first = page.locator('#versions .version-card').nth(0);
   assert.equal(await first.locator('h2').textContent(), 'A mug made slowly');
-  assert.equal(await first.locator('ul li').count(), 3);
+  assert.equal(await first.locator(':scope > ul > li').count(), 3);
   assert.match((await first.locator('.v-label').textContent()) ?? '', /a quiet morning cup/);
   // The assumptions line marks given vs assumed, and the questions render.
-  assert.match((await page.textContent('#assumptions')) ?? '', /Platform: Instagram \(assumed\)/);
-  assert.equal(await page.locator('#questions li').count(), 3);
+  assert.match((await page.textContent('#assumptions')) ?? '', /^EN 我先這樣假設/);
+  assert.equal(await page.locator('#questions > li').count(), 3);
   assert.equal(await page.getAttribute('#stage', 'data-stage'), 'copy');
   // The key went to the service only; the browser called no provider.
   assert.deepEqual(providerRequests, []);
@@ -195,6 +195,9 @@ test('hints, notes and the adjust block show as plain text and stay out of the d
       json.result.adjust_title = 'ADJUST-TITLE';
       json.result.reminders = { title: 'REMINDERS-TITLE', items: ['REMINDER-LINE no proof was given'] };
       json.result.questions = [{ field: 'platform', text: 'Which platform?', options: ['Facebook', 'Instagram'] }];
+      json.result.field_order = ['headline', 'sub', 'body', 'note', 'cta', 'feeling', 'selling_points'];
+      json.result.versions[0].note = 'NOTE-LINE https://example.com/visit';
+      json.result.assumptions_line = 'ASSUMPTIONS-LINE from the service';
     }
     await route.fulfill({ response: res, json });
   });
@@ -215,11 +218,68 @@ test('hints, notes and the adjust block show as plain text and stay out of the d
   assert.match((await first.locator('.v-adjust').textContent()) ?? '', /ADJUST-TITLE[\s\S]*ADJUST-LINE/);
   assert.equal(await page.locator('#versions .version-card').nth(1).locator('.v-hints').count(), 0);
   assert.match((await page.textContent('#reminders')) ?? '', /REMINDERS-TITLE[\s\S]*REMINDER-LINE/);
-  assert.match((await page.textContent('#questions')) ?? '', /Which platform\? \(Facebook \/ Instagram\)/);
+  // The choices of a question are a numbered list under the question.
+  assert.equal(await page.locator('#questions > li > ol.q-options > li').count(), 2);
+  assert.deepEqual(await page.locator('#questions .q-options li').allTextContents(), ['Facebook', 'Instagram']);
+  assert.equal(await page.locator('#questions .q-options').evaluate((el) => getComputedStyle(el).listStyleType), 'decimal');
+  // The card shows the fields in the order the service sends (the output template).
+  const order = await first.evaluate((card) =>
+    Array.from(card.children)
+      .map((c) => (c.classList.contains('v-note') ? 'note' : c.tagName === 'H2' ? 'headline' : c.classList.contains('sub') ? 'sub' : c.classList.contains('cta') ? 'cta' : c.classList.contains('v-feeling') ? 'feeling' : c.tagName === 'UL' ? 'selling_points' : c.tagName === 'P' && !c.className ? 'body' : ''))
+      .filter((n) => n !== ''),
+  );
+  assert.deepEqual(order, ['headline', 'sub', 'body', 'note', 'cta', 'feeling', 'selling_points']);
+  assert.equal(await first.locator('.v-note').textContent(), 'NOTE-LINE https://example.com/visit');
+  // The reply-rule lines the service wrote are the lines shown.
+  assert.equal(await page.textContent('#assumptions'), 'ASSUMPTIONS-LINE from the service');
+  assert.equal(await page.isHidden('#scope-line'), true);
   // Approve: the final copy holds the five copy fields only.
   await first.locator('.v-approve').click();
   const finalText = (await page.textContent('#final-text')) ?? '';
-  assert.doesNotMatch(finalText, /HINT-LINE|ADJUST-LINE/);
+  assert.doesNotMatch(finalText, /HINT-LINE|ADJUST-LINE|NOTE-LINE/);
+  await context.close();
+});
+
+// A numbered choice answered in the comment box ends up as the choice itself,
+// and the revision shows the reply lines the service wrote.
+test('a revision answers a numbered choice and shows the assumptions line and the scope line', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  let first = true;
+  await page.route('**/v1/copy-jobs/*', async (route) => {
+    const res = await route.fetch();
+    const json = await res.json();
+    if (json.result && first) {
+      first = false;
+      json.result.questions = [{ field: 'platform', text: 'Which platform?', options: ['Facebook', 'Instagram'] }];
+      json.result.assumptions.platform = { value: 'not decided', given: false };
+    }
+    await route.fulfill({ response: res, json });
+  });
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  await page.click('#settings-btn');
+  await page.fill('#brand-input', BRAND);
+  await page.fill('#key-openai', KEY);
+  await page.click('#save-settings');
+  await page.click('#close-drawer');
+  await page.selectOption('#provider-select', 'openai');
+  await page.fill('#brief-input', 'Poster for the autumn mug launch. Highlight the 350 ml stoneware mug in moss green.');
+  setTexts(GOOD);
+  await page.click('#submit-btn');
+  await page.waitForSelector('#result:not([hidden])');
+  assert.equal(await page.isHidden('#scope-line'), true, 'a draft has no scope line');
+  await page.locator('#versions .version-card').nth(0).locator('.v-revise').click();
+  setTexts(JSON.stringify({ changes: { headline: 'Autumn mugs, thrown slowly' } }));
+  await page.fill('#comment-input', '1: 2');
+  await page.click('#revise-btn');
+  await page.waitForFunction(() => document.querySelectorAll('#versions .version-card').length === 4);
+  assert.match((await page.textContent('#assumptions')) ?? '', /^EN 我先這樣假設.*平台＝Instagram（你提供）/);
+  assert.equal(await page.textContent('#scope-line'), 'EN 只改：主標。其餘不變。');
+  assert.equal(await page.isHidden('#scope-line'), false);
+  assert.equal(await page.locator('#questions li').count(), 0, 'the answered question is gone');
   await context.close();
 });
 
@@ -496,8 +556,8 @@ test('revisions: brief -> literal + model revisions -> approve v4 byte for byte;
   await page.waitForSelector('#result:not([hidden])');
   assert.equal(await cardCount(page), 3);
   // The assumptions line marks given vs assumed; the questions render numbered.
-  assert.match((await page.textContent('#assumptions')) ?? '', /Platform: Instagram \(assumed\)/);
-  assert.equal(await page.locator('#questions li').count(), 3);
+  assert.match((await page.textContent('#assumptions')) ?? '', /^EN 我先這樣假設/);
+  assert.equal(await page.locator('#questions > li').count(), 3);
 
   // Pick v1 as the revision base: its Revise button selects the card.
   await page.locator('#versions .version-card').nth(0).locator('.v-revise').click();

@@ -2,17 +2,21 @@
 // The text under guides/expert/ is copied verbatim by a script from the port
 // map; this module never writes guide content. It loads seven sections through
 // the same sha256-checked loader as expert.ts and reads out of them:
-//   2.7  decision menus (CP-07)             2.8  copy-brief checks pointer (CP-08)
+//   2.7  decision menus (CP-07)             2.8  copy-brief checks pointer (CP-08;
+//        the list itself is guide/copychecks.ts, read from section 3.1)
 //   2.11 rubric rows, judge rules, claims judge, delivery rule (CP-14)
 //   2.12 notes and suggestions rows, closed fact set, titles (CP-15)
 //   2.13 prohibited-claim row shape and the jurisdiction pack (CP-16)
 //   2.15 output template field order (CP-18)
 //   2.16 reply rules (CP-20)
-// A section that loses a part this module reads fails at startup, not in a job.
+// Each loaded value has one runtime consumer; the consumers are named at the
+// value. A section that loses a part this module reads fails at startup, not
+// in a job.
 
+import { ASSUMPTION_FIELDS, OPEN_FIELDS, PURPOSES, isOpenField, type Assumptions, type Purpose, type Question } from '../contract.js';
 import { expertSection } from './expert.js';
 
-export const CHECKS_VERSION = 'copy-checks-v1';
+export const CHECKS_VERSION = 'copy-checks-v2';
 
 const need = <T>(value: T | undefined | null, what: string): T => {
   if (value === undefined || value === null || (Array.isArray(value) && value.length === 0)) {
@@ -28,7 +32,6 @@ const tableRows = (body: string): string[][] => body.split('\n').filter((l) => l
 const lineWith = (body: string, start: string): string => need(body.split('\n').find((l) => l.startsWith(start)), `the line "${start}"`);
 
 const S27 = expertSection('section-2-7.md');
-const S28 = expertSection('section-2-8.md');
 const S211 = expertSection('section-2-11.md');
 const S212 = expertSection('section-2-12.md');
 const S213 = expertSection('section-2-13.md');
@@ -42,12 +45,22 @@ export interface Menu {
   name: string;
   ask: string;
   decide: string;
+  // The options cell as the guide writes it, and as plain choices.
+  raw: string;
   options: readonly string[];
 }
 
-// A menu option as a member reads it: the trailing remark in parentheses is a
-// note for the engine, not part of the choice.
-const plainOption = (o: string): string => unquote(o.replace(/\s*\([^)]*\)\s*$/, '')).trim();
+// A menu option as a member reads it: a trailing remark in parentheses, a
+// bracketed note and a closing sentence in quotes are notes for the engine, not
+// part of the choice.
+const plainOption = (o: string): string =>
+  unquote(
+    o
+      .replace(/\s*\[[^\]]*\]/g, '')
+      .replace(/\.\s+".*$/s, '')
+      .replace(/\.$/, '')
+      .replace(/\s*\([^)]*\)\s*$/, ''),
+  ).trim();
 
 function parseMenus(body: string): readonly Menu[] {
   const rows = tableRows(body).filter((c) => /^\d+ /.test(c[0] ?? ''));
@@ -59,6 +72,7 @@ function parseMenus(body: string): readonly Menu[] {
         name: need(head?.[2], 'a menu name'),
         ask: need(c[1], 'a menu ask-when'),
         decide: need(c[2], 'a menu decide-when'),
+        raw: need(c[3], 'menu options'),
         options: need(c[3], 'menu options').split(';').map(plainOption).filter((o) => o !== ''),
       };
     }),
@@ -69,12 +83,41 @@ function parseMenus(body: string): readonly Menu[] {
 export const MENUS: readonly Menu[] = parseMenus(S27);
 const menuNamed = (name: string): Menu => need(MENUS.find((m) => m.name === name), `the menu "${name}"`);
 
-// The menus a member question draws its numbered options from: the purpose
-// question from menu 1, the platform question from the channel menu.
-const QUESTION_MENU: Readonly<Record<string, string>> = { purpose: 'Purpose', platform: 'Channel' };
+// The menu each member question draws its numbered options from: the purpose
+// question from menu 1, the platform question from the channel menu, the
+// action question from the CTA destination menu and the proof question from
+// the proof menu. Audience has no menu; the model proposes its 3 to 4 options.
+const QUESTION_MENU: Readonly<Record<string, string>> = { purpose: 'Purpose', platform: 'Channel', action: 'CTA destination', proof: 'Proof' };
 export const MENU_FOR_QUESTION: Readonly<Record<string, Menu>> = Object.fromEntries(
   Object.entries(QUESTION_MENU).map(([field, name]) => [field, menuNamed(name)]),
 );
+
+// "conversion: a; b; social: x, y; brand: z; no CTA" -> the options of one
+// purpose. A menu whose options carry no purpose headings has one list.
+function optionsForPurpose(menu: Menu, purpose: Purpose | undefined): string[] {
+  if (!PURPOSES.some((p) => menu.raw.includes(`${p}: `))) return [...menu.options];
+  if (purpose === undefined) return [];
+  const out: string[] = [];
+  let current: string | undefined;
+  for (const token of menu.raw.split(';').map((t) => t.trim())) {
+    const head = /^(conversion|social|brand): (.*)$/.exec(token);
+    if (head !== null) current = head[1];
+    const text = head === null ? token : (head[2] ?? '');
+    if (current !== purpose) continue;
+    out.push(...text.split(/,\s+/).map(plainOption).filter((o) => o !== ''));
+  }
+  return out;
+}
+
+// The numbered choices a question carries, from its menu; undefined when the
+// field has no menu (audience, offer, period, price) or the purpose is needed
+// and unknown.
+export function menuOptions(field: string, purpose: Purpose | undefined): string[] | undefined {
+  const menu = MENU_FOR_QUESTION[field];
+  if (menu === undefined) return undefined;
+  const options = optionsForPurpose(menu, purpose);
+  return options.length === 0 ? undefined : options;
+}
 
 // --- 2.11 rubric, judge rules, claims judge ----------------------------------
 
@@ -225,8 +268,36 @@ function parsePack(body: string): readonly ClaimRow[] {
   return need(rows, 'the jurisdiction pack rows');
 }
 
-export const PACK_ROWS: readonly ClaimRow[] = parsePack(S213);
-export const PACK_LAWS: readonly string[] = [...new Set(PACK_ROWS.map((r) => r.law))];
+// One jurisdiction pack: the rows that apply to a tenant whose brand profile
+// names this jurisdiction and industry (guide: "TW food-and-beverage
+// jurisdiction pack"). The pack is selected by the tenant, never by default.
+export interface Pack {
+  jurisdiction: string;
+  industry: string;
+  rows: readonly ClaimRow[];
+  laws: readonly string[];
+}
+
+const packHead = need(/^(\w+) ([\w-]+) jurisdiction pack/m.exec(S213), 'the jurisdiction pack heading');
+const packRows = parsePack(S213);
+export const PACKS: readonly Pack[] = [
+  {
+    jurisdiction: need(packHead[1], 'the pack jurisdiction'),
+    industry: need(packHead[2], 'the pack industry'),
+    rows: packRows,
+    laws: [...new Set(packRows.map((r) => r.law))],
+  },
+];
+
+// The pack a brand profile selects: the jurisdiction word equals the pack's
+// and the industry word is the pack's industry or one of its words
+// ("food-and-beverage": food, beverage). No match, no pack.
+export function packFor(profile: { jurisdiction?: string | undefined; industry?: string | undefined } | undefined): Pack | undefined {
+  const j = profile?.jurisdiction?.trim().toLowerCase();
+  const i = profile?.industry?.trim().toLowerCase();
+  if (j === undefined || i === undefined) return undefined;
+  return PACKS.find((p) => p.jurisdiction.toLowerCase() === j && (p.industry.toLowerCase() === i || p.industry.toLowerCase().split('-').includes(i)));
+}
 
 export interface ClaimHit {
   term: string;
@@ -237,14 +308,14 @@ export interface ClaimHit {
   sourceAllowed: boolean;
 }
 
-// Every pack term in a text, with whether the member's own text holds it. A
+// Every term of the tenant's pack in a text, with whether the member's own text holds it. A
 // term the member did not write is an unsupported claim; a term the member
 // wrote that the law still refuses (source_allowed false) is a hint.
-export function claimHits(text: string, memberText: string): ClaimHit[] {
+export function claimHits(pack: Pack, text: string, memberText: string): ClaimHit[] {
   const t = text.normalize('NFKC');
   const own = memberText.normalize('NFKC');
   const out: ClaimHit[] = [];
-  for (const row of PACK_ROWS) {
+  for (const row of pack.rows) {
     for (const m of t.matchAll(row.pattern)) {
       out.push({ term: m[0], law: row.law, memberWrote: own.includes(m[0]), sourceAllowed: row.sourceAllowed });
     }
@@ -263,6 +334,25 @@ const blockIndex = (name: string): number => need(TEMPLATE_BLOCKS.findIndex((b) 
 export const BLOCK_ORDER: Readonly<{ notes: number; adjust: number }> = { notes: blockIndex('situational notes'), adjust: blockIndex('you can adjust') };
 if (BLOCK_ORDER.notes > BLOCK_ORDER.adjust) throw new Error('guides/expert: the notes block must come before the adjust block');
 
+// The template names a field in its own words; this API carries the version
+// fields below under these keys. A template field with no key here (usage,
+// proposition, audience, offer) is a frozen-brief or assumptions value the page
+// shows on the assumptions line, not on the card.
+const VERSION_FIELD_OF: Readonly<Record<string, string>> = {
+  headline: 'headline',
+  subhead: 'sub',
+  body: 'body',
+  note: 'note',
+  CTA: 'cta',
+  feeling: 'feeling',
+  'selling points': 'selling_points',
+};
+
+// The version fields in the order the template shows them. This is the order
+// the result carries and the page renders.
+export const FIELD_ORDER: readonly string[] = need(TEMPLATE_FIELDS.map((f) => VERSION_FIELD_OF[f]).filter((f): f is string => f !== undefined), 'the version fields of the template');
+for (const f of ['headline', 'sub', 'body', 'cta']) need(FIELD_ORDER.includes(f) ? f : undefined, `the template field ${f}`);
+
 // --- 2.16 reply rules --------------------------------------------------------
 
 const assumptionsRule = lineWith(S216, '- Assumptions line');
@@ -280,6 +370,42 @@ const COUNT_WORDS: Readonly<Record<string, number>> = { one: 1, two: 2, three: 3
 export const MAX_QUESTIONS = need(COUNT_WORDS[need(/At most (\w+)\./.exec(questionRule)?.[1], 'the question maximum').toLowerCase()], 'a known question maximum');
 const optionRange = need(/(\d) to (\d) proposed/.exec(questionRule), 'the audience option range');
 export const AUDIENCE_OPTIONS = { min: Number(optionRange[1]), max: Number(optionRange[2]) };
+
+// The template names the purpose question "goal"; every other name is its field.
+const FIELD_OF_QUESTION: Readonly<Record<string, string>> = { goal: 'purpose' };
+const QUESTION_FIELD_ORDER: readonly string[] = QUESTION_ORDER.map((n) => FIELD_OF_QUESTION[n] ?? n);
+for (const f of QUESTION_FIELD_ORDER) {
+  if (![...ASSUMPTION_FIELDS, ...OPEN_FIELDS].some((q) => q === f)) throw new Error(`guides/expert: the question "${f}" is not a question field`);
+}
+
+// Questions in the reply rules' order, only for fields still assumed, at most
+// MAX_QUESTIONS together. A field the rule does not name goes after the named
+// ones, in field order.
+export function normalizeQuestions(questions: readonly Question[], assumptions: Assumptions): Question[] {
+  const seen = new Set<Question['field']>();
+  const allFields: readonly string[] = [...ASSUMPTION_FIELDS, ...OPEN_FIELDS];
+  const rank = (f: string): number => {
+    const i = QUESTION_FIELD_ORDER.indexOf(f);
+    return i < 0 ? QUESTION_FIELD_ORDER.length + allFields.indexOf(f) : i;
+  };
+  return questions
+    .filter((q) => {
+      if (seen.has(q.field) || (!isOpenField(q.field) && assumptions[q.field].given)) return false;
+      seen.add(q.field);
+      return true;
+    })
+    .sort((a, b) => rank(a.field) - rank(b.field))
+    .slice(0, MAX_QUESTIONS);
+}
+
+// The numbered choices of a question from its decision menu, replacing any the
+// model wrote (a menu field's choices are the guide's); the audience question
+// keeps the 3 to 4 options the model proposed.
+export const withMenuOptions = (questions: readonly Question[], purpose: Purpose | undefined): Question[] =>
+  questions.map((q) => {
+    const options = menuOptions(q.field, purpose);
+    return options === undefined ? q : { ...q, options };
+  });
 
 export interface AssumptionsLike {
   purpose: { value: string; given: boolean };
@@ -314,18 +440,14 @@ export function scopeLine(changed: readonly string[]): string | undefined {
 
 const labelled = (label: string, body: string): string => `${label}\n${body.trim()}`;
 
-// Each section as the script copied it, so the model reads the source and not
-// a paraphrase. 2.8 and 2.12 are engine-side data (the checks list pointer and
-// the note rows the code renders) and are not sent to the writer.
+// What the writer reads of this module: the decision menus, as the script
+// copied them, so the model reads the source and not a paraphrase. Every other
+// section here has one consumer in code: the rubric and the claims rules go to
+// the scorer (score.ts), the pack rows to the claim check (check.ts), the
+// notes, the reply lines and the template order to the result (jobs.ts).
 export const CHECKS_PROMPT_LINES: readonly string[] = [
   labelled('Decision menus. Decide each one the way its row says; ask only when "ask when" holds, and then as short numbered options:', S27),
-  labelled('Prohibited claims. The jurisdiction pack below applies to every version; copy never holds these terms unless the row allows the member\'s own words:', S213),
-  labelled('Reply rules:', S216),
-  labelled('Rubric and claims judge. A separate scorer applies these rules to every version after you write; write to pass them:', S211),
 ];
 
 // The scorer's rules, verbatim.
 export const SCORER_RULES: string = S211.trim();
-
-// What the unextracted checks list (2.8) points at.
-export const CHECKS_POINTER: string = S28.trim();

@@ -2,11 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { checkDraft, checkRevision, parseDraft, parseRevision, sellingPointText, type CheckResult, type FrozenBrief, type InternalStrategy } from './check.js';
 import { judgeHeadlines } from './judge.js';
 import { scoreVersions, type ScoreInput, type VersionScore } from './score.js';
-import { BLOCK_ORDER, NOTES_TITLE, PACK_LAWS, SUGGESTIONS_TITLE, assumptionsLine, noteBlocks, scopeLine } from './guide/checks.js';
+import { BLOCK_ORDER, FIELD_ORDER, NOTES_TITLE, SUGGESTIONS_TITLE, assumptionsLine, noteBlocks, normalizeQuestions, packFor, scopeLine } from './guide/checks.js';
+import { localizeLines } from './localize.js';
 import { isCjkBrief } from './guide/expert.js';
 import { applyAnswers, applyReplacements, parseComment } from './comment.js';
 import { COPY_PROMPT_VERSION, FRAME_OF } from './copyprompt.js';
-import { isOpenField, isReviseRequest, normalizeQuestions, type Assumptions, type CopyDraft, type CopyResult, type CopyVersion, type CopyJobRequest, type CopyRequest, type Provider, type Purpose, type Question, type ReviseRequest, type Stage } from './contract.js';
+import { isOpenField, isReviseRequest, type Assumptions, type CopyDraft, type CopyResult, type CopyVersion, type CopyJobRequest, type CopyRequest, type Provider, type Purpose, type Question, type ReviseRequest, type Stage } from './contract.js';
 import { errorView, PosterError, posterCodeOf, type PosterErrorCode, type PosterErrorView } from './errors.js';
 import { logLine, type PosterLogFields, type PosterLogSink, type PosterNode } from './log.js';
 import type { CopyModel } from './models.js';
@@ -107,7 +108,7 @@ export class CopyJobStore {
       const made = isReviseRequest(request)
         ? await reviseAndCheck(model, request, ctx)
         : await draftAndCheck(model, request, ctx);
-      record.result = resultOf(made, request);
+      record.result = await resultOf(made, request, model, ctx);
       record.status = 'done';
       // The frame and the drivers stay in the record and the logs; the
       // member-facing result above holds none of them.
@@ -164,7 +165,8 @@ type Scorer = (input: ScoreInput) => Promise<VersionScore[]>;
 // call is an attempt of its node and every check run a check attempt; each
 // logs node_start then node_end, or node_fail with the fixed code that
 // ends the job.
-type Made = { versions: CopyVersion[]; assumptions: Assumptions; questions: Question[]; strategies: InternalStrategy[]; brief?: FrozenBrief | undefined };
+// `literal` marks a revision made of the member's own text only: the job makes no model call at all, so its reply lines stay in the guide's language.
+type Made = { versions: CopyVersion[]; assumptions: Assumptions; questions: Question[]; strategies: InternalStrategy[]; brief?: FrozenBrief | undefined; literal?: true };
 
 async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogContext): Promise<Made> {
   const call = async (attempt: number, prompt: string): Promise<string> => {
@@ -214,11 +216,11 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
       logLine(ctx.sink, 'node_fail', { ...fields, code: posterCodeOf(err) });
       throw err;
     }
-    // S20 is a hint: after the repair call the candidate stands, and the
-    // log counts the headlines still misread. An unsupported claim is the one
+    // S20 and the quality checks are hints: after the repair call the
+    // candidate stands with its hints, and the log counts the problems left. An unsupported claim is the one
     // failure that withholds: the candidate stands without those versions, and
     // a draft with none left fails as an invented fact.
-    if (!checked.ok && (checked.kind === 'misaligned' || checked.kind === 'unsupported') && attempt >= MAX_REPAIR_CALLS) {
+    if (!checked.ok && (checked.kind === 'advisory' || checked.kind === 'unsupported') && attempt >= MAX_REPAIR_CALLS) {
       const c = checked.candidate;
       const kept = c.versions.map((v, i) => ({ v, i })).filter(({ i }) => !c.unsupported.includes(i));
       if (kept.length === 0) {
@@ -260,6 +262,7 @@ function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogConte
             : await score({
                 brief: request.brief,
                 brandText: brandSourceText(request),
+                purpose: request.purpose ?? parsed.purpose.value,
                 proposition: parsed.brief.proposition.value,
                 versions: parsed.versions.map((v) => ({ ...v, selling_points: v.selling_points.map(sellingPointText) })),
               });
@@ -269,6 +272,7 @@ function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogConte
           givenPurpose: request.purpose,
           headlineDesires,
           scores,
+          pack: packFor(request.brand_profile),
         });
       },
     },
@@ -315,6 +319,7 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
       assumptions,
       questions,
       strategies: [{ frame: FRAME_OF[assumptions.purpose.value], life_forces: [] }],
+      literal: true,
     };
   }
 
@@ -338,7 +343,14 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
         if (patch !== undefined) {
           const { selling_points: points, ...text } = patch.changes;
           const revised: CopyDraft = { ...request.previous, ...text, ...(points === undefined ? {} : { selling_points: points.map(sellingPointText) }), ...parsed.replacements };
-          scored = (await score({ brief: request.brief, brandText: brandSourceText(request), versions: [{ ...revised, feeling: patch.feeling ?? request.feeling }] }))[0];
+          scored = (
+            await score({
+              brief: request.brief,
+              brandText: brandSourceText(request),
+              purpose: assumptions.purpose.value,
+              versions: [{ ...revised, feeling: patch.feeling ?? request.feeling, angle: patch.angle ?? request.angle }],
+            })
+          )[0];
         }
         return checkRevision(output, {
           headlineDesire: judged,
@@ -354,6 +366,7 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
           lockedFields: new Set(parsed.answers.keys()),
           replacements: parsed.replacements,
           givenPurpose: request.purpose,
+          pack: packFor(request.brand_profile),
         });
       },
     },
@@ -363,44 +376,97 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
 
 const COPY_FIELDS: readonly (keyof CopyDraft)[] = ['headline', 'sub', 'body', 'selling_points', 'cta'];
 
-// The member-facing result: the versions with their hints, the reply-rule
-// lines, the situational notes and each draft version's "you can adjust"
-// block. The notes and the lines are rows of the guide (section 2.12 and 2.16),
-// shown for a zh-TW brief because the rows are zh-TW text. Keys follow the
-// output template: the versions, then the notes block, then the adjust title.
-function resultOf(made: Made, request: CopyJobRequest): CopyResult {
+// The guide's lines of one result, in the guide's language: the reply lines,
+// the situational notes and the "you can adjust" lines with their titles.
+interface GuideLines {
+  assumptions: string;
+  scope?: string;
+  notesTitle?: string;
+  notes: string[];
+  adjustTitle?: string;
+  // The suggestion rows; {{cta}} stands for each version's call to action.
+  suggestions: string[];
+}
+
+const flatten = (g: GuideLines): string[] => [g.assumptions, ...(g.scope === undefined ? [] : [g.scope]), ...(g.notesTitle === undefined ? [] : [g.notesTitle]), ...g.notes, ...(g.adjustTitle === undefined ? [] : [g.adjustTitle]), ...g.suggestions];
+
+function rebuild(g: GuideLines, lines: readonly string[]): GuideLines {
+  let i = 0;
+  const next = (): string => lines[i++] ?? '';
+  const out: GuideLines = { assumptions: next(), notes: [], suggestions: [] };
+  if (g.scope !== undefined) out.scope = next();
+  if (g.notesTitle !== undefined) out.notesTitle = next();
+  out.notes = g.notes.map(next);
+  if (g.adjustTitle !== undefined) out.adjustTitle = next();
+  out.suggestions = g.suggestions.map(next);
+  return out;
+}
+
+// The member-facing result: the versions with their hints, the field order of
+// the output template, the reply-rule lines, the situational notes and each
+// draft version's "you can adjust" block. The notes and the lines are rows of
+// the guide (sections 2.12 and 2.16), selected by their conditions for every
+// brief; a brief in a language other than the rows' own gets the same selected
+// lines translated by one call, and none of them when the call fails. Keys
+// follow the output template: the versions, then the notes block, then the
+// adjust title.
+async function resultOf(made: Made, request: CopyJobRequest, model: CopyModel, ctx: NodeLogContext): Promise<CopyResult> {
   const cjk = isCjkBrief(request.brief);
   const revising = isReviseRequest(request);
-  const base: CopyResult = { versions: made.versions, assumptions: made.assumptions, questions: made.questions, prompt_version: COPY_PROMPT_VERSION };
-  if (!cjk) return base;
-  base.assumptions_line = assumptionsLine(made.assumptions);
+  const base: CopyResult = {
+    versions: made.versions,
+    assumptions: made.assumptions,
+    questions: made.questions,
+    field_order: [...FIELD_ORDER],
+    prompt_version: COPY_PROMPT_VERSION,
+  };
+  const guide: GuideLines = { assumptions: assumptionsLine(made.assumptions), notes: [], suggestions: [] };
   if (revising) {
     const version = made.versions[0];
     const changed = COPY_FIELDS.filter((f) => version !== undefined && JSON.stringify(version[f]) !== JSON.stringify(request.previous[f]));
     const line = scopeLine(changed);
-    if (line !== undefined) base.scope_line = line;
-    return base;
+    if (line !== undefined) guide.scope = line;
+  } else if (made.brief !== undefined) {
+    const brief = made.brief;
+    const pack = packFor(request.brand_profile);
+    const blocks = noteBlocks(
+      {
+        purpose: made.assumptions.purpose.value,
+        proof_supplied: brief.proof.items.length > 0,
+        channel_named: made.assumptions.platform.given,
+        date_named: brief.period.given,
+        audience_named: made.assumptions.audience.given,
+        laws: pack?.laws ?? [],
+        industry: request.brand_profile?.industry,
+      },
+      pack !== undefined,
+    );
+    guide.notes = blocks.notes;
+    if (blocks.notes.length > 0) guide.notesTitle = NOTES_TITLE;
+    guide.suggestions = blocks.suggestions('{{cta}}');
+    if (guide.suggestions.length > 0) guide.adjustTitle = SUGGESTIONS_TITLE;
   }
-  const brief = made.brief;
-  if (brief === undefined) return base;
-  const blocks = noteBlocks(
-    {
-      purpose: made.assumptions.purpose.value,
-      proof_supplied: brief.proof.items.length > 0,
-      channel_named: made.assumptions.platform.given,
-      date_named: brief.period.given,
-      audience_named: made.assumptions.audience.given,
-      laws: PACK_LAWS,
-    },
-    true,
-  );
+  let lines: GuideLines | undefined = guide;
+  if (!cjk && made.literal === true) lines = undefined;
+  else if (!cjk) {
+    const logged: PosterLogFields = { node: 'localize', job_id: ctx.job_id, provider: ctx.provider };
+    logLine(ctx.sink, 'node_start', logged);
+    const translated = await localizeLines(model, request.brief, flatten(guide));
+    logLine(ctx.sink, translated === undefined ? 'node_fail' : 'node_end', translated === undefined ? { ...logged, code: 'bad_model_output' } : logged);
+    lines = translated === undefined ? undefined : rebuild(guide, translated);
+  }
+  if (lines === undefined) return base;
+  base.assumptions_line = lines.assumptions;
+  if (lines.scope !== undefined) base.scope_line = lines.scope;
+  if (revising) return base;
+  const adjusts = lines;
   base.versions = made.versions.map((v) => {
-    const adjust = blocks.suggestions(v.cta);
+    const adjust = adjusts.suggestions.map((t) => t.replaceAll('{{cta}}', v.cta));
     return adjust.length === 0 ? v : { ...v, adjust };
   });
   const parts: [number, () => void][] = [
-    [BLOCK_ORDER.notes, () => { if (blocks.notes.length > 0) base.reminders = { title: NOTES_TITLE, items: blocks.notes }; }],
-    [BLOCK_ORDER.adjust, () => { base.adjust_title = SUGGESTIONS_TITLE; }],
+    [BLOCK_ORDER.notes, () => { if (lines.notesTitle !== undefined && lines.notes.length > 0) base.reminders = { title: lines.notesTitle, items: lines.notes }; }],
+    [BLOCK_ORDER.adjust, () => { if (lines.adjustTitle !== undefined) base.adjust_title = lines.adjustTitle; }],
   ];
   for (const [, put] of [...parts].sort((a, b) => a[0] - b[0])) put();
   return base;

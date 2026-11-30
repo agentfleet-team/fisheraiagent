@@ -480,6 +480,13 @@
   let questions = []; // [{n, text}]
   let reminders = null; // {title, items} — the notes of the draft
   let adjustTitle = ''; // the title of each version's adjust block
+  // The card fields in the order the output template gives them (the service
+  // sends it); this is only the order of a session saved before it was sent.
+  const DEFAULT_FIELD_ORDER = ['headline', 'sub', 'body', 'note', 'cta', 'feeling', 'selling_points'];
+  let fieldOrder = DEFAULT_FIELD_ORDER;
+  // The reply-rule lines the service wrote: the assumptions line after a draft
+  // or a revision, and the scope line after a revision.
+  let replyLines = { assumptions: '', scope: '' };
   let selected = -1;
   let approved = -1;
   let busy = false;
@@ -1305,7 +1312,7 @@
     versions = loadVersions();
     assumptions = loadAssumptions();
     questions = loadQuestions();
-    ({ reminders, adjustTitle } = loadReminders());
+    ({ reminders, adjustTitle, fieldOrder, replyLines } = loadReminders());
     approved = loadApproved();
     if (versions.length > 0) {
       selected = versions.length - 1;
@@ -1473,7 +1480,14 @@
   function loadReminders() {
     const r = loadJson(LS_REMINDERS, null);
     const ok = r && typeof r === 'object' && r.reminders && typeof r.reminders.title === 'string' && Array.isArray(r.reminders.items);
-    return { reminders: ok ? r.reminders : null, adjustTitle: r && typeof r.adjustTitle === 'string' ? r.adjustTitle : '' };
+    const order = r && Array.isArray(r.fieldOrder) && r.fieldOrder.every((f) => typeof f === 'string') && r.fieldOrder.length > 0 ? r.fieldOrder : DEFAULT_FIELD_ORDER;
+    const lines = r && r.replyLines && typeof r.replyLines === 'object' ? r.replyLines : {};
+    return {
+      reminders: ok ? r.reminders : null,
+      adjustTitle: r && typeof r.adjustTitle === 'string' ? r.adjustTitle : '',
+      fieldOrder: order,
+      replyLines: { assumptions: typeof lines.assumptions === 'string' ? lines.assumptions : '', scope: typeof lines.scope === 'string' ? lines.scope : '' },
+    };
   }
 
   function loadQuestions() {
@@ -1485,7 +1499,7 @@
   const saveMeta = () => {
     localStorage.setItem(LS_ASSUMPTIONS, JSON.stringify(assumptions));
     localStorage.setItem(LS_QUESTIONS, JSON.stringify(questions));
-    localStorage.setItem(LS_REMINDERS, JSON.stringify({ reminders, adjustTitle }));
+    localStorage.setItem(LS_REMINDERS, JSON.stringify({ reminders, adjustTitle, fieldOrder, replyLines }));
   };
 
   function resetSession() {
@@ -1494,6 +1508,8 @@
     questions = [];
     reminders = null;
     adjustTitle = '';
+    fieldOrder = DEFAULT_FIELD_ORDER;
+    replyLines = { assumptions: '', scope: '' };
     selected = -1;
     approved = -1;
     briefInput.value = '';
@@ -1504,6 +1520,7 @@
     setStage('empty');
     $('versions').replaceChildren();
     $('assumptions').hidden = true;
+    $('scope-line').hidden = true;
     $('questions').replaceChildren();
     $('questions').hidden = true;
     $('questions-intro').hidden = true;
@@ -1540,30 +1557,44 @@
       label.className = 'v-label';
       label.textContent = `v${i + 1}${v.angle ? ` · ${v.angle}` : ''}${i === approved ? ` (${t('approvedTag')})` : ''}`;
       card.append(label);
+      // Each field of the version as an element; the card appends them in the
+      // order of the output template (fieldOrder, from the service).
+      const parts = {};
       if (v.feeling) {
         const f = document.createElement('p');
         f.className = 'v-feeling hint';
         f.textContent = v.feeling;
-        card.append(f);
+        parts.feeling = f;
       }
       const h = document.createElement('h2');
       h.textContent = v.draft.headline;
+      parts.headline = h;
       const sub = document.createElement('p');
       sub.className = 'sub';
       sub.textContent = v.draft.sub;
+      parts.sub = sub;
       const body = document.createElement('p');
       body.textContent = v.draft.body;
+      parts.body = body;
+      if (v.note) {
+        const note = document.createElement('p');
+        note.className = 'v-note';
+        note.textContent = v.note;
+        parts.note = note;
+      }
       const points = document.createElement('ul');
       for (const point of v.draft.selling_points) {
         const li = document.createElement('li');
         li.textContent = point;
         points.append(li);
       }
+      parts.selling_points = points;
       const cta = document.createElement('p');
       cta.className = 'cta';
       const ctaSpan = document.createElement('span');
       ctaSpan.textContent = v.draft.cta;
       cta.append(ctaSpan);
+      parts.cta = cta;
       const row = document.createElement('div');
       row.className = 'form-row';
       const copyBtn = document.createElement('button');
@@ -1582,7 +1613,7 @@
       cardApprove.textContent = t('approve');
       cardApprove.addEventListener('click', () => approveVersion(i));
       row.append(copyBtn, cardRevise, cardApprove);
-      card.append(h, sub, body, points, cta);
+      for (const name of fieldOrder) if (parts[name]) card.append(parts[name]);
       // Plain hints the member may use, and the "you can adjust" lines; both
       // arrive from the service as member text and withhold nothing.
       for (const [cls, title, lines] of [
@@ -1636,6 +1667,15 @@
   // platform — member-given values marked "you said", the rest "assumed".
   function renderAssumptions() {
     const line = $('assumptions');
+    const scope = $('scope-line');
+    scope.textContent = replyLines.scope;
+    scope.hidden = replyLines.scope === '';
+    // The service's assumptions line (the reply rules' wording) wins.
+    if (replyLines.assumptions) {
+      line.textContent = replyLines.assumptions;
+      line.hidden = false;
+      return;
+    }
     if (!assumptions) {
       line.hidden = true;
       line.textContent = '';
@@ -1664,8 +1704,18 @@
     list.replaceChildren();
     for (const q of questions) {
       const li = document.createElement('li');
-      const options = Array.isArray(q.options) && q.options.length > 0 ? ` (${q.options.join(' / ')})` : '';
-      li.textContent = `${q.text}${options}`;
+      li.textContent = q.text;
+      // The choices are numbered too; answering "1: 2" picks the second one.
+      if (Array.isArray(q.options) && q.options.length > 0) {
+        const choices = document.createElement('ol');
+        choices.className = 'q-options';
+        for (const option of q.options) {
+          const c = document.createElement('li');
+          c.textContent = option;
+          choices.append(c);
+        }
+        li.append(choices);
+      }
       list.append(li);
     }
     list.hidden = questions.length === 0;
@@ -1694,11 +1744,14 @@
     if (typeof result.adjust_title === 'string') adjustTitle = result.adjust_title;
     for (const v of result.versions ?? []) {
       // hints and adjust are member text, not part of the five copy fields.
-      const { angle = null, feeling = null, hints = [], adjust, ...draft } = v;
-      // A revision keeps the adjust lines of the version it was made from.
+      const { angle = null, feeling = null, hints = [], adjust, note, ...draft } = v;
+      // A revision keeps the adjust lines and the note of the version it was made from.
       const kept = adjust ?? (from ? (versions[from - 1]?.adjust ?? []) : []);
-      versions.push({ draft, angle, feeling, hints, adjust: kept, comment, from });
+      const keptNote = note ?? (from ? versions[from - 1]?.note : undefined);
+      versions.push({ draft, angle, feeling, hints, adjust: kept, note: keptNote, comment, from });
     }
+    if (Array.isArray(result.field_order) && result.field_order.length > 0) fieldOrder = result.field_order;
+    replyLines = { assumptions: result.assumptions_line ?? '', scope: result.scope_line ?? '' };
     if (result.reminders) reminders = result.reminders;
     if (result.assumptions) assumptions = result.assumptions;
     if (Array.isArray(result.questions)) questions = result.questions;

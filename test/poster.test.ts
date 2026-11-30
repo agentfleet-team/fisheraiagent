@@ -513,7 +513,7 @@ test('copy job: 202 then poll; each provider gets only its own key; stage is cop
       assert.equal(job.status, 'done');
       assert.equal(job.stage, 'copy');
       assert.equal(job.provider, provider);
-      assert.deepEqual(Object.keys(job.result).sort(), ['assumptions', 'prompt_version', 'questions', 'versions']);
+      assert.deepEqual(Object.keys(job.result).sort(), ['adjust_title', 'assumptions', 'assumptions_line', 'field_order', 'prompt_version', 'questions', 'reminders', 'versions']);
       assert.equal(job.result.versions.length, 3, 'a draft returns three versions');
       const seen = h.calls.slice(before);
       assert.ok(seen.length >= 1);
@@ -750,6 +750,8 @@ test('revise job: node logs show validate, revise and check with their ends', as
       'score:node_start:0',
       'score:node_end:0',
       'check:node_end:0',
+      'localize:node_start:',
+      'localize:node_end:',
     ]);
     // The node lines hold no key, brief, brand text or comment.
     const needles = [...Object.values(KEYS), BRIEF, 'Mossback Ceramics', 'Punch up only the headline'];
@@ -914,6 +916,8 @@ test('node logs: a done job logs start and end for validate, draft and check', a
       'score:node_start:0',
       'score:node_end:0',
       'check:node_end:0',
+      'localize:node_start:',
+      'localize:node_end:',
     ]);
     assert.ok(!events.some((e) => e.event === 'node_fail'), 'unexpected node_fail');
     // The node lines hold no key, brief or brand text; the check can fail.

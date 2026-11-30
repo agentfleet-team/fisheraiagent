@@ -316,7 +316,7 @@ test('expert check: a Latin body never carries the CTA action', () => {
   assert.deepEqual(fieldRuleProblems({ headline: 'h', sub: 's', body: 'Share the tin.', cta: 'Order it' }, 'social', 'Poster for tea'), [], 'the verb list follows the purpose');
 });
 
-test('expert check: an open question for offer, price or period reaches the member as a plain question', () => {
+test('expert check: an open question for action, offer, price, period or proof reaches the member as a plain question', () => {
   assert.match(SYSTEM_PROMPT, /"open_questions"/);
   assert.match(COPY_GUIDE_BLOCK, /open_questions/);
   const ask = [
@@ -326,17 +326,19 @@ test('expert check: an open question for offer, price or period reaches the memb
   const r = checkDraft(out({ open_questions: ask }), sourcesEn);
   assert.equal(r.ok, true, problemsOf(out({ open_questions: ask })));
   if (!r.ok) return;
-  assert.deepEqual(r.questions, ask, 'the wire keeps field and text');
+  // The reply rules order the questions (period before the unlisted price); the wire keeps field and text.
+  assert.deepEqual(r.questions, [ask[1], ask[0]], 'the wire keeps field and text');
   // The cap of three covers both lists; the assumed fields come first.
   const three = checkDraft(
     out({
-      questions: [{ field: 'audience', text: 'Who is this for?' }, { field: 'platform', text: 'Where will it go?' }],
+      questions: [{ field: 'audience', text: 'Who is this for?', options: ['Gift buyers', 'Regulars', 'Tea fans'] }, { field: 'platform', text: 'Where will it go?' }],
       open_questions: [...ask, { field: 'offer', text: 'What is the offer?' }],
     }),
     sourcesEn,
   );
   assert.equal(three.ok && three.questions.length, 3);
   assert.deepEqual(three.ok && three.questions.map((q) => q.field), ['audience', 'platform', 'offer']);
+  assert.equal(checkDraft(out({ open_questions: [{ field: 'action', text: 'Where should people go?' }, { field: 'proof', text: 'Is there a review?' }] }), sourcesEn).ok, true, 'the action and the proof questions are on the list');
   assert.equal(checkDraft(out({ open_questions: [{ field: 'colour', text: 'Which colour?' }] }), sourcesEn).ok, false, 'a field off the list is refused');
   assert.equal(checkDraft(out({ open_questions: [{ field: 'price', text: 'x', extra: 1 }] }), sourcesEn).ok, false);
   assert.match(problemsOf(out({ open_questions: [{ field: 'price', text: 'Use the AIDA price?' }] })), /internal vocabulary/);
