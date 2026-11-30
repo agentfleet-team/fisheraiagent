@@ -2,7 +2,7 @@ import { FRAME_IDS } from './copyprompt.js';
 import { BLIND_SPOTS } from './guide/blindspots.js';
 import { RUBRIC_ROW_IDS } from './guide/checks.js';
 import { COPY_CHECKLIST } from './guide/copychecks.js';
-import { HOOKS, VARIANT_FORMULAS } from './guide/expert.js';
+import { expertSection, HOOKS, VARIANT_FORMULAS } from './guide/expert.js';
 import { FRAME_LIBRARY } from './guide/frames.js';
 import { LEARNED_WANTS, LIFE_FORCE_8 } from './guide/lf8.js';
 import { RAW_MENU_CODES } from './guide/menulabels.js';
@@ -47,9 +47,6 @@ export const INTERNAL_TERMS: readonly string[] = [
       ...FRAME_LIBRARY.flatMap((f) => [...frameNames(f.id), ...f.hidden]),
       ...BLIND_SPOTS.map((b) => b.id.toLowerCase()),
       ...LIFE_FORCE_8.map((f) => f.name.toLowerCase()),
-      // The owner zh-TW names of the eight and of the nine learned wants (CP-22). The owner's labels for the groups are code patterns below.
-      ...LIFE_FORCE_8.map((f) => f.owner.owner_name.toLowerCase()),
-      ...LEARNED_WANTS.map((w) => w.owner.owner_name.toLowerCase()),
       ...HOOKS.flatMap((h) => hookTerms(h.toLowerCase())),
       ...VARIANT_FORMULAS.map((f) => f.toLowerCase()),
       ...RUBRIC_TERMS,
@@ -66,8 +63,27 @@ const escape = (t: string): string =>
 
 // Words and codes written as digits (LF8, LF-3, "life force 8") are patterns,
 // not rows: the numbers are an internal record.
-// The owner's zh labels for the groups (加分原力, 生命原力, 八大原力) are refused inside any text.
-const CODE_PATTERNS = ['lf\\s*-?\\s*\\d', 'life\\s*force\\s*-?\\s*(?:\\d|eight)', '加分原力', '生命原力', '八大原力'];
+const CODE_PATTERNS = ['lf\\s*-?\\s*\\d', 'life\\s*force\\s*-?\\s*(?:\\d|eight)'];
+
+// The owner names of the eight and of the nine learned wants (求生存, 享受美食 ...)
+// are ordinary phrases a member may read, so only their use as a label is
+// refused (see LABEL_SOURCE). The owner's labels for the groups are never
+// ordinary copy: they are read from the owner section (the two-character
+// qualifier before 原力, "生命" and "加分"), plus 八大, and are refused in any
+// text, the member's own words included. So is a numbered label ("第3原力",
+// "原力3"), also beside CJK text. A bare 原力 is refused unless the member wrote it.
+const GROUP_QUALIFIERS: readonly string[] = [
+  ...new Set([...expertSection('section-2-33.md').matchAll(/(\p{Script=Han}{2})原力/gu)].map((m) => m[1] ?? '').filter((q) => q !== '')),
+];
+if (!GROUP_QUALIFIERS.includes('生命') || !GROUP_QUALIFIERS.includes('加分')) throw new Error('vocabulary: the owner section no longer names the group labels');
+const NUMBER = '[0-9０-９一二三四五六七八九十]+';
+const HARD_LABEL_PATTERNS = [
+  ...[...GROUP_QUALIFIERS, '八大'].map((q) => `${q}原力`),
+  `第\\s*${NUMBER}\\s*(?:項|个|個|大)?\\s*原力`,
+  `原力\\s*[-#]?\\s*${NUMBER}`,
+];
+export const HARD_LABEL_SOURCE = HARD_LABEL_PATTERNS.join('|');
+export const hardLabelPattern = (flags = 'iu'): RegExp => new RegExp(HARD_LABEL_SOURCE, flags);
 
 // A term is a whole word at its edges. A Latin or digit edge is bounded by
 // Latin letters and digits only, so a code written beside CJK text
@@ -96,7 +112,7 @@ const ASCII_BOUND = (source: string): string => `(?<![A-Za-z0-9])${source}(?![A-
 const TAG_CODES = [...new Set(FRAME_LIBRARY.flatMap((f) => f.codes ?? []))];
 const TAGGED_CODE = TAG_CODES.length === 0 ? '' : `[(\\[（【]\\s*(?:${TAG_CODES.map(escape).join('|')})\\s*[)\\]）】]`;
 
-export const INTERNAL_TERM_SOURCE = `${[...INTERNAL_TERMS.map(termSource), ...CODE_PATTERNS.map(ASCII_BOUND), ...(TAGGED_CODE === '' ? [] : [TAGGED_CODE])].join('|')}|${LABEL_SOURCE}`;
+export const INTERNAL_TERM_SOURCE = `${[...INTERNAL_TERMS.map(termSource), ...CODE_PATTERNS.map(ASCII_BOUND), HARD_LABEL_SOURCE, '原力', ...(TAGGED_CODE === '' ? [] : [TAGGED_CODE])].join('|')}|${LABEL_SOURCE}`;
 export const internalTermPattern = (flags = 'iu'): RegExp => new RegExp(INTERNAL_TERM_SOURCE, flags);
 
 // A menu option or a purpose code is internal vocabulary when a member reads it

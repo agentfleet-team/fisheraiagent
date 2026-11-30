@@ -21,9 +21,8 @@ import { MENU_FIELDS, type MemberLanguage } from './guide/menulabels.js';
 import { AUDIENCE_OPTIONS, MAX_QUESTIONS, claimHits, normalizeQuestions, withMenuOptions, type ClaimHit, type Pack } from './guide/checks.js';
 import { activeChecks, checklistFor, type CodeCheck } from './guide/copychecks.js';
 import type { VersionScore } from './score.js';
-import { lifeForceAvoidProblems } from './guide/lfavoid.js';
 import { memberHint } from './guide/memberhints.js';
-import { internalTermPattern, optionLabelProblem } from './vocabulary.js';
+import { hardLabelPattern, internalTermPattern, optionLabelProblem } from './vocabulary.js';
 
 // The check node: parse the model output into the agreed JSON object, then
 // look for facts the brief and the brand text do not hold. The fact check is
@@ -205,6 +204,8 @@ const modelReviseSchema = z
     life_forces: lifeForcesSchema.optional(),
     considered: consideredSchema.optional(),
     headline_leads: driverSchema.optional(),
+    // The same internal field as a draft's: the guide block tells both writers to send it.
+    learned_want: z.number().int().min(1).max(9).optional(),
     assumptions: z
       .strictObject({
         purpose: purposeInputSchema.optional(),
@@ -259,6 +260,8 @@ export function memberTextProblem(text: string): string | undefined {
 // the brief, the brand text, the comment or a literal replacement is the
 // member's own word and stays.
 export function copyTextProblem(text: string, memberSource: string): string | undefined {
+  const hard = hardLabelPattern().exec(norm(text));
+  if (hard !== null) return `"${hard[0]}" is internal vocabulary — use plain words`;
   const own = norm(memberSource).toLowerCase();
   for (const m of norm(text).matchAll(internalTermPattern('giu'))) {
     if (!own.includes(m[0].toLowerCase())) return `"${m[0]}" is internal vocabulary — use plain words`;
@@ -592,10 +595,6 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     if (on('fields')) q?.push(...fieldRuleProblems(d, purpose, sources.brief));
     if (on('ctaVerb')) q?.push(...ctaVerbProblems(d, purpose, sources.brief));
     if (on('priceTalk')) q?.push(...priceTalkProblems(d, purpose));
-    // The avoid rule of the lead Life Force (CP-22): a hint, except where it blocks.
-    const avoid = lifeForceAvoidProblems(v.life_forces[0], [draftText(d), d.note ?? '', d.angle, d.feeling ?? ''].join('\n'), own);
-    q?.push(...avoid.hints);
-    facts.push(...avoid.block.map((b) => `version ${i + 1}: ${b}`));
   });
   const briefText = [parsed.brief.proposition.value, parsed.brief.offer.value, parsed.brief.period.value].join('\n');
   const memberText = [briefText, ...drafts.map((d) => `${draftText(d)}\n${d.note ?? ''}\n${d.angle}\n${d.feeling ?? ''}`)].join('\n');
@@ -764,8 +763,6 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
     ],
     written,
   );
-  const avoid = lifeForceAvoidProblems(patch.life_forces?.[0], draftText(draft), own);
-  quality.push(...avoid.hints);
   if (patch.life_forces !== undefined) {
     for (const d of driverProblems({
       life_forces: patch.life_forces,
@@ -785,7 +782,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   const source = `${sources.brief}\n${sources.brandText}\n${sources.comment}\n${previousText}`;
   const facts = factProblems(memberText, source, 'none of the brief, the brand text, the comment or the previous draft');
   const claimed = claimProblems(on('pack') ? sources.pack : undefined, `${memberText}`, source);
-  facts.push(...claimed.unsupported, ...avoid.block);
+  facts.push(...claimed.unsupported);
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
   const lead = patch.life_forces?.[0];
@@ -797,7 +794,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
     versions: [hints.length === 0 ? version : { ...version, hints }],
     assumptions,
     questions: withMenuOptions(questions, purpose, memberLanguage(sources.brief)),
-    strategies: [{ frame: FRAME_OF[purpose], life_forces: patch.life_forces ?? [] }],
+    strategies: [{ frame: FRAME_OF[purpose], life_forces: patch.life_forces ?? [], ...(patch.learned_want === undefined ? {} : { learned_want: patch.learned_want }) }],
     unsupported,
     unsupportedClaims: named.length === 0 ? {} : { 0: named },
     rows: ranRows(purpose, sources.score !== undefined),

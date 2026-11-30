@@ -428,8 +428,7 @@ test('S20 job: a hint, not a gate: a misread headline ships the candidate after 
   const r = await runJob([lying, lying], () => HONEST);
   assert.equal(r.view?.status, 'done');
   assert.equal(r.calls.length, 1, 'headline hint skips repair');
-  // Two hints: the misread headline (S20) and the romance appeal in a brief that names no relationship (CP-22).
-  assert.ok(r.lines.some((l) => l.includes('"mismatches":2')), r.lines.join('\n'));
+  assert.ok(r.lines.some((l) => l.includes('"mismatches":1')), r.lines.join('\n'));
 });
 
 test('S20 job: an unreadable judge reply fails the job closed, it never falls back to the writer claim', async () => {

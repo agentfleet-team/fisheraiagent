@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { checkDraft, checkRevision, memberTextProblem } from '../src/poster/check.js';
+import { checkDraft, checkRevision, memberTextProblem, parseRevision } from '../src/poster/check.js';
 import { COPY_GUIDE_BLOCK } from '../src/poster/copyprompt.js';
 import { OWNER_LEARNED_WANTS, OWNER_LF8, expertSection } from '../src/poster/guide/expert.js';
-import { lifeForceAvoidProblems } from '../src/poster/guide/lfavoid.js';
+import { AVOID_ROW_KEY, memberHint } from '../src/poster/guide/memberhints.js';
+import { buildScorePrompt, parseScores } from '../src/poster/score.js';
 import { LEARNED_WANTS, LIFE_FORCE_8 } from '../src/poster/guide/lf8.js';
-import { pointsOf } from './fakes-poster.js';
+import { passingScore, pointsOf } from './fakes-poster.js';
 import { INTERNAL_TERMS } from '../src/poster/vocabulary.js';
 
 const GOLDEN = JSON.parse(readFileSync('test/fixtures/poster/golden/tea.json', 'utf8'));
@@ -41,34 +42,63 @@ test('prompt: the guide holds the owner table and the one-learned-want rule', ()
   assert.match(COPY_GUIDE_BLOCK, /"learned_want"/);
 });
 
-test('vocabulary: owner zh names and the owner label are internal terms (leak check fails on a seeded name first)', () => {
-  const seeded = memberTextProblem('讓大家一起 求生存 吧');
-  assert.ok(seeded !== undefined, 'the seeded owner name is caught');
-  for (const t of [...OWNER_NAMES, ...OWNER_WANTS]) assert.ok(INTERNAL_TERMS.includes(t.toLowerCase()), t);
-  assert.ok(memberTextProblem('這是加分原力的說明') !== undefined);
+const shippable = (r: ReturnType<typeof checkDraft>): boolean => r.ok || r.kind === 'advisory';
+
+test('vocabulary: the owner names are ordinary phrases and stay allowed as plain words', () => {
+  for (const name of [...OWNER_NAMES, ...OWNER_WANTS]) {
+    assert.ok(!INTERNAL_TERMS.includes(name.toLowerCase()), name);
+    assert.equal(memberTextProblem(`想${name}就從這裡開始`), undefined, name);
+  }
+  assert.ok(shippable(checkDraft(draftWith({ headline: '想求生存就從這裡開始' }), SOURCES)));
 });
 
-test('avoid rule: a romance appeal with a minor in the sources blocks; the seed proves the check can fail', () => {
-  const blocked = lifeForceAvoidProblems(4, '兩個人的下午茶', '親子下午茶，兒童也能一起來');
-  assert.equal(blocked.block.length, 1);
-  assert.deepEqual(lifeForceAvoidProblems(4, '兩個人的下午茶', '情侶下午茶').block, []);
-  const job = checkDraft(draftWith({ life_forces: [4], considered: [4, 5, 7], headline_leads: 4 }), { ...SOURCES, brief: `${GOLDEN.brief} 小孩也可以一起來` });
-  assert.equal(job.ok, false);
-  if (!job.ok) assert.equal(job.kind, 'invented');
+test('vocabulary: a group label or a numbered label is refused, beside CJK text and in the brief too (the seed proves the check can fail)', () => {
+  const labels = ['生命原力一：求生存', '加分原力', '八大原力', '第3原力', '第 3 項原力', '原力3', '原力', 'Life Force 8', 'LF-3', 'LF3'];
+  for (const l of labels) assert.ok(memberTextProblem(`選這杯${l}現在`) !== undefined, l);
+  for (const l of ['加分原力', '第3原力', '生命原力一：求生存']) {
+    const echoed = checkDraft(draftWith({ headline: l }), { ...SOURCES, brief: `${GOLDEN.brief} ${l}` });
+    assert.equal(shippable(echoed), false, `echoed from the brief: ${l}`);
+    assert.equal(shippable(checkDraft(draftWith({ angle: l }), { ...SOURCES, brief: `${GOLDEN.brief} Pack of 3` })), false, `angle: ${l}`);
+  }
+  assert.ok(shippable(checkDraft(draftWith({ headline: 'Pack of 3' }), { ...SOURCES, brief: `${GOLDEN.brief} Pack of 3` })), 'a grounded number stays');
+  const label = memberTextProblem('生命原力');
+  assert.ok(label !== undefined, 'the seeded label is caught');
 });
 
-test('avoid rule: an invented rating on a social-approval lead blocks; a sourced one does not', () => {
-  assert.equal(lifeForceAvoidProblems(8, '五星好評', '下午茶').block.length, 1);
-  assert.deepEqual(lifeForceAvoidProblems(8, '五星好評', '店家提供五星好評截圖').block, []);
+test('vocabulary: a label that names an owner phrase is refused (label: phrase)', () => {
+  assert.ok(memberTextProblem('Life Force: 享受美食') !== undefined);
 });
 
-test('avoid rule: every other breach is a hint and no relationship in the brief hints a romance lead', () => {
-  const h = lifeForceAvoidProblems(6, '全城最好的茶', '下午茶');
-  assert.deepEqual(h.block, []);
-  assert.equal(h.hints.length, 1);
-  assert.equal(lifeForceAvoidProblems(4, '兩個人的茶', '下午茶').hints.length, 1);
-  assert.deepEqual(lifeForceAvoidProblems(2, '一口就知道', '下午茶'), { block: [], hints: [] });
-  assert.deepEqual(lifeForceAvoidProblems(undefined, '最好', ''), { block: [], hints: [] });
+test('avoid rule: the scorer reads the lead appeal and its avoid rule; a failed answer is one advisory hint, never a block', () => {
+  const lead = OWNER_LF8.find((r) => r.id === 8);
+  const prompt = buildScorePrompt({ brief: 'b', brandText: '', purpose: 'conversion', versions: [{ headline: 'h', sub: 's', body: 'b', cta: 'c', selling_points: [], life_forces: [8, 5] }] });
+  assert.ok(prompt.includes(`avoid_rule: ${lead?.avoid_rule}`));
+  assert.ok(!buildScorePrompt({ brief: 'b', brandText: '', purpose: 'conversion', versions: [{ headline: 'h', sub: 's', body: 'b', cta: 'c', selling_points: [] }] }).includes('avoid_rule'));
+  const score = { ...(passingScore() as Record<string, unknown>), avoid: { pass: false, reason: 'the copy claims reviews the sources lack' } };
+  const parsed = parseScores(JSON.stringify({ scores: [score] }), 1, 'conversion');
+  assert.deepEqual(parsed?.[0]?.failedRows.filter((k) => k === AVOID_ROW_KEY), [AVOID_ROW_KEY]);
+  assert.equal(parsed?.[0]?.unsupported, false);
+  assert.ok(memberHint(AVOID_ROW_KEY, 'en') !== undefined && memberHint(AVOID_ROW_KEY, 'zh') !== undefined);
+  assert.ok(parseScores(JSON.stringify({ scores: [passingScore()] }), 1, 'conversion') !== undefined, 'the answer is optional');
+  const job = checkDraft(draftWith({ life_forces: [8], considered: [8, 5, 7], headline_leads: 8 }), { ...SOURCES, scores: parsed ?? [] });
+  assert.ok(shippable(job));
+  const hints = job.ok ? job.versions[0]?.hints : job.kind === 'advisory' ? job.candidate.versions[0]?.hints : undefined;
+  assert.ok(hints?.includes(memberHint(AVOID_ROW_KEY, 'en') ?? '?'), 'the member reads the fixed hint');
+  assert.equal(memberTextProblem(memberHint(AVOID_ROW_KEY, 'en') ?? ''), undefined);
+});
+
+test('claims: a five-star claim against a one-star source is blocked by the claims judge; keyword text no longer blocks', () => {
+  const brief = `${GOLDEN.brief} 一星好評`;
+  const draft = draftWith({ headline: '五星好評', life_forces: [8], considered: [8, 5, 7], headline_leads: 8 });
+  const versions = GOLDEN.model_output.versions.length;
+  const flagged = Array.from({ length: versions }, () => ({ failedRows: [], reasonCount: 1, unsupported: true, claimsReason: '五星好評 is not in the sources' }));
+  const blocked = checkDraft(draft, { ...SOURCES, brief, scores: flagged });
+  assert.equal(blocked.ok, false);
+  const withheld = !blocked.ok && 'candidate' in blocked ? blocked.candidate.unsupported : [];
+  assert.deepEqual(withheld, Array.from({ length: versions }, (_, k) => k), 'every flagged version is withheld by the claims verdict');
+  const clean = Array.from({ length: versions }, () => ({ failedRows: [], reasonCount: 0, unsupported: false, claimsReason: '' }));
+  assert.ok(shippable(checkDraft(draftWith({ headline: 'Read reviews before you book', life_forces: [8], considered: [8, 5, 7], headline_leads: 8 }), { ...SOURCES, scores: clean })), 'an instruction to read reviews is not a fabricated fact');
+  assert.ok(shippable(checkDraft(draftWith({ body: 'A romantic tea for couples and children.', life_forces: [2, 4], considered: [2, 4, 7], headline_leads: 2 }), { ...SOURCES, scores: clean })), 'no keyword gate any more');
 });
 
 test('draft: a draft with a learned want passes and the number stays internal', () => {
@@ -80,26 +110,27 @@ test('draft: a draft with a learned want passes and the number stays internal', 
   assert.equal(checkDraft(draftWith({ learned_want: 10 }), SOURCES).ok, false, 'a tenth want is refused');
 });
 
-test('revision: the avoid rule of the declared lead blocks a minor in a romance appeal and hints otherwise', () => {
+test('revision: the one internal learned_want is accepted by the revision parser and stays out of the version', () => {
+  const changes = { headline: 'Warm tea' };
+  assert.ok(parseRevision(JSON.stringify({ changes })));
+  assert.equal(parseRevision(JSON.stringify({ changes, learned_want: 6 }))?.learned_want, 6);
+  assert.equal(parseRevision(JSON.stringify({ changes, learned_want: [1, 2] })), undefined, 'two wants are refused');
+  assert.equal(parseRevision(JSON.stringify({ changes, learned_want: 10 })), undefined);
   const { angle, feeling, life_forces: _l, considered: _c, headline_leads: _h, hook: _hk, formula: _fm, selling_points: _sp, ...previousRest } = ORIGINAL;
   const previous = { ...previousRest, selling_points: pointsOf(ORIGINAL) };
-  const revise = (brief: string) =>
-    checkRevision(JSON.stringify({ changes: { headline: 'Warm up with tea' }, life_forces: [4], considered: [4, 5, 7], headline_leads: 4 }), {
-      ...SOURCES,
-      brief,
-      previous,
-      angle,
-      feeling,
-      assumptions: ['purpose', 'audience', 'platform'].reduce((a, k) => ({ ...a, [k]: GOLDEN.model_output[k] }), {} as never),
-      comment: 'Write a shorter headline',
-      questions: GOLDEN.model_output.questions,
-      lockedFields: new Set(),
-      replacements: {},
-    });
-  const minor = revise(`${GOLDEN.brief} child friendly`);
-  assert.equal(minor.ok, false);
-  if (!minor.ok) assert.equal(minor.kind, 'invented');
-  const plain = revise(GOLDEN.brief);
-  assert.equal(plain.ok, false);
-  if (!plain.ok) assert.equal(plain.kind, 'advisory');
+  const r = checkRevision(JSON.stringify({ changes: { headline: 'Warm up with tea' }, learned_want: 6 }), {
+    ...SOURCES,
+    previous,
+    angle,
+    feeling,
+    assumptions: ['purpose', 'audience', 'platform'].reduce((a, k) => ({ ...a, [k]: GOLDEN.model_output[k] }), {} as never),
+    comment: 'Write a shorter headline',
+    questions: GOLDEN.model_output.questions,
+    lockedFields: new Set(),
+    replacements: {},
+  });
+  const pass = r.ok ? r : r.kind === 'advisory' ? r.candidate : undefined;
+  assert.ok(pass, 'a revision with learned_want is accepted');
+  assert.equal(pass?.strategies[0]?.learned_want, 6);
+  assert.equal(JSON.stringify(pass?.versions).includes('learned_want'), false);
 });

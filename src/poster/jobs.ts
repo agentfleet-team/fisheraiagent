@@ -556,7 +556,7 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
               brief: request.brief,
               brandText: brandSourceText(request),
               purpose: assumptions.purpose.value,
-              versions: [{ ...revised, feeling: patch.feeling ?? request.feeling, angle: patch.angle ?? request.angle }],
+              versions: [{ ...revised, feeling: patch.feeling ?? request.feeling, angle: patch.angle ?? request.angle, life_forces: patch.life_forces }],
             });
           },
         );
