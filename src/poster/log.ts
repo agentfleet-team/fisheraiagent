@@ -18,6 +18,8 @@ export interface PosterLogFields {
   provider?: string;
   code?: string;
   port?: number;
+  // The class of a parse failure of a model reply (a fixed id only).
+  reason?: string;
   node?: PosterNode;
   attempt?: number;
   // The purpose and the frame + driver list of a finished job. Internal ids
@@ -44,6 +46,7 @@ export function logLine(sink: PosterLogSink, event: PosterLogEvent, fields: Post
   if (fields.job_id !== undefined && ID_PATTERN.test(fields.job_id)) safe.job_id = fields.job_id;
   if (fields.provider !== undefined && /^(gemini|openai|xai)$/.test(fields.provider)) safe.provider = fields.provider;
   if (fields.code !== undefined && /^[a-z_]{1,40}$/.test(fields.code)) safe.code = fields.code;
+  if (fields.reason !== undefined && /^(not_json|wrong_shape|wrong_count)$/.test(fields.reason)) safe.reason = fields.reason;
   if (fields.port !== undefined) safe.port = fields.port;
   if (fields.node !== undefined && /^(validate|draft|revise|check|judge|score|localize|picture|compose)$/.test(fields.node)) safe.node = fields.node;
   if (fields.attempt !== undefined && Number.isInteger(fields.attempt) && fields.attempt >= 0) safe.attempt = fields.attempt;

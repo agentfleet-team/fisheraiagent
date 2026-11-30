@@ -1,4 +1,4 @@
-import { PosterError, type PosterErrorCode } from './errors.js';
+import { PosterError, UnreadableReplyError, type PosterErrorCode } from './errors.js';
 import type { Provider } from './contract.js';
 
 // The provider port: one text model call per provider. A failure throws
@@ -152,7 +152,7 @@ export function createCopyModel(options: ModelFactoryOptions): CopyModel {
       throw new PosterError('bad_model_output');
     }
     const out = call.read(parsed);
-    if (out.trim() === '') throw new PosterError('bad_model_output');
+    if (out.trim() === '') throw new UnreadableReplyError('not_json');
     return out;
   };
 }
