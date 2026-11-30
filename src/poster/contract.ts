@@ -235,6 +235,17 @@ export type Question = z.infer<typeof questionSchema>;
 
 export const isOpenField = (f: Question['field']): f is OpenField => OPEN_FIELDS.some((o) => o === f);
 
+// The facts the situational notes depend on that a revision cannot recompute
+// (the frozen brief's proof and period); the rest come from the assumptions.
+// The draft result carries them and a revision echoes them back, so the notes
+// stay current — the service stores nothing.
+export const noteFactsSchema = z
+  .strictObject({
+    proof_supplied: z.boolean(),
+    date_named: z.boolean(),
+  });
+export type NoteFacts = z.infer<typeof noteFactsSchema>;
+
 // What a copy job returns: the versions (three for a fresh draft, one for a
 // revision), the assumptions line, the pending questions and the id of the
 // prompt version that wrote them. The five copy fields of a version are what
@@ -254,6 +265,9 @@ export interface CopyResult {
   reminders?: { title: string; items: string[] };
   // The title of each version's "you can adjust" block.
   adjust_title?: string;
+  // The note facts the frozen brief held; a revision echoes them so the notes
+  // are recomputed against the new assumptions.
+  note_facts?: NoteFacts;
   prompt_version: string;
 }
 
@@ -488,6 +502,9 @@ export const reviseRequestSchema = copyRequestSchema
     feeling: z.string().trim().min(1).max(MAX_FEELING_CHARS).optional(),
     assumptions: assumptionsSchema.optional(),
     questions: z.array(questionSchema).max(3).optional(),
+    // The note facts the draft result carried, echoed back so the notes are
+    // recomputed against the new assumptions.
+    note_facts: noteFactsSchema.optional(),
     // Accepted for versions stored before #155 (they carry `strategy`);
     // ignored — the angle and the feeling took its place.
     strategy: z.unknown().optional(),

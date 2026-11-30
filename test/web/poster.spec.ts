@@ -214,9 +214,9 @@ test('hints, notes and the adjust block show as plain text and stay out of the d
   await page.click('#submit-btn');
   await page.waitForSelector('#result:not([hidden])');
   const first = page.locator('#versions .version-card').nth(0);
-  assert.match((await first.locator('.v-hints').textContent()) ?? '', /HINT-LINE/);
-  assert.match((await first.locator('.v-adjust').textContent()) ?? '', /ADJUST-TITLE[\s\S]*ADJUST-LINE/);
-  assert.equal(await page.locator('#versions .version-card').nth(1).locator('.v-hints').count(), 0);
+  // Hints and adjust lines show once, inside the single 'you can adjust' block.
+  assert.match((await first.locator('.v-adjust').textContent()) ?? '', /ADJUST-TITLE[\s\S]*ADJUST-LINE[\s\S]*HINT-LINE|ADJUST-TITLE[\s\S]*HINT-LINE[\s\S]*ADJUST-LINE/);
+  assert.doesNotMatch((await page.locator('#versions .version-card').nth(1).locator('.v-adjust').allTextContents()).join(' '), /HINT-LINE/);
   assert.match((await page.textContent('#reminders')) ?? '', /REMINDERS-TITLE[\s\S]*REMINDER-LINE/);
   // The choices of a question are a numbered list under the question.
   assert.equal(await page.locator('#questions > li > ol.q-options > li').count(), 2);
@@ -240,9 +240,11 @@ test('hints, notes and the adjust block show as plain text and stay out of the d
   await context.close();
 });
 
-// A numbered choice answered in the comment box ends up as the choice itself,
-// and the revision shows the reply lines the service wrote.
-test('a revision answers a numbered choice and shows the assumptions line and the scope line', async () => {
+// Numbered choices answered in the comment box end up as the choices
+// themselves — one line can answer several questions ("1: 1, 2: 2",
+// agentfleet-team/fisheraiagent#207) — and the revision shows the reply lines
+// the service wrote.
+test('a revision answers numbered choices and shows the assumptions line and the scope line', async () => {
   oidc.email = 'alice@example.com';
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
@@ -252,7 +254,11 @@ test('a revision answers a numbered choice and shows the assumptions line and th
     const json = await res.json();
     if (json.result && first) {
       first = false;
-      json.result.questions = [{ field: 'platform', text: 'Which platform?', options: ['Facebook', 'Instagram'] }];
+      json.result.questions = [
+        { field: 'purpose', text: 'What is the poster for?', options: ['Sell or bring people in', 'Get likes and shares', 'Show what the brand stands for'] },
+        { field: 'platform', text: 'Which platform?', options: ['Facebook', 'Instagram'] },
+      ];
+      json.result.assumptions.purpose = { value: 'social', given: false };
       json.result.assumptions.platform = { value: 'not decided', given: false };
     }
     await route.fulfill({ response: res, json });
@@ -271,15 +277,21 @@ test('a revision answers a numbered choice and shows the assumptions line and th
   await page.click('#submit-btn');
   await page.waitForSelector('#result:not([hidden])');
   assert.equal(await page.isHidden('#scope-line'), true, 'a draft has no scope line');
+  assert.equal(await page.locator('#questions > li').count(), 2);
   await page.locator('#versions .version-card').nth(0).locator('.v-revise').click();
   setTexts(JSON.stringify({ changes: { headline: 'Autumn mugs, thrown slowly' } }));
-  await page.fill('#comment-input', '1: 2');
+  const revisePost = page.waitForRequest((r) => r.url().includes('/v1/copy-jobs') && r.method() === 'POST');
+  await page.fill('#comment-input', '1: 1, 2: 2');
   await page.click('#revise-btn');
   await page.waitForFunction(() => document.querySelectorAll('#versions .version-card').length === 4);
-  assert.match((await page.textContent('#assumptions')) ?? '', /^EN 我先這樣假設.*平台＝Instagram（你提供）/);
+  // Each number resolved against the rendered list: purpose 1 is the sell
+  // label (the internal 'conversion'), platform 2 is Instagram — not Facebook.
+  const reviseBody = (await revisePost).postDataJSON();
+  assert.equal(reviseBody.note_facts != null, true, 'the revise request echoes the draft note_facts');
+  assert.match((await page.textContent('#assumptions')) ?? '', /^EN 我先這樣假設.*目標＝促銷成交（讓人來買、來店或報名）（你提供）.*平台＝Instagram（你提供）/);
   assert.equal(await page.textContent('#scope-line'), 'EN 只改：主標。其餘不變。');
   assert.equal(await page.isHidden('#scope-line'), false);
-  assert.equal(await page.locator('#questions li').count(), 0, 'the answered question is gone');
+  assert.equal(await page.locator('#questions > li').count(), 0, 'the answered questions are gone');
   await context.close();
 });
 

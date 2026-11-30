@@ -218,6 +218,12 @@ test('menus: a number or the words of a choice answer a numbered question; any o
   assert.equal(parseComment('1) 3', questions).answers.get('purpose'), 'brand spirit');
   assert.equal(parseComment('2: Pinterest', questions).answers.get('platform'), 'Pinterest', 'the member own words stay');
   assert.equal(parseComment('2: 9', questions).answers.get('platform'), '9', 'a number outside the choices is not a choice');
+  // One line can answer several questions (agentfleet-team/fisheraiagent#207):
+  // "1: 1, 2: 2" picks purpose 1 and platform 2 of the rendered lists.
+  const multi = parseComment('1: 1, 2: 2', questions);
+  assert.equal(multi.answers.get('purpose'), 'conversion');
+  assert.equal(multi.answers.get('platform'), 'Instagram');
+  assert.equal(multi.direction, '', 'every segment answered a question');
 });
 
 test('menus: every option of the four question menus has a plain label in both languages, and no label is a raw code', () => {
@@ -415,7 +421,7 @@ test('reply rules: the assumptions line marks what the member gave; the scope li
     audience: { value: '上班族', given: false },
     platform: { value: 'Instagram', given: true },
   };
-  assert.equal(assumptionsLine(a), '我先這樣假設：目標＝conversion（你提供）；對象＝上班族；平台＝Instagram（你提供）');
+  assert.equal(assumptionsLine(a), `我先這樣假設：目標＝${menuLabel('conversion', 'zh')}（你提供）；對象＝上班族；平台＝Instagram（你提供）`);
   const text = expertSection('section-2-16.md');
   assert.ok(text.includes('我先這樣假設：目標＝…；對象＝…；平台＝…'));
   assert.equal(scopeLine(['headline']), '只改：主標。其餘不變。');
@@ -573,7 +579,7 @@ test('job: the scorer runs once per attempt; a clean draft carries the reply-rul
   assert.equal(r.calls.length, 1);
   assert.equal(r.scoreCalls.length, 1);
   const result = r.view?.result;
-  assert.equal(result?.assumptions_line?.startsWith('我先這樣假設：目標＝conversion（你提供）'), true);
+  assert.equal(result?.assumptions_line?.startsWith(`我先這樣假設：目標＝${menuLabel('conversion', 'zh')}（你提供）`), true);
   assert.equal(result?.reminders?.title, '行銷提醒');
   assert.ok((result?.reminders?.items.length ?? 0) > 0);
   assert.ok(!result?.reminders?.items.some((l) => l.includes('廣告不能寫療效')), 'a tenant with no pack gets no law note');
@@ -790,6 +796,12 @@ test('revision: the scope line names the changed fields and a failed row is a hi
   assert.equal(view?.result?.reminders, undefined, 'a revision keeps the draft notes on the page');
 });
 
+test('revision: failed rows that carry the same reason reach the member once', async () => {
+  const view = await revise({ headline: '冬季茶罐溫暖上市' }, { failRows: ['1.hook', '2.promise'] });
+  assert.equal(view?.status, 'done', JSON.stringify(view?.error));
+  assert.deepEqual(view?.result?.versions[0]?.hints, ['this part can be stronger'], 'one hint per distinct problem');
+});
+
 test('revision: an unsupported claim in the revised version is repaired once, then the job fails', async () => {
   const view = await revise({ headline: '冬季茶罐溫暖上市' }, { unsupported: true });
   assert.equal(view?.status, 'failed');
@@ -802,6 +814,7 @@ interface ReviseOptions {
   previous?: Record<string, unknown>;
   assumptions?: unknown;
   questions?: unknown;
+  note_facts?: unknown;
   comment: string;
   changes?: Record<string, unknown>;
   brief?: string;
@@ -822,6 +835,7 @@ async function reviseJob(o: ReviseOptions): Promise<CopyJobView | undefined> {
     angle: '送禮',
     ...(o.assumptions === undefined ? {} : { assumptions: o.assumptions }),
     ...(o.questions === undefined ? {} : { questions: o.questions }),
+    ...(o.note_facts === undefined ? {} : { note_facts: o.note_facts }),
   };
   const out = store.submit('m', request as never, KEY);
   assert.equal(out.kind, 'accepted');
@@ -850,6 +864,29 @@ test('menus: a draft returns numbered choices and the next comment "N: M" record
   // The same number without a pending choice list stays text, so the control can fail.
   const plain = await reviseJob({ assumptions: drafted.view?.result?.assumptions, questions: questions.map(({ options: _o, ...q }) => q), comment: `${questionNumber}: ${choiceNumber}` });
   assert.equal(plain?.result?.assumptions.platform.value, String(choiceNumber));
+});
+
+test('revision: the echoed note facts recompute the page notes; the answered platform drops the stale note', async () => {
+  const drafted = await run([cjkDraft()]);
+  assert.equal(drafted.view?.status, 'done', JSON.stringify(drafted.view?.error));
+  const draftResult = drafted.view?.result;
+  const noteFacts = draftResult?.note_facts;
+  assert.ok(noteFacts !== undefined, 'a draft carries note_facts for the page to echo back');
+  assert.ok(draftResult?.reminders?.items.some((l) => l.includes('刊登平台')), 'the draft warns the platform is not named');
+  const questions = draftResult?.questions ?? [];
+  const questionNumber = questions.findIndex((q) => q.field === 'platform') + 1;
+  const choiceNumber = (questions.find((q) => q.field === 'platform')?.options ?? []).indexOf('Instagram') + 1;
+  assert.ok(questionNumber > 0 && choiceNumber > 0);
+  const revised = await reviseJob({
+    assumptions: draftResult?.assumptions,
+    questions,
+    note_facts: noteFacts,
+    comment: `${questionNumber}: ${choiceNumber}`,
+  });
+  assert.equal(revised?.status, 'done', JSON.stringify(revised?.error));
+  assert.ok(revised?.result?.reminders !== undefined, 'the reminders always travel on a revision, empty or not');
+  assert.ok(!revised?.result?.reminders?.items.some((l) => l.includes('刊登平台')), 'the platform note is gone once the platform is named');
+  assert.deepEqual(revised?.result?.note_facts, noteFacts, 'a platform answer changes no note fact');
 });
 
 // --- one consumer for the rubric and the claims rules (CP-14) ----------------------

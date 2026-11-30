@@ -64,7 +64,7 @@ export const SCORE_SYSTEM_PROMPT = [
   leanRules(SCORER_RULES),
   'The CHECKLIST lists more judge rows for this job, each as "id: what to check". Answer each one for every version.',
   `Reply with one JSON object and nothing else: {"scores": [one object per version, in order]}. Each object is {"rows": {${RUBRIC_ROW_IDS.map((id) => `"${id}"`).join(', ')}: each {"pass": boolean, "reason": nonempty string only when pass is false; leave it out when pass is true}}, "pack": {one {"pass", "reason": nonempty string only when pass is false} entry for each of ${PACK_FIELDS.join(', ')} that the version carries; the others are omitted}, "checks": {one {"pass", "reason": nonempty string only when pass is false} entry for each id in the CHECKLIST}, "claims": {"unsupported": boolean, "reason": nonempty string only when unsupported is true; leave it out otherwise}}.`,
-  'Write each reason in the language of the BRIEF, in plain words a member of a small business understands. Never name a row id, a rubric, a framework or a code in a reason.',
+  'Write each reason in the language of the BRIEF, in plain words a member of a small business understands, as something the member may want to adjust — never an instruction to the writer. The same problem is one reason: when it fails more than one row, give it on the first row only. Never name a row id, a rubric, a framework or a code in a reason.',
 ].join('\n');
 
 export function buildScorePrompt(input: ScoreInput): string {

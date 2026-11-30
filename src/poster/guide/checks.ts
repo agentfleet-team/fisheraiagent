@@ -426,10 +426,14 @@ export interface AssumptionsLike {
 }
 
 // "我先這樣假設：目標＝…；對象＝…；平台＝…", each value the member gave marked.
+// A menu value (the purpose, a platform option) shows its member label, never
+// the internal code; the audience and a member's own platform words stay as
+// written.
 export function assumptionsLine(a: AssumptionsLike): string {
   const head = need(assumptionsPattern.split('：')[0], 'the assumptions line head');
-  const part = (label: string | undefined, v: { value: string; given: boolean }): string => `${label}＝${v.value}${v.given ? givenMark : ''}`;
-  return `${head}：${[part(GOAL_LABEL, a.purpose), part(AUDIENCE_LABEL, a.audience), part(PLATFORM_LABEL, a.platform)].join('；')}`;
+  const part = (label: string | undefined, v: { value: string; given: boolean }, menu = false): string =>
+    `${label}＝${menu ? menuLabel(v.value, 'zh') : v.value}${v.given ? givenMark : ''}`;
+  return `${head}：${[part(GOAL_LABEL, a.purpose, true), part(AUDIENCE_LABEL, a.audience), part(PLATFORM_LABEL, a.platform, true)].join('；')}`;
 }
 
 const scopeRule = lineWith(S216, '- After a revision');

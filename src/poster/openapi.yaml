@@ -383,6 +383,9 @@ components:
             feeling: { type: string, maxLength: 160 }
             assumptions: { $ref: '#/components/schemas/Assumptions' }
             questions: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/Question' } }
+            # The note facts the last result sent, echoed back so the
+            # situational notes recompute against the new assumptions.
+            note_facts: { $ref: '#/components/schemas/NoteFacts' }
             # Accepted for versions stored before #155; ignored — angle and feeling took its place.
             strategy: {}
             comment: { type: string, minLength: 1, maxLength: 1000 }
@@ -443,6 +446,14 @@ components:
             given: { type: boolean }
         audience: { $ref: '#/components/schemas/GivenValue' }
         platform: { $ref: '#/components/schemas/GivenValue' }
+    NoteFacts:
+      description: 'The two brief facts the situational notes read that the assumptions do not carry: whether the brief gave a proof and whether it named a date. A result sends them; a revision echoes them.'
+      type: object
+      additionalProperties: false
+      required: [proof_supplied, date_named]
+      properties:
+        proof_supplied: { type: boolean }
+        date_named: { type: boolean }
     Question:
       type: object
       additionalProperties: false
@@ -471,6 +482,9 @@ components:
         scope_line: { type: string, description: 'After a revision: the fields it changed, in the language of the brief.' }
         field_order: { type: array, items: { type: string, enum: [headline, sub, body, note, cta, feeling, selling_points] }, description: 'The version fields in the order of the output template.' }
         questions: { type: array, items: { $ref: '#/components/schemas/Question' } }
+        # Echo back on a revision so the situational notes recompute; absent,
+        # the page's notes stay as they are.
+        note_facts: { $ref: '#/components/schemas/NoteFacts' }
         reminders:
           type: object
           additionalProperties: false

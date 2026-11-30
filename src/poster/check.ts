@@ -501,12 +501,28 @@ const PROPOSITION_HINT = 'The main promise reads as more than one offer. You may
 
 const capital = (s: string): string => `${s.charAt(0).toUpperCase()}${s.slice(1)}${/[.!?]$/.test(s) ? '' : '.'}`;
 
+// Two lines are the same hint when their letters and digits match, or when one
+// covers the other ("add a photo" and "add a photo of the product"): the member
+// reads each hint once.
+const hintKey = (s: string): string => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+function dedupeHints(lines: readonly string[]): string[] {
+  const kept: string[] = [];
+  const keys: string[] = [];
+  for (const line of lines) {
+    const key = hintKey(line);
+    if (key === '' || keys.some((k) => k === key || k.includes(key) || key.includes(k))) continue;
+    keys.push(key);
+    kept.push(line);
+  }
+  return kept;
+}
+
 // The hints of one version: the failed rows of the scorer in plain words (a
 // reason that holds internal vocabulary is dropped), the quality checks, then
-// the code hints.
+// the code hints. Each hint reaches the member once.
 function versionHints(score: VersionScore | undefined, quality: readonly string[], code: readonly string[]): string[] {
   const rows = [...(score?.failed ?? []), ...quality.map(capital)].filter((r) => memberTextProblem(r) === undefined);
-  return [...new Set([...rows, ...code])].slice(0, 12);
+  return dedupeHints([...rows, ...code]).slice(0, 12);
 }
 
 export function checkDraft(raw: string, sources: DraftSources): CheckResult {

@@ -89,7 +89,10 @@ export function choiceOf(q: Question, said: string): string {
 
 // A line "N: text", "N. text", "N) text" or "N、text" answers pending
 // question N (its number on the page). Numbers outside the pending list are
-// direction text, not answers.
+// direction text, not answers. One line may hold several answers — "1: 1, 2: 2"
+// answers questions 1 and 2: a separator that a numbered head follows opens a
+// new entry.
+const NEXT_ANSWER = /[,，;；、]\s*(?=\d{1,2}\s*[:：.)、．])/;
 export function parseComment(comment: string, questions: readonly Question[]): ParsedComment {
   const replacements: Partial<CopyDraft> = {};
   const answers = new Map<AssumptionField, string>();
@@ -103,32 +106,34 @@ export function parseComment(comment: string, questions: readonly Question[]): P
     } else answers.set(q.field, text);
   };
   for (const line of comment.split('\n')) {
-    const trimmed = line.trim();
-    if (trimmed === '') continue;
-    const colon = /^(.{1,40}?)\s*[:：]\s*(.+)$/.exec(trimmed);
-    if (colon !== null) {
-      const head = colon[1].trim().toLowerCase();
-      const field = FIELD_NAMES[head];
-      if (field !== undefined && setReplacement(replacements, field, colon[2].trim())) continue;
-      if (/^\d{1,2}$/.test(head)) {
-        const q = questions[Number(head) - 1];
+    for (const segment of line.split(NEXT_ANSWER)) {
+      const trimmed = segment.trim();
+      if (trimmed === '') continue;
+      const colon = /^(.{1,40}?)\s*[:：]\s*(.+)$/.exec(trimmed);
+      if (colon !== null) {
+        const head = colon[1].trim().toLowerCase();
+        const field = FIELD_NAMES[head];
+        if (field !== undefined && setReplacement(replacements, field, colon[2].trim())) continue;
+        if (/^\d{1,2}$/.test(head)) {
+          const q = questions[Number(head) - 1];
+          if (q !== undefined) {
+            answer(q, colon[2].trim());
+            continue;
+          }
+        }
+        direction.push(trimmed);
+        continue;
+      }
+      const numbered = /^(\d{1,2})\s*[.)、．]\s*(.+)$/.exec(trimmed);
+      if (numbered !== null) {
+        const q = questions[Number(numbered[1]) - 1];
         if (q !== undefined) {
-          answer(q, colon[2].trim());
+          answer(q, numbered[2].trim());
           continue;
         }
       }
       direction.push(trimmed);
-      continue;
     }
-    const numbered = /^(\d{1,2})\s*[.)、．]\s*(.+)$/.exec(trimmed);
-    if (numbered !== null) {
-      const q = questions[Number(numbered[1]) - 1];
-      if (q !== undefined) {
-        answer(q, numbered[2].trim());
-        continue;
-      }
-    }
-    direction.push(trimmed);
   }
   return { replacements, answers, openAnswers, direction: direction.join('\n') };
 }
