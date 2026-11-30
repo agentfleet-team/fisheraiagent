@@ -122,7 +122,7 @@ export class ImageJobStore {
         // model calls — there is no picture node.
         generated = decodeAsset(request.previous.picture);
       } else {
-        const refs = decodeRefs(request);
+        const refs = decodeRefs(request, textMode);
         // A picture revision puts the previous picture first on the edit
         // route; a fresh job gets only the brand references.
         const references =
@@ -214,9 +214,9 @@ function decodeAsset(asset: ImageAsset): { data: Buffer; mime_type: ImageMime } 
   return { data, mime_type: asset.mime_type };
 }
 
-function decodeRefs(request: ImageJobRequest): { data: Buffer; mime_type: ImageMime }[] {
+function decodeRefs(request: ImageJobRequest, textMode: 'compose' | 'model'): { data: Buffer; mime_type: ImageMime }[] {
   const refs: { data: Buffer; mime_type: ImageMime }[] = [];
-  if (request.logo !== undefined && request.text_mode !== 'model') refs.push(decodeAsset(request.logo));
+  if (request.logo !== undefined && textMode !== 'model') refs.push(decodeAsset(request.logo));
   for (const photo of request.photos ?? []) refs.push(decodeAsset(photo));
   return refs;
 }

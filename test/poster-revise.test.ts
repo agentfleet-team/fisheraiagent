@@ -11,6 +11,7 @@ import { createAuth, createOidcClient } from '../src/auth.js';
 import { imageDims, renderPoster } from '../src/poster/compose.js';
 import { approvedCopyHash, parseImageJobRequest, PROVIDERS, type Provider } from '../src/poster/contract.js';
 import { DEFAULT_FORMAT_ID, FORMAT_IDS, FORMATS } from '../src/poster/formats.js';
+import { ImageJobStore } from '../src/poster/imagejobs.js';
 import { createImageModel } from '../src/poster/imagemodels.js';
 import { createPosterService } from '../src/poster/service.js';
 import { fakeImageProviderFetch, type FakeImageCall } from './fakes-poster.js';
@@ -88,6 +89,7 @@ interface Harness {
   cookie: string;
   logs: string[];
   calls: FakeImageCall[];
+  textCalls: { count: number };
   close: () => Promise<void>;
 }
 
@@ -97,6 +99,7 @@ async function startImageService(): Promise<Harness> {
   const port = await freePort();
   const logs: string[] = [];
   const calls: FakeImageCall[] = [];
+  const textCalls = { count: 0 };
   const invited = new Set(['alice@example.com']);
   const auth = createAuth({
     client: createOidcClient({
@@ -112,7 +115,10 @@ async function startImageService(): Promise<Harness> {
     invited: () => invited,
     models: MODELS,
     imageModels: MODELS,
-    modelFactory: () => async () => '',
+    modelFactory: () => async () => {
+      textCalls.count += 1;
+      return '';
+    },
     imageModelFactory: (provider, apiKey) =>
       createImageModel({
         provider,
@@ -137,6 +143,7 @@ async function startImageService(): Promise<Harness> {
     cookie,
     logs,
     calls,
+    textCalls,
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -216,6 +223,7 @@ test('recompose: a text-only revision makes zero model calls on every fake and k
       assert.deepEqual(job.result.gaps, ['logo']);
     }
     assert.equal(h.calls.length, 1, 'a recompose called a provider');
+    assert.equal(h.textCalls.count, 0, 'a recompose called the text model');
     const nodes = h.logs.map((l) => JSON.parse(l)).filter((l) => l.node === 'picture').map((l) => l.event);
     assert.deepEqual(nodes, ['node_start', 'node_end'], 'a picture node ran during a recompose');
   } finally {
@@ -345,4 +353,32 @@ test('revise: a picture revision still needs the provider key (missing_key)', as
   } finally {
     await h.close();
   }
+});
+
+test('revise: a picture revision of a model-mode version never sends the logo to the model', async () => {
+  const seen: { data: Buffer }[][] = [];
+  const store = new ImageJobStore({
+    modelFactory: () => async (req) => {
+      seen.push(req.references);
+      return { data: TEST_PICTURE, mime_type: 'image/png' };
+    },
+    logSink: () => {},
+  });
+  const request = parseImageJobRequest({
+    copy: TEST_DRAFT,
+    approved_hash: approvedCopyHash(TEST_DRAFT),
+    brand_text: BRAND,
+    provider: 'openai',
+    logo: { mime_type: 'image/png', data: TEST_LOGO.toString('base64') },
+    previous: { ...V1, text_mode: 'model' },
+    comment: 'warmer',
+  });
+  assert.ok(request);
+  const out = store.submit('alice@example.com', request, 'fake-key');
+  assert.equal(out.kind, 'accepted');
+  for (let i = 0; i < 100 && seen.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(seen.length, 1, 'the image model was not called once');
+  assert.equal(seen[0].some((r) => r.data.equals(TEST_LOGO)), false, 'the logo reached the model');
+  assert.equal(seen[0].length, 1, 'only the previous picture goes to the model');
+  assert.ok(seen[0][0].data.equals(TEST_PICTURE));
 });

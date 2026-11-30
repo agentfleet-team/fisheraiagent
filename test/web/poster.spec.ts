@@ -308,6 +308,14 @@ test('a poster version can be recomposed, picture-revised and adopted', async ()
   await page.waitForFunction(() => document.querySelectorAll('#iversions .version-tab').length === 3);
   assert.equal(calls.slice(callsBefore).filter((c) => c.url.includes('/images/')).length, 1);
 
+  // Changing the format picker without recomposing, then revising the
+  // picture, keeps the revised version's own format.
+  await page.selectOption('#e-format', 'story-9x16');
+  await page.fill('#pic-comment', 'add a soft glow');
+  await page.click('#picture-revise-btn');
+  await page.waitForFunction(() => document.querySelectorAll('#iversions .version-tab').length === 4);
+  assert.match((await page.textContent('#poster-version')) ?? '', /v4 · ig-4x5/);
+
   // Pick v1 back and adopt it: the download name carries the version and format.
   await page.locator('#iversions .version-tab').nth(0).click();
   callsBefore = calls.length;
@@ -318,7 +326,8 @@ test('a poster version can be recomposed, picture-revised and adopted', async ()
   // The chain persists: a reload restores the versions and the adopted tag.
   await page.reload();
   await page.waitForSelector('#job-form:not([hidden])');
-  assert.equal(await page.locator('#iversions .version-tab').count(), 3);
+  assert.equal(await page.locator('#iversions .version-tab').count(), 4);
+  assert.equal(await page.isVisible('#final'), true);
   assert.match((await page.locator('#iversions .version-tab').nth(0).textContent()) ?? '', /adopted/);
   assert.equal(await page.getAttribute('#stage', 'data-stage'), 'adopted');
   await context.close();

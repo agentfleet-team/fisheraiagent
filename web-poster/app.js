@@ -501,13 +501,13 @@
     }
     imageVersions = loadImageVersions();
     adopted = loadAdopted();
+    renderFinal();
     if (imageVersions.length > 0) {
       iselected = imageVersions.length - 1;
       renderIVersions();
       showImageVersion(iselected);
       stageBox.dataset.stage = adopted >= 0 ? 'adopted' : 'image';
     } else if (approved >= 0) {
-      renderFinal();
       stageBox.dataset.stage = 'approved';
     } else if (versions.length > 0) {
       stageBox.dataset.stage = 'copy';
@@ -1074,7 +1074,7 @@
       brief: briefInput.value.trim() || undefined,
       brand_text: brandText(),
       provider: auth.provider,
-      format: eFormat.value,
+      format: v.format,
       previous: versionForWire(v),
       comment,
       ...(logo ? { logo } : {}),
