@@ -34,6 +34,7 @@ interface Wire {
   story?: string;
   products?: { name: string; contents: string[] }[];
   audience?: { name: string; cares?: string }[];
+  position?: { word?: string; category?: string; ladder?: string; proof?: string[]; rejected?: string[] };
   colours?: string[];
   logo?: Photo;
   photos?: Photo[];
@@ -122,6 +123,7 @@ test('filling items moves the progress count one item at a time and ends with no
     { photos: [png(1, { product: 'Sourdough', description: 'A round loaf on a board' })] },
     { logo: png(9) },
     { audience: [{ name: 'Neighbours', cares: 'fresh bread' }] },
+    { position: { word: 'slow' } },
     { colours: ['#112233'] },
   ];
   for (const step of steps) {
@@ -130,7 +132,7 @@ test('filling items moves the progress count one item at a time and ends with no
     assert.equal(guide.welcome, false);
     counts.push(guide.done);
   }
-  assert.deepEqual(counts, [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(counts, [1, 2, 3, 4, 5, 6, 7, 8]);
   assert.equal(SG.evaluate(saved(wire), []).next, null);
 });
 
@@ -179,4 +181,32 @@ test('a product named in a recent brief that has no photo comes before the check
   const store = saved({ story: 'x', products: [{ name: 'Sourdough', contents: ['flour'] }] });
   const guide = SG.evaluate(store, [job('copy', 'A poster for the sourdough launch.')]);
   assert.deepEqual(guide.next, { id: 'photo-of', product: 'Sourdough' });
+});
+
+test('position block (agentfleet-team/fisheraiagent#219): saved as part of a version, read back, counted in the history, empty drops out', () => {
+  const store = BV.emptyStore();
+  assert.equal(BV.commit(store, { story: 'We bake.' }, T0), 1);
+  const position = { rejected: ['cheap'], word: 'slow', proof: ['Baked since 1990', ' '], category: 'bakery', ladder: '' };
+  assert.equal(BV.commit(store, { story: 'We bake.', position }, T0 + 1), 2);
+  const read = BV.read(store, 2) as Wire;
+  assert.deepEqual(read.position, { category: 'bakery', word: 'slow', proof: ['Baked since 1990'], rejected: ['cheap'] });
+  assert.equal(BV.read(store, 1)?.position, undefined, 'an older version is never touched');
+  // The same position again is no new version; an all-empty block is none.
+  assert.equal(BV.commit(store, { story: 'We bake.', position: { ...position } }, T0 + 2), 2);
+  assert.equal(BV.commit(store, { story: 'We bake.', position: { word: '  ', proof: [] } }, T0 + 3), 3);
+  assert.equal(BV.read(store, 3)?.position, undefined);
+  const history = BV.history(store) as { version: number; changes: { field: string; delta: number }[] }[];
+  assert.deepEqual(history.find((h) => h.version === 2)?.changes, [{ field: 'position', delta: 4 }]);
+  assert.deepEqual(history.find((h) => h.version === 3)?.changes, [{ field: 'position', delta: -4 }]);
+  assert.equal((BV.summary(store, 2) as { position: { word: string } }).position.word, 'slow');
+  assert.equal((BV.summary(store, 3) as { position: unknown }).position, null);
+});
+
+test('position item: done only with the one word; an empty block never blocks the guide', () => {
+  const done = (wire: Wire) => SG.evaluate(saved(wire), []).items.find((i) => i.id === 'position')?.done;
+  assert.equal(done({ story: 'x' }), false);
+  assert.equal(done({ story: 'x', position: { category: 'bakery' } }), false);
+  assert.equal(done({ story: 'x', position: { word: 'slow' } }), true);
+  const copy = SG.evaluate(saved({ story: 'x', products: [{ name: 'Tea', contents: ['leaf'] }], audience: [{ name: 'a', cares: 'b' }] }), [job('copy')]);
+  assert.equal(copy.next?.id, 'position', 'the next step reaches the position item for a copy job');
 });

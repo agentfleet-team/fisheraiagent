@@ -108,9 +108,33 @@ export const brandPhotoSchema = assetSchema
   })
 export type BrandPhoto = z.infer<typeof brandPhotoSchema>;
 
+// The brand's place in the customer's mind (intent rule 49, port map 2.34,
+// CP-23). Every field is optional and any may stay not-given; an empty block
+// never blocks a job. The member writes each field in their own words; the
+// service never invents a rank, a word or a proof item.
+export const MAX_POSITION_CHARS = 200;
+export const MAX_POSITION_WORD_CHARS = 60;
+export const MAX_POSITION_PROOF = 6;
+export const MAX_POSITION_REJECTED = 10;
+export const positionSchema = z.strictObject({
+  // What the customer calls this kind of business, in the customer's words.
+  category: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
+  // Where the brand stands among the alternatives the member names; absent
+  // when the member has no place yet.
+  ladder: z.string().trim().min(1).max(MAX_POSITION_CHARS).optional(),
+  // The one word or short phrase the brand wants to own.
+  word: z.string().trim().min(1).max(MAX_POSITION_WORD_CHARS).optional(),
+  // Facts that back the word, copied from the member's own sources.
+  proof: z.array(z.string().trim().min(1).max(MAX_POSITION_CHARS)).max(MAX_POSITION_PROOF).optional(),
+  // Ideas the brand will not claim; the copy avoids them.
+  rejected: z.array(z.string().trim().min(1).max(MAX_POSITION_WORD_CHARS)).max(MAX_POSITION_REJECTED).optional(),
+});
+export type BrandPosition = z.infer<typeof positionSchema>;
+
 export const brandProfileSchema = z
   .strictObject({
     story: z.string().max(MAX_BRAND_TEXT_CHARS).optional(),
+    position: positionSchema.optional(),
     // The two words that select a prohibited-claim pack (guide: jurisdiction
     // pack): where the brand advertises and what it sells. No pack applies
     // unless both match a pack the guide carries.

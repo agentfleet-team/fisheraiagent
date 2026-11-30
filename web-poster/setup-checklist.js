@@ -20,7 +20,7 @@
 // exposes one global, SetupChecklist.
 (function (root) {
   root.SetupChecklist = {
-    version: 'setup-checklist-v1',
+    version: 'setup-checklist-v2',
     // The first three things a new member adds; the welcome names them.
     welcome: ['story', 'products', 'photos'],
     items: [
@@ -138,6 +138,31 @@
         how: {
           en: ['Add one group of customers, what they care about and what worries them.'],
           zh: ['新增一群客人，寫下他們在意什麼、擔心什麼。'],
+        },
+      },
+      {
+        id: 'position',
+        affects: ['copy'],
+        title: { en: 'The one word for your brand', zh: '你想讓客人記住的那個詞' },
+        reason: {
+          en: 'Every poster leads with the one idea you want customers to remember.',
+          zh: '每張海報都會圍繞你想讓客人記住的那個詞來寫。',
+        },
+        how: {
+          en: [
+            'Pick one word or short phrase you want customers to link to you, for example "smoky". One only: a brand that claims many things is remembered for none.',
+            'Add what customers call your kind of business, in their words.',
+            'Add where you stand among the alternatives you name, only if you can say it and have a fact for it.',
+            'Add a fact that backs your word, such as an award or a number, only if you have one. Without it, posters name your kind of business and never claim to be first or best.',
+            'Add the ideas you will not claim, separated by commas, so posters leave them out.',
+          ],
+          zh: [
+            '選一個詞或一句短語，是你希望客人一想到你就想到的，例如「煙燻」。只選一個：什麼都想主打的品牌，最後什麼都沒被記住。',
+            '寫下客人怎麼稱呼你這一類的店，用客人的說法。',
+            '如果你說得出自己在所列同類之中的位置，而且有事實可以支持，再寫下來。',
+            '如果有，再加一個能支持這個詞的事實，例如獎項或數字。沒有的話，海報只會寫出你是哪一類的店，不會說自己是第一或最好。',
+            '寫下你不想主打的說法，用逗號分隔，海報就會避開它們。',
+          ],
         },
       },
       {

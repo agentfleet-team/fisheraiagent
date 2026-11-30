@@ -43,6 +43,13 @@
       audienceCares: 'What they care about',
       audiencePain: 'Their pain or fear',
       audienceAdd: 'Add a segment',
+      positionTitle: 'Your one word',
+      positionHint: 'Optional. Every field can stay empty. Posters never claim to be first or best unless a fact below says so.',
+      positionWord: 'The one word or short phrase you want customers to remember',
+      positionCategory: 'What customers call your kind of business',
+      positionLadder: 'Where you stand among the alternatives you name (leave empty if not yet)',
+      positionProof: 'Facts that back your word, one line each',
+      positionRejected: 'Ideas you will not claim, separated by commas',
       coloursTitle: 'Brand colours',
       coloursHint: 'Up to three: one main colour plus tints and one accent.',
       colourAdd: 'Add a colour',
@@ -74,6 +81,11 @@
       knowStoryValue: '{n} characters',
       knowProducts: 'Products',
       knowAudience: 'Audience',
+      knowPosition: 'Your one word',
+      knowPositionCategory: 'Your kind of business',
+      knowPositionLadder: 'Where you stand',
+      knowPositionProof: 'Facts that back your word',
+      knowPositionRejected: 'Ideas you will not claim',
       knowColours: 'Colours',
       knowLogo: 'Logo',
       knowPhotos: 'Photos',
@@ -85,7 +97,7 @@
       knowHistory: 'Version history',
       knowChangeStart: 'first save',
       knowChangeNone: 'no count change',
-      knowField: { story: 'story', products: 'products', audience: 'segments', colours: 'colours', logo: 'logo', photos: 'photos' },
+      knowField: { story: 'story', products: 'products', audience: 'segments', position: 'one-word details', colours: 'colours', logo: 'logo', photos: 'photos' },
       exportProfile: 'Export profile',
       importProfile: 'Import profile',
       importDone: 'Profile imported.',
@@ -236,6 +248,13 @@
       audienceCares: '他們在意什麼',
       audiencePain: '他們的痛點或擔憂',
       audienceAdd: '新增客群',
+      positionTitle: '你的那個詞',
+      positionHint: '選填，每一欄都可以留空。除非下方有事實支持，海報不會說你是第一或最好。',
+      positionWord: '你想讓客人記住的一個詞或一句短語',
+      positionCategory: '客人怎麼稱呼你這一類的店',
+      positionLadder: '你在你所列的同類之中的位置（還沒有就留空）',
+      positionProof: '支持這個詞的事實，每行一項',
+      positionRejected: '你不想主打的說法，用逗號分隔',
       coloursTitle: '品牌色',
       coloursHint: '至多三色：一個主色加淺色與一個強調色。',
       colourAdd: '新增顏色',
@@ -267,6 +286,11 @@
       knowStoryValue: '{n} 字',
       knowProducts: '產品',
       knowAudience: '客群',
+      knowPosition: '你的那個詞',
+      knowPositionCategory: '你這一類的店',
+      knowPositionLadder: '你所在的位置',
+      knowPositionProof: '支持這個詞的事實',
+      knowPositionRejected: '你不想主打的說法',
       knowColours: '品牌色',
       knowLogo: '標誌',
       knowPhotos: '照片',
@@ -278,7 +302,7 @@
       knowHistory: '版本紀錄',
       knowChangeStart: '第一次儲存',
       knowChangeNone: '數量沒有變化',
-      knowField: { story: '故事', products: '產品', audience: '客群', colours: '顏色', logo: '標誌', photos: '照片' },
+      knowField: { story: '故事', products: '產品', audience: '客群', position: '那個詞的內容', colours: '顏色', logo: '標誌', photos: '照片' },
       exportProfile: '匯出品牌檔',
       importProfile: '匯入品牌檔',
       importDone: '品牌檔已匯入。',
@@ -433,6 +457,7 @@
   const LS_ADOPTED = 'poster.adopted';
   const LS_PRODUCTS = 'poster.products';
   const LS_AUDIENCE = 'poster.audience';
+  const LS_POSITION = 'poster.position';
   const LS_COLOURS = 'poster.colours';
   const LS_BRAND_STORE = 'poster.brandVersions';
   const LS_JOB_LOG = 'poster.jobLog';
@@ -659,15 +684,39 @@
       ...(typeof a.pain === 'string' && a.pain.trim() !== '' ? { pain: a.pain.trim().slice(0, 300) } : {}),
     }))
     .slice(0, maxAudience());
+  // The position block (CP-23): one word, the customers' name for the kind of
+  // business, the member's place among alternatives, proof lines and ideas to
+  // leave out. Every field is optional; an empty block is dropped.
+  const cleanText = (v, max) => (typeof v === 'string' && v.trim() !== '' ? v.trim().slice(0, max) : undefined);
+  const cleanList = (raw, size, limit) => (Array.isArray(raw) ? raw : [])
+    .map((x) => cleanText(x, size))
+    .filter((x) => x !== undefined)
+    .slice(0, limit);
+  const cleanPosition = (raw) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    const out = {
+      ...(cleanText(raw.category, 120) ? { category: cleanText(raw.category, 120) } : {}),
+      ...(cleanText(raw.ladder, 200) ? { ladder: cleanText(raw.ladder, 200) } : {}),
+      ...(cleanText(raw.word, 60) ? { word: cleanText(raw.word, 60) } : {}),
+    };
+    const proof = cleanList(raw.proof, 200, 6);
+    if (proof.length) out.proof = proof;
+    const rejected = cleanList(raw.rejected, 60, 10);
+    if (rejected.length) out.rejected = rejected;
+    return Object.keys(out).length ? out : undefined;
+  };
   const cleanColours = (raw) => (Array.isArray(raw) ? raw : []).filter(isColour).slice(0, maxColours());
   let products = cleanProducts(loadJson(LS_PRODUCTS, []));
   let audience = cleanAudience(loadJson(LS_AUDIENCE, []));
   let colours = cleanColours(loadJson(LS_COLOURS, []));
+  let position = cleanPosition(loadJson(LS_POSITION, null));
   const persistProfile = () => {
     try {
       localStorage.setItem(LS_PRODUCTS, JSON.stringify(products));
       localStorage.setItem(LS_AUDIENCE, JSON.stringify(audience));
       localStorage.setItem(LS_COLOURS, JSON.stringify(colours));
+      if (position === undefined) localStorage.removeItem(LS_POSITION);
+      else localStorage.setItem(LS_POSITION, JSON.stringify(position));
     } catch {
       // Quota exceeded: the profile still works for this session.
     }
@@ -780,7 +829,25 @@
     });
     $('colour-add').hidden = colours.length >= maxColours();
   };
-  const renderProfile = () => { renderProducts(); renderAudience(); renderColours(); };
+  const POSITION_INPUTS = ['word', 'category', 'ladder', 'proof', 'rejected'];
+  const renderPosition = () => {
+    $('position-word').value = position?.word ?? '';
+    $('position-category').value = position?.category ?? '';
+    $('position-ladder').value = position?.ladder ?? '';
+    $('position-proof').value = (position?.proof ?? []).join('\n');
+    $('position-rejected').value = (position?.rejected ?? []).join(', ');
+  };
+  const readPosition = () => cleanPosition({
+    word: $('position-word').value,
+    category: $('position-category').value,
+    ladder: $('position-ladder').value,
+    proof: $('position-proof').value.split('\n'),
+    rejected: $('position-rejected').value.split(/[，,、]/),
+  });
+  for (const name of POSITION_INPUTS) {
+    $(`position-${name}`).addEventListener('input', () => { position = readPosition(); persistProfile(); });
+  }
+  const renderProfile = () => { renderProducts(); renderAudience(); renderPosition(); renderColours(); };
   $('product-add').addEventListener('click', () => { products.push({ name: '', contents: [] }); renderProducts(); });
   $('audience-add').addEventListener('click', () => { audience.push({ name: '' }); renderAudience(); });
   $('colour-add').addEventListener('click', () => { colours.push('#0b2d50'); persistProfile(); renderColours(); });
@@ -796,6 +863,7 @@
     if (ps.length) p.products = ps;
     const as = cleanAudience(audience);
     if (as.length) p.audience = as;
+    if (position !== undefined) p.position = { ...position };
     if (colours.length) p.colours = [...colours];
     if (withAssets) {
       if (logo) p.logo = logo;
@@ -1123,6 +1191,11 @@
       knowRow(t('knowStory'), s.story_chars ? fmt('knowStoryValue', { n: s.story_chars }) : none),
       knowRow(`${t('knowProducts')} (${s.products.length})`, s.products.length ? s.products.map((p) => p.name).join(', ') : none),
       knowRow(`${t('knowAudience')} (${s.audience.length})`, s.audience.length ? s.audience.join(', ') : none),
+      knowRow(t('knowPosition'), s.position?.word ?? none),
+      knowRow(t('knowPositionCategory'), s.position?.category ?? none),
+      knowRow(t('knowPositionLadder'), s.position?.ladder ?? none),
+      knowRow(t('knowPositionProof'), s.position?.proof?.length ? s.position.proof.join('; ') : none),
+      knowRow(t('knowPositionRejected'), s.position?.rejected?.length ? s.position.rejected.join(', ') : none),
       knowRow(`${t('knowColours')} (${s.colours.length})`, s.colours.length ? s.colours.join(', ') : none),
       knowRow(t('knowLogo'), s.has_logo ? t('knowYes') : none),
       knowRow(t('knowPhotos'), s.photos.length ? String(s.photos.length) : none),
@@ -1211,6 +1284,7 @@
     localStorage.removeItem(LS_ADOPTED);
     localStorage.removeItem(LS_PRODUCTS);
     localStorage.removeItem(LS_AUDIENCE);
+    localStorage.removeItem(LS_POSITION);
     localStorage.removeItem(LS_COLOURS);
     localStorage.removeItem(LS_BRAND_STORE);
     localStorage.removeItem(LS_JOB_LOG);
@@ -1228,6 +1302,7 @@
     photos = [];
     products = [];
     audience = [];
+    position = undefined;
     colours = [];
     brandInput.value = '';
     refreshSettingsState();
@@ -1271,6 +1346,7 @@
     }
     products = cleanProducts(data.products);
     audience = cleanAudience(data.audience);
+    position = cleanPosition(data.position);
     colours = cleanColours(data.colours);
     persistProfile();
     if (isAsset(data.logo)) logo = data.logo;

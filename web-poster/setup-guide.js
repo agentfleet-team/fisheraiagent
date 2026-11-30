@@ -24,6 +24,7 @@
     descriptions: (p) => (p.photos ?? []).length > 0 && (p.photos ?? []).every((x) => filled(x.description)),
     logo: (p) => p.logo !== undefined,
     audience: (p) => (p.audience ?? []).some((x) => filled(x.cares) || filled(x.pain)),
+    position: (p) => filled(p.position?.word),
     colours: (p) => (p.colours ?? []).length > 0,
   };
 

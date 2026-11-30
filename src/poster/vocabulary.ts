@@ -4,6 +4,7 @@ import { RUBRIC_ROW_IDS } from './guide/checks.js';
 import { COPY_CHECKLIST } from './guide/copychecks.js';
 import { expertSection, HOOKS, VARIANT_FORMULAS } from './guide/expert.js';
 import { FRAME_LIBRARY } from './guide/frames.js';
+import { METHOD_TERMS } from './guide/position.js';
 import { LEARNED_WANTS, LIFE_FORCE_8 } from './guide/lf8.js';
 import { RAW_MENU_CODES } from './guide/menulabels.js';
 import { PURPOSES } from './contract.js';
@@ -25,6 +26,8 @@ const RUBRIC_TERMS: readonly string[] = [
   'life forces',
   'life force 8',
   'life force eight',
+  // The method of the position base (2.34): a label only; ordinary use of the
+  // words stays allowed (see METHOD_TERMS).
 ];
 
 // The name the guide prints for a row is its `id`; a CamelCase id also reads as
@@ -85,6 +88,18 @@ const HARD_LABEL_PATTERNS = [
   // The English numbered labels are strategy labels too, never member copy.
   ...CODE_PATTERNS.map(ASCII_BOUND),
 ];
+// The method terms of the position base are strategy labels. A generated
+// member-visible string that IS such a label ("Positioning", "Ladder", "定位"),
+// or names one after a prefix and a separator ("Method: Positioning",
+// "行銷方法：定位", "策略 - 定位"), is refused; the same word inside a sentence
+// is ordinary copy. The terms are read from the guide (METHOD_TERMS).
+const methodTerm = `(?:${METHOD_TERMS.map(escape).join('|')})`;
+const methodLabelPattern = `^[\\p{P}\\s]*(?:[^:：=|｜–—\\-\\n]{1,30}[:：=|｜–—\\-]\\s*)?${methodTerm}[\\p{P}\\s]*$`;
+export const methodLabelProblem = (text: string): string | undefined => {
+  const t = text.normalize('NFKC').trim();
+  return new RegExp(methodLabelPattern, 'iu').test(t) ? `"${t}" is internal vocabulary — use plain words` : undefined;
+};
+
 export const HARD_LABEL_SOURCE = HARD_LABEL_PATTERNS.join('|');
 export const hardLabelPattern = (flags = 'iu'): RegExp => new RegExp(HARD_LABEL_SOURCE, flags);
 

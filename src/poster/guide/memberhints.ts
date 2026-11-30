@@ -15,6 +15,8 @@ type Hint = Readonly<Record<MemberLanguage, string>>;
 
 // The scorer's answer on the avoid rule of the version's lead appeal (CP-22).
 export const AVOID_ROW_KEY = 'lf:avoid';
+// The scorer's answer on the member's one word (CP-23).
+export const POSITION_ROW_KEY = 'position:drift';
 
 const ACT_IN_BODY: Hint = {
   zh: '正文已經在請人採取行動；正文可以只寫情境和好處，邀請放在行動按鈕。',
@@ -56,6 +58,10 @@ const HINTS: Readonly<Record<string, Hint>> = {
     zh: '文字裡有些說法可能說得比你實際能做到的更多；可以對照你提供的資料，改成實際提供的內容。',
     en: 'Some wording may promise more than you can show; you can check it against what you actually offer.',
   },
+  [POSITION_ROW_KEY]: {
+    zh: '這個版本偏離了你在客人心中想佔的位置；可以把你想讓客人記住的那個詞帶回標題或副標。',
+    en: 'This version drifts from your position; you can bring the one word you want customers to remember back into the headline or sub headline.',
+  },
   S2: { zh: '貼文的目的和文字的寫法有點不一致；可以確認目的是否正確。', en: 'The goal of the post and the way it is written do not quite match; you can check the goal.' },
   S3: { zh: '對象可以更具體，寫出是誰、什麼時候來。', en: 'You can make the audience more specific: who comes and when.' },
   S7: PROOF,
@@ -78,6 +84,7 @@ const rowKeys = (): string[] => [
   ...RUBRIC_ROW_IDS,
   ...PACK_FIELDS.map(packRowKey),
   AVOID_ROW_KEY,
+  POSITION_ROW_KEY,
   ...PURPOSES.flatMap((p) => scorerRowsFor(p).map((r) => r.id)),
 ];
 
