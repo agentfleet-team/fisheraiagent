@@ -52,6 +52,21 @@ git tags on `main`.
 
 ### Changed
 
+- Poster pictures look like photographs (agentfleet-team/fisheraiagent#152).
+  The picture prompts moved from `src/poster/prompt.ts` to
+  `src/poster/imageprompt.ts` and no longer ask for a flat or minimal
+  design: they ask for editorial product photography, the light stated as
+  direction, quality and surface effect, the product's frame share, and an
+  empty text area taken from the format. The logo is never sent to an image
+  model in any mode or job kind (code places it). Each product photo is an
+  image input, and the prompt names it as the only source of the product's
+  shape, colour, portion and arrangement. The provider request asks for the
+  format's ratio instead of 2:3: Gemini by ratio, OpenAI by size
+  (`1024x1280` or `1152x2048`), xAI by `3:4` or `9:16` (it has no 4:5). A
+  picture revision says "change only <comment>" and keeps the subject,
+  product, framing and text area. Each image version and the picture node
+  log carry `picture_prompt_version`. `formats/poster.json` gains a
+  `picture` block (`aspect`, `text_area`) per format.
 - Poster page UI zone T1 (agentfleet-team/fisheraiagent#151): the page
   layout follows the workflow stage (`data-stage` on `<main>`). Empty
   centres the input box, Google-home style; copy lifts the input and fills

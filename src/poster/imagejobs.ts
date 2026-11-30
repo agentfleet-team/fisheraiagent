@@ -1,16 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { renderPoster } from './compose.js';
-import type { ImageAsset, ImageJobRequest, ImageMime, Provider, Stage } from './contract.js';
+import type { ImageAsset, ImageJobRequest, ImageMime, PictureVersionRecord, Provider, Stage } from './contract.js';
 import { errorView, posterCodeOf, type PosterErrorView } from './errors.js';
 import { DEFAULT_FORMAT_ID, FORMATS, getFormat } from './formats.js';
 import type { ImageModel, Picture } from './imagemodels.js';
 import { logLine, type PosterLogSink } from './log.js';
-import {
-  buildModelTextPrompt,
-  buildModelTextRevisePrompt,
-  buildPicturePrompt,
-  buildPictureRevisePrompt,
-} from './prompt.js';
+import { buildImagePrompt, PICTURE_PROMPT_VERSION } from './imageprompt.js';
 import type { JobStatus, SubmitOutcome } from './jobs.js';
 
 export interface ImageJobResult {
@@ -22,6 +17,9 @@ export interface ImageJobResult {
   picture: { mime_type: ImageMime; data: string };
   format: string;
   layout: string;
+  // The picture prompt that drew the picture (rule 28). A recompose keeps
+  // the previous version's record.
+  picture_prompt_version?: PictureVersionRecord;
   width: number;
   height: number;
   gaps: string[];
@@ -105,7 +103,8 @@ export class ImageJobStore {
     const node = (name: 'picture' | 'compose') => {
       const fields = { node: name, ...ctx };
       return {
-        start: () => logLine(this.deps.logSink, 'node_start', fields),
+        start: (pictureVersion?: string) =>
+          logLine(this.deps.logSink, 'node_start', pictureVersion === undefined ? fields : { ...fields, picture_prompt_version: pictureVersion }),
         end: () => logLine(this.deps.logSink, 'node_end', fields),
         fail: (err: unknown) => logLine(this.deps.logSink, 'node_fail', { ...fields, code: posterCodeOf(err) }),
       };
@@ -117,31 +116,34 @@ export class ImageJobStore {
       const textMode = request.text_mode ?? request.previous?.text_mode ?? 'compose';
       const format = getFormat(request.format ?? request.previous?.format) ?? FORMATS[DEFAULT_FORMAT_ID];
       let generated: Picture;
+      let promptVersion: PictureVersionRecord | undefined;
       if (request.previous !== undefined && request.comment === undefined) {
         // Text/layout revision: recompose on the stored picture bytes. Zero
         // model calls — there is no picture node.
         generated = decodeAsset(request.previous.picture);
+        promptVersion = request.previous.picture_prompt_version;
       } else {
-        const refs = decodeRefs(request, textMode);
+        const refs = decodeRefs(request);
         // A picture revision puts the previous picture first on the edit
         // route; a fresh job gets only the brand references.
         const references =
           request.previous === undefined ? refs : [decodeAsset(request.previous.picture), ...refs];
-        const prompt =
-          request.comment !== undefined
-            ? textMode === 'model'
-              ? buildModelTextRevisePrompt({ ...request, comment: request.comment })
-              : buildPictureRevisePrompt({ ...request, comment: request.comment })
-            : textMode === 'model'
-              ? buildModelTextPrompt(request)
-              : buildPicturePrompt(request);
+        const prompt = buildImagePrompt({
+          request,
+          format,
+          textMode,
+          hasPrevious: request.previous !== undefined,
+          photoCount: refs.length,
+          ...(request.comment === undefined ? {} : { comment: request.comment }),
+        });
         // picture: the model draws only the picture; the copy text enters the
         // prompt only in text_mode 'model'.
+        promptVersion = { ...PICTURE_PROMPT_VERSION };
         const picture = node('picture');
-        picture.start();
+        picture.start(promptVersion.id);
         try {
           const model = this.deps.modelFactory(request.provider, apiKey);
-          generated = await model({ prompt, references });
+          generated = await model({ prompt, references, aspect: format.picture.aspect });
           picture.end();
         } catch (err) {
           picture.fail(err);
@@ -177,6 +179,7 @@ export class ImageJobStore {
         picture: { mime_type: generated.mime_type, data: generated.data.toString('base64') },
         format: format.id,
         layout: format.layout,
+        ...(promptVersion === undefined ? {} : { picture_prompt_version: promptVersion }),
         width: poster.width,
         height: poster.height,
         gaps,
@@ -206,17 +209,14 @@ export class ImageJobStore {
 }
 
 // Assets are validated at the validate node (base64 already checked); decode
-// once here for the provider reference list. In compose mode the logo rides as
-// a reference image (brand context); in model mode it never goes to the model.
-// The placed logo always comes from the uploaded file, by code.
+// once here for the provider reference list. Only the member's product photos
+// are references; the logo never goes to any image model, in any mode or job
+// kind. The placed logo always comes from the uploaded file, by code.
 function decodeAsset(asset: ImageAsset): { data: Buffer; mime_type: ImageMime } {
   const data = Buffer.from(asset.data, 'base64');
   return { data, mime_type: asset.mime_type };
 }
 
-function decodeRefs(request: ImageJobRequest, textMode: 'compose' | 'model'): { data: Buffer; mime_type: ImageMime }[] {
-  const refs: { data: Buffer; mime_type: ImageMime }[] = [];
-  if (request.logo !== undefined && textMode !== 'model') refs.push(decodeAsset(request.logo));
-  for (const photo of request.photos ?? []) refs.push(decodeAsset(photo));
-  return refs;
+function decodeRefs(request: ImageJobRequest): { data: Buffer; mime_type: ImageMime }[] {
+  return (request.photos ?? []).map(decodeAsset);
 }
