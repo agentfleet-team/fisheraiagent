@@ -1,0 +1,23 @@
+{
+  "brief": "Flyer for Brightpath Tutoring. Offer free trial lessons for school students. Parents are the audience. Tone: reassuring and clear.",
+  "brand_text": "Brightpath Tutoring pairs each student with one tutor who stays with them all term. Tutors send parents a short progress note after every lesson. The first trial lesson is free.",
+  "model_output": {
+    "headline": "Give your child a steady start",
+    "sub": "One tutor who stays with your child all term",
+    "body": "Brightpath Tutoring pairs each student with one tutor for the whole term. After every lesson the tutor sends you a short progress note, so you always know how your child is doing.",
+    "selling_points": [
+      "One tutor all term",
+      "A short progress note after every lesson",
+      "The first trial lesson is free"
+    ],
+    "cta": "Book the free trial lesson",
+    "strategy": {
+      "framework": "AIDA",
+      "life_forces": [
+        7,
+        3
+      ],
+      "rationale": "The audience is parents, so care for loved ones leads, and the progress notes ease worry, which is freedom from fear and pain."
+    }
+  }
+}

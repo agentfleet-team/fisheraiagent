@@ -1,0 +1,23 @@
+{
+  "brief": "Poster for the winter tin of Tidewater Tea. Highlight the smoked black tea and the 12 tea bags in each tin. Tone: cozy and calm.",
+  "brand_text": "Tidewater Tea is a small tea shop. We blend smoked black tea with orange peel and pack it in a reusable tin. Each tin holds 12 tea bags. The tin keeps the tea fresh and is made to be refilled.",
+  "model_output": {
+    "headline": "A warm cup for the cold months",
+    "sub": "Smoked black tea with orange peel, in a tin you can refill",
+    "body": "Tidewater Tea blends smoked black tea with orange peel and packs it in a reusable tin. Each tin holds 12 tea bags, and the tin keeps the tea fresh.",
+    "selling_points": [
+      "Smoked black tea with orange peel",
+      "12 tea bags in each tin",
+      "A reusable tin made to be refilled"
+    ],
+    "cta": "Order your winter tin",
+    "strategy": {
+      "framework": "AIDA",
+      "life_forces": [
+        5,
+        2
+      ],
+      "rationale": "The cozy, calm tone and a warm cup fit comfortable living, and the tea itself speaks to food and drink."
+    }
+  }
+}

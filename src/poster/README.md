@@ -17,7 +17,17 @@ Sign-in is Google OIDC through the same `auth.ts` module the transcript page use
 - The key travels in the header of the chosen provider: `x-gemini-key`, `x-openai-key` or `x-xai-key`. The service refuses a request that carries the header of any other provider (`400 invalid_request`), so a key never reaches another provider's API.
 - `GET /v1/copy-jobs/<id>` returns `status` (`queued|running|done|failed`), `stage` (`empty`, or `copy` when a draft exists), `provider`, and `result` or `error`. A job is visible only to the member who submitted it.
 - `GET /v1/config` lists the stages, each provider with its model id and key header, and the input limits.
-- The draft is `{headline, sub, body, selling_points[3..6], cta}`.
+- The draft is `{headline, sub, body, selling_points[3..6], cta}`. A job `result` adds `strategy` and `prompt_version` beside those five fields (see Copy strategy). Only the five copy fields go on to an image job and into the approval hash.
+
+## Copy strategy
+
+Each draft is built on AIDA: Attention is the headline, Interest the sub, Desire the body and selling points, Action the CTA. It names one or two Life Force 8 drivers (Drew Eric Whitman, *Cashvertising*: 1 survival and enjoyment of life, 2 food and drink, 3 freedom from fear and pain, 4 romance, 5 comfortable living, 6 being superior or winning, 7 care for loved ones, 8 social approval) that the brief and the brand text support. The result carries `strategy` = `{framework: "AIDA", life_forces: [n, ...], rationale}` and the page shows it in one muted line under the version tabs.
+
+- The framework text is one data block, `COPY_STRATEGY_LINES` in `copyprompt.ts`, shared by every tenant. A brand supplies the brief and the brand text only; there is no per-tenant prompt.
+- `prompt_version` (`COPY_PROMPT_VERSION`) is recorded in each result. Any edit to the block needs a new id; `test/poster-copy.test.ts` pins the block hash to the id, so a later change can be compared and rolled back.
+- A driver sets the angle and never adds a fact. The fact check also scans the `rationale`, so a life-force claim cannot carry a number, link or name the sources lack.
+- A revision keeps the strategy: the request carries the previous `strategy`, and the model adds a `strategy` key only when the comment asks to change it. A version made before this field has no strategy; its first revision must get one from the model.
+- Regression: three golden briefs with fictional generic brands (`test/fixtures/poster/golden/`) run against the fake provider; each draft must pass the schema, name one or two drivers and end in an action CTA.
 
 ## Revisions
 
