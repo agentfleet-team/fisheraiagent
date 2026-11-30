@@ -17,10 +17,11 @@ import { z } from 'zod';
 import { FRAME_OF, type FrameId } from './copyprompt.js';
 import { FAB_SOURCES, FIELD_RULES, HOOKS, MAX_FAB, NINE, VARIANT_FORMULAS, fieldRuleProblems, isCjkBrief, isFragmentOf, propositionProblems, type FieldLike } from './guide/expert.js';
 import { desireProblems } from './judge.js';
+import type { MemberLanguage } from './guide/menulabels.js';
 import { AUDIENCE_OPTIONS, MAX_QUESTIONS, claimHits, normalizeQuestions, withMenuOptions, type ClaimHit, type Pack } from './guide/checks.js';
 import { activeChecks, checklistFor, type CodeCheck } from './guide/copychecks.js';
 import type { VersionScore } from './score.js';
-import { internalTermPattern } from './vocabulary.js';
+import { internalTermPattern, optionLabelProblem } from './vocabulary.js';
 
 // The check node: parse the model output into the agreed JSON object, then
 // look for facts the brief and the brand text do not hold. The fact check is
@@ -232,6 +233,9 @@ export function parseRevision(raw: string): ModelRevision | undefined {
   return parseJson(raw, modelReviseSchema);
 }
 
+// The language the member reads the menu choices in: the language of the brief.
+const memberLanguage = (brief: string): MemberLanguage => (isCjkBrief(brief) ? 'zh' : 'en');
+
 const norm = (s: string): string => s.normalize('NFKC');
 
 // Words a member never sees: framework names, Life Force names and codes and
@@ -421,7 +425,7 @@ function labelAdvice(versions: readonly { angle: string; formula?: string; hook?
   return [...new Set(out)];
 }
 
-function questionProblems(questions: readonly Question[], requireAudienceOptions = true): string[] {
+export function questionProblems(questions: readonly Question[], requireAudienceOptions = true): string[] {
   const out: string[] = [];
   for (const q of questions) {
     const bad = memberTextProblem(q.text);
@@ -429,6 +433,8 @@ function questionProblems(questions: readonly Question[], requireAudienceOptions
     for (const o of q.options ?? []) {
       const badOption = memberTextProblem(o);
       if (badOption) out.push(`a question option ${badOption}`);
+      const rawOption = q.field === 'audience' ? optionLabelProblem(o) : undefined;
+      if (rawOption) out.push(`a question option ${rawOption}`);
     }
     // Reply rule: audience options are proposed for this product, 3 to 4. The
     // question carries them: a missing list is a shape fault (a revision that
@@ -595,7 +601,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     ok: true,
     versions,
     assumptions,
-    questions: withMenuOptions(questions, purpose),
+    questions: withMenuOptions(questions, purpose, memberLanguage(sources.brief)),
     strategies,
     brief: parsed.brief,
     unsupported,
@@ -753,7 +759,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
     ok: true,
     versions: [hints.length === 0 ? version : { ...version, hints }],
     assumptions,
-    questions: withMenuOptions(questions, purpose),
+    questions: withMenuOptions(questions, purpose, memberLanguage(sources.brief)),
     strategies: [{ frame: FRAME_OF[purpose], life_forces: patch.life_forces ?? [] }],
     unsupported,
     unsupportedClaims: named.length === 0 ? {} : { 0: named },

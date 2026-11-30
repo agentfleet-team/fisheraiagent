@@ -15,6 +15,7 @@
 
 import { ASSUMPTION_FIELDS, OPEN_FIELDS, PURPOSES, isOpenField, type Assumptions, type Purpose, type Question } from '../contract.js';
 import { expertSection } from './expert.js';
+import { hasMenuLabel, menuLabel, type MemberLanguage } from './menulabels.js';
 
 export const CHECKS_VERSION = 'copy-checks-v2';
 
@@ -91,6 +92,15 @@ const QUESTION_MENU: Readonly<Record<string, string>> = { purpose: 'Purpose', pl
 export const MENU_FOR_QUESTION: Readonly<Record<string, Menu>> = Object.fromEntries(
   Object.entries(QUESTION_MENU).map(([field, name]) => [field, menuNamed(name)]),
 );
+
+// Every option of the four question menus, whatever the purpose, has a member
+// label in the table (guide/menulabels.ts). A menu option without one fails at
+// load.
+for (const menu of Object.values(MENU_FOR_QUESTION)) {
+  for (const option of [undefined, ...PURPOSES].flatMap((p) => optionsForPurpose(menu, p))) {
+    if (!hasMenuLabel(option)) throw new Error(`guides/expert: the menu option "${option}" has no member label in guide/menulabels.ts`);
+  }
+}
 
 // "conversion: a; b; social: x, y; brand: z; no CTA" -> the options of one
 // purpose. A menu whose options carry no purpose headings has one list.
@@ -400,10 +410,12 @@ export function normalizeQuestions(questions: readonly Question[], assumptions: 
 
 // The numbered choices of a question from its decision menu, replacing any the
 // model wrote (a menu field's choices are the guide's); the audience question
-// keeps the 3 to 4 options the model proposed.
-export const withMenuOptions = (questions: readonly Question[], purpose: Purpose | undefined): Question[] =>
+// keeps the 3 to 4 options the model proposed. The member reads each choice in
+// the language of the brief; an answer by number resolves back to the internal
+// option (comment.ts).
+export const withMenuOptions = (questions: readonly Question[], purpose: Purpose | undefined, language: MemberLanguage): Question[] =>
   questions.map((q) => {
-    const options = menuOptions(q.field, purpose);
+    const options = menuOptions(q.field, purpose)?.map((o) => menuLabel(o, language));
     return options === undefined ? q : { ...q, options };
   });
 

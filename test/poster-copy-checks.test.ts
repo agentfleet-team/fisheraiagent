@@ -5,9 +5,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { checkDraft, memberTextProblem } from '../src/poster/check.js';
+import { checkDraft, memberTextProblem, questionProblems } from '../src/poster/check.js';
 import { COPY_GUIDE_BLOCK } from '../src/poster/copyprompt.js';
-import { parseComment } from '../src/poster/comment.js';
+import { applyAnswers, parseComment } from '../src/poster/comment.js';
+import { PURPOSES } from '../src/poster/contract.js';
+import { menuLabel, rawMenuOption } from '../src/poster/guide/menulabels.js';
+import { optionLabelProblem } from '../src/poster/vocabulary.js';
 import { questionSchema, type Assumptions, type Purpose } from '../src/poster/contract.js';
 import {
   AUDIENCE_OPTIONS,
@@ -46,6 +49,11 @@ import { fakeProviderFetch, passingScore, type FakeCall } from './fakes-poster.j
 
 const GOLDEN = JSON.parse(readFileSync('test/fixtures/poster/golden/tea.json', 'utf8'));
 const KEY = 'SEED-GEMINI-KEY-copychecks181';
+const ASSUMED: Assumptions = {
+  purpose: { value: 'conversion', given: false },
+  audience: { value: 'not specified yet', given: false },
+  platform: { value: 'not specified yet', given: false },
+};
 const PACK = PACKS[0];
 if (PACK === undefined) throw new Error('the guide carries a jurisdiction pack');
 // A tenant whose brand profile selects the pack.
@@ -192,8 +200,8 @@ test('menus: a menu question carries the guide choices even when the model wrote
     { field: 'platform' as const, text: 'pl' },
     { field: 'offer' as const, text: 'o' },
   ];
-  const out = withMenuOptions(asked, 'conversion');
-  assert.deepEqual(out[0]?.options, ['conversion', 'social', 'brand spirit']);
+  const out = withMenuOptions(asked, 'conversion', 'en');
+  assert.deepEqual(out[0]?.options, ['Sell or bring people in', 'Get likes and shares', 'Show what the brand stands for']);
   assert.deepEqual(out[1]?.options, ['x', 'y', 'z']);
   assert.ok(out[2]?.options?.includes('Instagram'));
   assert.equal(out[3]?.options, undefined);
@@ -204,11 +212,71 @@ test('menus: a number or the words of a choice answer a numbered question; any o
     { field: 'purpose' as const, text: 'p', options: ['conversion', 'social', 'brand spirit'] },
     { field: 'platform' as const, text: 'pl', options: ['Facebook', 'Instagram'] },
   ];
+  // The raw options still resolve (a question stored before the labels).
   assert.equal(parseComment('2: 2', questions).answers.get('platform'), 'Instagram');
   assert.equal(parseComment('2. instagram', questions).answers.get('platform'), 'Instagram');
   assert.equal(parseComment('1) 3', questions).answers.get('purpose'), 'brand spirit');
   assert.equal(parseComment('2: Pinterest', questions).answers.get('platform'), 'Pinterest', 'the member own words stay');
   assert.equal(parseComment('2: 9', questions).answers.get('platform'), '9', 'a number outside the choices is not a choice');
+});
+
+test('menus: every option of the four question menus has a plain label in both languages, and no label is a raw code', () => {
+  const raws = Object.keys(MENU_FOR_QUESTION).flatMap((f) => [undefined, ...PURPOSES].flatMap((p) => menuOptions(f, p) ?? []));
+  assert.ok(raws.length >= 20);
+  for (const language of ['zh', 'en'] as const) {
+    const labels = raws.map((r) => menuLabel(r, language));
+    assert.equal(new Set(labels).size, new Set(raws).size, `${language}: one label per option`);
+    for (const r of raws) {
+      const label = menuLabel(r, language);
+      if (['Facebook', 'Instagram', 'LINE', 'Threads'].includes(r)) assert.equal(label, r, 'a platform name stays the name');
+      else assert.notEqual(label.toLowerCase(), r.toLowerCase(), `${language}: "${r}" is shown in plain words`);
+      assert.equal(optionLabelProblem(label), undefined, `${language}: "${label}" is not a raw code`);
+      assert.equal(rawMenuOption(label), r, `${language}: "${label}" resolves back to "${r}"`);
+    }
+  }
+  assert.ok(!/[A-Za-z]{3}/.test(menuLabel('in-store print', 'zh')), 'no English words in the Chinese label');
+  assert.ok(!menuLabel('Google Business Profile', 'zh').includes('Business'), 'the profile has a plain Chinese label');
+});
+
+test('menus: the vocabulary check flags a raw purpose or menu code as an option label, and can fail', () => {
+  for (const code of ['conversion', 'social', 'brand', 'brand spirit', 'Conversion', ' walk in ', 'in-store print', 'Google Business Profile', 'none']) {
+    assert.match(optionLabelProblem(code) ?? '', /internal option code/, code);
+  }
+  for (const ok of ['Facebook', 'Instagram', '傳達品牌精神', 'Sell or bring people in', 'Get likes and shares']) assert.equal(optionLabelProblem(ok), undefined, ok);
+  // A model question on the audience field that offers a raw code is refused by the question check.
+  const raw = [{ field: 'audience' as const, text: 'Who is it for?', options: ['conversion', 'a', 'b'] }];
+  assert.ok(questionProblems(raw).some((p) => /internal option code/.test(p)));
+});
+
+test('menus: a Chinese brief shows plain Chinese options and a number resolves to the same internal value', () => {
+  const asked = [
+    { field: 'purpose' as const, text: '目標？', options: ['x'] },
+    { field: 'platform' as const, text: '平台？', options: ['x'] },
+    { field: 'action' as const, text: '行動？', options: ['x'] },
+    { field: 'proof' as const, text: '證明？', options: ['x'] },
+  ];
+  const questions = withMenuOptions(asked, 'conversion', 'zh');
+  for (const q of questions) for (const o of q.options ?? []) assert.equal(optionLabelProblem(o), undefined, o);
+  assert.ok(questions[1]?.options?.includes('Instagram'));
+  assert.ok(!questions.flatMap((q) => q.options ?? []).some((o) => /in-store print|Google Business Profile|brand spirit/.test(o)));
+  const platformOptions = questions[1]?.options ?? [];
+  const store = platformOptions.indexOf(menuLabel('in-store print', 'zh')) + 1;
+  const profile = platformOptions.indexOf(menuLabel('Google Business Profile', 'zh')) + 1;
+  assert.ok(store > 0 && profile > 0);
+  const parsed = parseComment(`1: 3\n2: ${store}\n3: 2\n4: 4`, questions);
+  assert.equal(parsed.answers.get('purpose'), 'brand spirit');
+  assert.equal(parsed.answers.get('platform'), 'in-store print');
+  assert.equal(parseComment(`2: ${profile}`, questions).answers.get('platform'), 'Google Business Profile');
+  assert.equal(parseComment('2: 2', questions).answers.get('platform'), menuOptions('platform', 'conversion')?.[1], 'the same value as the raw menu position');
+  assert.equal(parsed.openAnswers.get('action'), 'map or profile');
+  assert.equal(parsed.openAnswers.get('proof'), 'none');
+  // The member may type the label or the old code.
+  assert.equal(parseComment(`2: ${menuLabel('LINE', 'zh')}`, questions).answers.get('platform'), 'LINE');
+  assert.equal(parseComment('2: in-store print', questions).answers.get('platform'), 'in-store print');
+  // The English list resolves to the same values.
+  const en = withMenuOptions(asked, 'social', 'en');
+  assert.equal(parseComment('3: 1', en).openAnswers.get('action'), 'save');
+  assert.equal(applyAnswers(ASSUMED, parseComment('1: 3', en).answers).purpose.value, 'brand');
 });
 
 // --- 2.12 notes and suggestions ------------------------------------------------
@@ -714,7 +782,7 @@ test('menus: a draft returns numbered choices and the next comment "N: M" record
   assert.equal(drafted.view?.status, 'done', JSON.stringify(drafted.view?.error));
   const questions = drafted.view?.result?.questions ?? [];
   const platform = questions.find((q) => q.field === 'platform');
-  assert.deepEqual(platform?.options, MENU_FOR_QUESTION.platform?.options);
+  assert.deepEqual(platform?.options, MENU_FOR_QUESTION.platform?.options.map((o) => menuLabel(o, 'zh')));
   const questionNumber = questions.findIndex((q) => q.field === 'platform') + 1;
   const choiceNumber = (platform?.options ?? []).indexOf('Instagram') + 1;
   assert.ok(questionNumber > 0 && choiceNumber > 0);
@@ -790,13 +858,13 @@ test('reply rules: action and proof questions are asked in the file order with m
   assert.equal(r.view?.status, 'done', JSON.stringify(r.view?.error));
   const fields = r.view?.result?.questions.map((q) => q.field);
   assert.deepEqual(fields, ['audience', 'platform', 'action'], 'the cap of three drops proof');
-  assert.deepEqual(r.view?.result?.questions[2]?.options, menuOptions('action', 'conversion'));
+  assert.deepEqual(r.view?.result?.questions[2]?.options, menuOptions('action', 'conversion')?.map((o) => menuLabel(o, 'zh')));
   const given = JSON.parse(draftWithQuestions([audience, platform], open));
   given.audience.given = true;
   given.platform.given = true;
   const second = await run([JSON.stringify(given)]);
   assert.deepEqual(second.view?.result?.questions.map((q) => q.field), ['action', 'proof']);
-  assert.deepEqual(second.view?.result?.questions[1]?.options, menuOptions('proof', 'conversion'));
+  assert.deepEqual(second.view?.result?.questions[1]?.options, menuOptions('proof', 'conversion')?.map((o) => menuLabel(o, 'zh')));
 });
 
 test('reply rules: an audience question without its choice list is a bad output', async () => {
