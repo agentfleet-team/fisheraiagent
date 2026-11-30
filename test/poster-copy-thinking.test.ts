@@ -145,7 +145,7 @@ test('score: a passing row and a supported claim need no reason; a failed row or
   delete lean.claims.reason;
   const ok = parseScoresOrFault(JSON.stringify({ scores: [lean] }), 1, 'conversion');
   assert.ok(Array.isArray(ok), JSON.stringify(ok));
-  assert.deepEqual(ok[0]?.failed, []);
+  assert.deepEqual(ok[0]?.failedRows, []);
   const firstRow = Object.keys(lean.rows)[0]!;
   const failedNoReason = { ...lean, rows: { ...lean.rows, [firstRow]: { pass: false } } };
   assert.equal(parseScoresOrFault(JSON.stringify({ scores: [failedNoReason] }), 1, 'conversion'), 'wrong_shape');

@@ -59,8 +59,8 @@ export interface FakeProviderOptions {
 }
 
 // A score object in the shape the scorer prompt asks for.
-export function passingScore(overrides: { failRows?: string[]; unsupported?: boolean; purpose?: Purpose } = {}): unknown {
-  const row = (id: string): unknown => ({ pass: !(overrides.failRows ?? []).includes(id), reason: (overrides.failRows ?? []).includes(id) ? 'this part can be stronger' : 'fine' });
+export function passingScore(overrides: { failRows?: string[]; unsupported?: boolean; purpose?: Purpose; reasons?: Record<string, string> } = {}): unknown {
+  const row = (id: string): unknown => ({ pass: !(overrides.failRows ?? []).includes(id), reason: (overrides.failRows ?? []).includes(id) ? (overrides.reasons?.[id] ?? 'this part can be stronger') : 'fine' });
   return {
     rows: Object.fromEntries(RUBRIC_ROW_IDS.map((id) => [id, row(id)])),
     pack: Object.fromEntries(PACK_FIELDS.map((f) => [f, row(f)])),

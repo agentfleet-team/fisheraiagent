@@ -108,6 +108,7 @@
       youSaid: 'you said',
       assumed: 'assumed',
       purposeValues: { conversion: 'to bring buyers', social: 'a social post', brand: 'the brand spirit' },
+      optionValues: { 'in-store print': 'printed material in the shop', 'Google Business Profile': 'a Google business page' },
       questionsIntro: 'A few questions — answer by number or free text in the comment box:',
       revise: 'Revise',
       revising: 'Revising the draft…',
@@ -300,6 +301,7 @@
       youSaid: '你提供的',
       assumed: '推測',
       purposeValues: { conversion: '導購', social: '社群貼文', brand: '品牌精神' },
+      optionValues: { 'in-store print': '店內印刷品', 'Google Business Profile': 'Google 商家頁面' },
       questionsIntro: '幾個問題——可在修改意見中用編號或自由文字回答：',
       revise: '修改',
       revising: '正在修改草稿……',
@@ -507,6 +509,7 @@
   let assumptions = null; // {purpose, audience, platform: {value, given}}
   let questions = []; // [{n, text}]
   let reminders = null; // {title, items} — the notes of the draft
+  let noteFacts = null; // {proof_supplied, date_named} — echoed on a revision so the notes stay current
   let adjustTitle = ''; // the title of each version's adjust block
   // The card fields in the order the output template gives them (the service
   // sends it); this is only the order of a session saved before it was sent.
@@ -1400,7 +1403,7 @@
     versions = loadVersions();
     assumptions = loadAssumptions();
     questions = loadQuestions();
-    ({ reminders, adjustTitle, fieldOrder, replyLines } = loadReminders());
+    ({ reminders, noteFacts, adjustTitle, fieldOrder, replyLines } = loadReminders());
     approved = loadApproved();
     if (versions.length > 0) {
       selected = versions.length - 1;
@@ -1570,8 +1573,10 @@
     const ok = r && typeof r === 'object' && r.reminders && typeof r.reminders.title === 'string' && Array.isArray(r.reminders.items);
     const order = r && Array.isArray(r.fieldOrder) && r.fieldOrder.every((f) => typeof f === 'string') && r.fieldOrder.length > 0 ? r.fieldOrder : DEFAULT_FIELD_ORDER;
     const lines = r && r.replyLines && typeof r.replyLines === 'object' ? r.replyLines : {};
+    const nf = r && r.noteFacts;
     return {
       reminders: ok ? r.reminders : null,
+      noteFacts: nf && typeof nf.proof_supplied === 'boolean' && typeof nf.date_named === 'boolean' ? { proof_supplied: nf.proof_supplied, date_named: nf.date_named } : null,
       adjustTitle: r && typeof r.adjustTitle === 'string' ? r.adjustTitle : '',
       fieldOrder: order,
       replyLines: { assumptions: typeof lines.assumptions === 'string' ? lines.assumptions : '', scope: typeof lines.scope === 'string' ? lines.scope : '' },
@@ -1587,7 +1592,7 @@
   const saveMeta = () => {
     localStorage.setItem(LS_ASSUMPTIONS, JSON.stringify(assumptions));
     localStorage.setItem(LS_QUESTIONS, JSON.stringify(questions));
-    localStorage.setItem(LS_REMINDERS, JSON.stringify({ reminders, adjustTitle, fieldOrder, replyLines }));
+    localStorage.setItem(LS_REMINDERS, JSON.stringify({ reminders, noteFacts, adjustTitle, fieldOrder, replyLines }));
   };
 
   function resetSession() {
@@ -1595,6 +1600,7 @@
     assumptions = null;
     questions = [];
     reminders = null;
+    noteFacts = null;
     adjustTitle = '';
     fieldOrder = DEFAULT_FIELD_ORDER;
     replyLines = { assumptions: '', scope: '' };
@@ -1702,28 +1708,33 @@
       cardApprove.addEventListener('click', () => approveVersion(i));
       row.append(copyBtn, cardRevise, cardApprove);
       for (const name of fieldOrder) if (parts[name]) card.append(parts[name]);
-      // Plain hints the member may use, and the "you can adjust" lines; both
-      // arrive from the service as member text and withhold nothing.
-      for (const [cls, title, lines] of [
-        ['v-hints', '', v.hints],
-        ['v-adjust', adjustTitle, v.adjust],
-      ]) {
-        if (!Array.isArray(lines) || lines.length === 0) continue;
-        const block = document.createElement('div');
-        block.className = `${cls} hint`;
-        if (title) {
-          const head = document.createElement('p');
-          head.textContent = title;
-          block.append(head);
+      // The "you can adjust" block is the one place for plain hints and the
+      // suggestion lines; both arrive as member text and each line shows once.
+      {
+        const seen = new Set();
+        const lines = [...(Array.isArray(v.adjust) ? v.adjust : []), ...(Array.isArray(v.hints) ? v.hints : [])].filter((line) => {
+          const key = line.trim().toLowerCase();
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+        if (lines.length > 0) {
+          const block = document.createElement('div');
+          block.className = 'v-adjust hint';
+          if (adjustTitle) {
+            const head = document.createElement('p');
+            head.textContent = adjustTitle;
+            block.append(head);
+          }
+          const ul = document.createElement('ul');
+          for (const line of lines) {
+            const li = document.createElement('li');
+            li.textContent = line;
+            ul.append(li);
+          }
+          block.append(ul);
+          card.append(block);
         }
-        const ul = document.createElement('ul');
-        for (const line of lines) {
-          const li = document.createElement('li');
-          li.textContent = line;
-          ul.append(li);
-        }
-        block.append(ul);
-        card.append(block);
       }
       card.append(row);
       wrap.append(card);
@@ -1778,7 +1789,11 @@
     for (const [labelKey, field] of fields) {
       if (!isGivenValue(field)) continue;
       const value =
-        labelKey === 'assumptionsPurpose' ? (t('purposeValues')[field.value] ?? field.value) : field.value;
+        labelKey === 'assumptionsPurpose'
+          ? (t('purposeValues')[field.value] ?? field.value)
+          : labelKey === 'assumptionsPlatform'
+            ? (t('optionValues')[field.value] ?? field.value)
+            : field.value;
       parts.push(`${t(labelKey)}: ${value} (${field.given ? t('youSaid') : t('assumed')})`);
     }
     line.textContent = parts.join(' · ');
@@ -1841,6 +1856,7 @@
     if (Array.isArray(result.field_order) && result.field_order.length > 0) fieldOrder = result.field_order;
     replyLines = { assumptions: result.assumptions_line ?? '', scope: result.scope_line ?? '' };
     if (result.reminders) reminders = result.reminders;
+    if (result.note_facts) noteFacts = result.note_facts;
     if (result.assumptions) assumptions = result.assumptions;
     if (Array.isArray(result.questions)) questions = result.questions;
     selected = versions.length - 1;
@@ -1961,6 +1977,7 @@
           ...(v.feeling ? { feeling: v.feeling } : {}),
           ...(assumptions ? { assumptions } : {}),
           ...(questions.length ? { questions } : {}),
+          ...(noteFacts ? { note_facts: noteFacts } : {}),
           comment,
           ...brand,
         },

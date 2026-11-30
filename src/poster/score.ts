@@ -3,6 +3,7 @@ import { UnreadableReplyError, type ReplyFault } from './errors.js';
 import type { Purpose } from './contract.js';
 import { PACK_FIELDS, RUBRIC_ROW_IDS, SCORER_RULES } from './guide/checks.js';
 import { scorerRowsFor } from './guide/copychecks.js';
+import { packRowKey } from './guide/memberhints.js';
 import type { CopyModel } from './models.js';
 
 // The rubric scorer and the claims judge (port map CP-14): one separate model
@@ -64,7 +65,7 @@ export const SCORE_SYSTEM_PROMPT = [
   leanRules(SCORER_RULES),
   'The CHECKLIST lists more judge rows for this job, each as "id: what to check". Answer each one for every version.',
   `Reply with one JSON object and nothing else: {"scores": [one object per version, in order]}. Each object is {"rows": {${RUBRIC_ROW_IDS.map((id) => `"${id}"`).join(', ')}: each {"pass": boolean, "reason": nonempty string only when pass is false; leave it out when pass is true}}, "pack": {one {"pass", "reason": nonempty string only when pass is false} entry for each of ${PACK_FIELDS.join(', ')} that the version carries; the others are omitted}, "checks": {one {"pass", "reason": nonempty string only when pass is false} entry for each id in the CHECKLIST}, "claims": {"unsupported": boolean, "reason": nonempty string only when unsupported is true; leave it out otherwise}}.`,
-  'Write each reason in the language of the BRIEF, in plain words a member of a small business understands. Never name a row id, a rubric, a framework or a code in a reason.',
+  'Write each reason in the language of the BRIEF, in plain words a member of a small business understands, as something the member may want to adjust. The service logs the reasons and never shows them to the member. Never name a row id, a rubric, a framework or a code in a reason.',
 ].join('\n');
 
 export function buildScorePrompt(input: ScoreInput): string {
@@ -108,8 +109,11 @@ const scoreSchema = (purpose: Purpose) =>
   });
 
 export interface VersionScore {
-  // The reasons of the rows that did not pass, in plain words.
-  failed: string[];
+  // The keys of the rows that did not pass (a pack field is `pack:<field>`),
+  // each once. The scorer's reason text is not carried: the member reads the
+  // fixed hint of the row (guide/memberhints.ts), and the log counts the reasons.
+  failedRows: string[];
+  reasonCount: number;
   unsupported: boolean;
   claimsReason: string;
 }
@@ -131,11 +135,19 @@ export function parseScoresOrFault(raw: string, count: number, purpose: Purpose)
   if (envelope.data.scores.length !== count) return 'wrong_count';
   const parsed = z.strictObject({ scores: z.array(scoreSchema(purpose)) }).safeParse(json);
   if (!parsed.success) return 'wrong_shape';
-  return parsed.data.scores.map((s) => ({
-    failed: [...Object.values(s.rows), ...Object.values(s.checks), ...Object.values(s.pack)].filter((r): r is z.infer<typeof rowSchema> => r !== undefined && !r.pass).map((r) => r.reason ?? ''),
-    unsupported: s.claims.unsupported,
-    claimsReason: s.claims.reason ?? '',
-  }));
+  return parsed.data.scores.map((s) => {
+    const rows = [
+      ...Object.entries(s.rows),
+      ...Object.entries(s.checks),
+      ...Object.entries(s.pack).map(([f, r]): [string, typeof r] => [packRowKey(f), r]),
+    ].filter((e): e is [string, z.infer<typeof rowSchema>] => e[1] !== undefined && !e[1].pass);
+    return {
+      failedRows: [...new Set(rows.map(([key]) => key))],
+      reasonCount: rows.filter(([, r]) => r.reason !== undefined).length,
+      unsupported: s.claims.unsupported,
+      claimsReason: s.claims.reason ?? '',
+    };
+  });
 }
 
 export function parseScores(raw: string, count: number, purpose: Purpose): VersionScore[] | undefined {

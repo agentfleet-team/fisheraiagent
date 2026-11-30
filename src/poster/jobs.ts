@@ -6,6 +6,7 @@ import { BLOCK_ORDER, FIELD_ORDER, NOTES_TITLE, SUGGESTIONS_TITLE, assumptionsLi
 import { localizeLines } from './localize.js';
 import { isCjkBrief } from './guide/expert.js';
 import { applyAnswers, applyReplacements, parseComment } from './comment.js';
+import { menuLabel } from './guide/menulabels.js';
 import { COPY_PROMPT_VERSION, FRAME_OF } from './copyprompt.js';
 import { isOpenField, isReviseRequest, type Assumptions, type CopyDraft, type CopyResult, type CopyVersion, type CopyJobRequest, type CopyRequest, type Provider, type Purpose, type Question, type ReviseRequest, type Stage } from './contract.js';
 import { errorView, faultOf, PosterError, posterCodeOf, type PosterErrorCode, type PosterErrorView } from './errors.js';
@@ -273,7 +274,18 @@ type Scorer = (input: ScoreInput) => Promise<VersionScore[] | undefined>;
 // logs node_start then node_end, or node_fail with the fixed code that
 // ends the job.
 // `literal` marks a revision made of the member's own text only: the job makes no model call at all, so its reply lines stay in the guide's language.
-type Made = { unchecked?: true; versions: CopyVersion[]; assumptions: Assumptions; questions: Question[]; strategies: InternalStrategy[]; brief?: FrozenBrief | undefined; literal?: true };
+type Made = {
+  unchecked?: true;
+  versions: CopyVersion[];
+  assumptions: Assumptions;
+  questions: Question[];
+  strategies: InternalStrategy[];
+  brief?: FrozenBrief | undefined;
+  literal?: true;
+  // The note facts a revision echoes forward (the draft's own facts come from
+  // `brief`): updated when the comment's answers supply a proof or a period.
+  noteFacts?: { proof_supplied: boolean; date_named: boolean } | undefined;
+};
 
 // The writer needs room to think; the checks only read and answer.
 const DRAFT_THINKING = 'medium';
@@ -293,13 +305,17 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     const checkStart = ctx.now();
     const judge: Judge = (headlines) => timed(ctx, { node: 'judge', job_id: ctx.job_id, provider: ctx.provider, attempt }, model, (m) => judgeHeadlines(m, headlines));
     let unchecked = false;
+    let scoreReasons = 0;
     // An unreadable scorer reply is retried once with the same input; a second
     // unreadable reply leaves the facts unchecked instead of failing the job.
     // Any other failure (timeout, key, quota) still ends the job.
     const score: Scorer = async (input) => {
       for (let tries = 0; ; tries += 1) {
         try {
-          return await timed(ctx, { node: 'score', job_id: ctx.job_id, provider: ctx.provider, attempt }, model, (m) => scoreVersions(m, input));
+          const scored = await timed(ctx, { node: 'score', job_id: ctx.job_id, provider: ctx.provider, attempt }, model, (m) => scoreVersions(m, input));
+          // The reasons are for the log as a count; the member reads fixed hints.
+          scoreReasons += scored.reduce((n, v) => n + v.reasonCount, 0);
+          return scored;
         } catch (err) {
           if (faultOf(err) === undefined) throw err;
           if (tries >= 1) {
@@ -326,7 +342,7 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
         logLine(ctx.sink, 'node_fail', { ...fields, code: 'invented_fact', ms: ctx.now() - checkStart });
         throw new PosterError('invented_fact');
       }
-      logLine(ctx.sink, 'node_end', { ...fields, mismatches: problems.length, ms: ctx.now() - checkStart });
+      logLine(ctx.sink, 'node_end', { ...fields, mismatches: problems.length, score_reasons: scoreReasons, ms: ctx.now() - checkStart });
       return { ...(wasUnchecked ? { unchecked: true } : {}), versions: kept.map(({ v }) => v), assumptions: c.assumptions, questions: c.questions, strategies: kept.flatMap(({ i }) => c.strategies[i] ?? []), brief: c.brief };
     };
     // A readable unsupported verdict sticks to the claim, not the wording. When
@@ -360,7 +376,7 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
       standing = { candidate: checked.candidate, problems: checked.problems, unchecked };
     }
     if (checked.ok) {
-      logLine(ctx.sink, 'node_end', { ...fields, ms: ctx.now() - checkStart });
+      logLine(ctx.sink, 'node_end', { ...fields, score_reasons: scoreReasons, ms: ctx.now() - checkStart });
       return { ...(unchecked ? { unchecked: true } : {}), versions: checked.versions, assumptions: checked.assumptions, questions: checked.questions, strategies: checked.strategies, brief: checked.brief };
     }
     if (attempt >= MAX_REPAIR_CALLS) {
@@ -446,6 +462,16 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
     pending.filter((q) => !isOpenField(q.field) || !parsed.openAnswers.has(q.field)),
     assumptions,
   );
+  // The note facts the draft sent, updated when the comment's answers supply
+  // a proof or a period; absent (an older page) the revision carries no
+  // recomputed notes and the page keeps the ones it has.
+  const noteFacts =
+    request.note_facts === undefined
+      ? undefined
+      : {
+          proof_supplied: request.note_facts.proof_supplied || parsed.openAnswers.has('proof'),
+          date_named: request.note_facts.date_named || parsed.openAnswers.has('period'),
+        };
 
   // Only literal replacements ("headline: X"): the member's text is applied
   // verbatim and the job makes no model call at all.
@@ -463,10 +489,11 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
       questions,
       strategies: [{ frame: FRAME_OF[assumptions.purpose.value], life_forces: [] }],
       literal: true,
+      ...(noteFacts === undefined ? {} : { noteFacts }),
     };
   }
 
-  return runPipeline(
+  const made = await runPipeline(
     model,
     {
       node: 'revise',
@@ -513,6 +540,8 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
     },
     ctx,
   );
+  if (noteFacts !== undefined) made.noteFacts = noteFacts;
+  return made;
 }
 
 const COPY_FIELDS: readonly (keyof CopyDraft)[] = ['headline', 'sub', 'body', 'selling_points', 'cta'];
@@ -541,9 +570,10 @@ function changedFields(made: Made, request: CopyJobRequest): (keyof CopyDraft)[]
 const ENGLISH_FIELD: Readonly<Record<keyof CopyDraft, string>> = { headline: 'headline', sub: 'sub headline', body: 'body', selling_points: 'selling points', cta: 'call to action' };
 
 function englishLiteralLines(assumptions: Assumptions, changed: readonly (keyof CopyDraft)[]): GuideLines {
-  const part = (label: string, v: { value: string; given: boolean }): string => `${label} = ${v.value}${v.given ? ' (you set this)' : ''}`;
+  const part = (label: string, v: { value: string; given: boolean }, menu = false): string =>
+    `${label} = ${menu ? menuLabel(v.value, 'en') : v.value}${v.given ? ' (you set this)' : ''}`;
   const out: GuideLines = {
-    assumptions: `I assumed: ${[part('goal', assumptions.purpose), part('audience', assumptions.audience), part('platform', assumptions.platform)].join('; ')}`,
+    assumptions: `I assumed: ${[part('goal', assumptions.purpose, true), part('audience', assumptions.audience), part('platform', assumptions.platform, true)].join('; ')}`,
     notes: [],
     suggestions: [],
   };
@@ -593,15 +623,25 @@ async function resultOf(made: Made, request: CopyJobRequest, model: CopyModel, c
     const changed = changedFields(made, request);
     const line = scopeLine(changed);
     if (line !== undefined) guide.scope = line;
-  } else if (made.brief !== undefined) {
-    const brief = made.brief;
+  }
+  // The facts the notes read: the frozen brief's on a draft, the echoed
+  // `note_facts` on a revision (the service stores nothing). A revision
+  // without them keeps the page's current notes. A proof or a period the
+  // comment just answered counts as given.
+  const noteFacts = revising
+    ? made.noteFacts
+    : made.brief === undefined
+      ? undefined
+      : { proof_supplied: made.brief.proof.items.length > 0, date_named: made.brief.period.given };
+  if (noteFacts !== undefined) {
+    base.note_facts = noteFacts;
     const pack = packFor(request.brand_profile);
     const blocks = noteBlocks(
       {
         purpose: made.assumptions.purpose.value,
-        proof_supplied: brief.proof.items.length > 0,
+        proof_supplied: noteFacts.proof_supplied,
         channel_named: made.assumptions.platform.given,
-        date_named: brief.period.given,
+        date_named: noteFacts.date_named,
         audience_named: made.assumptions.audience.given,
         laws: pack?.laws ?? [],
         industry: request.brand_profile?.industry,
@@ -642,7 +682,20 @@ async function resultOf(made: Made, request: CopyJobRequest, model: CopyModel, c
   if (lines === undefined) return base;
   base.assumptions_line = lines.assumptions;
   if (lines.scope !== undefined) base.scope_line = lines.scope;
-  if (revising) return base;
+  // A literal revision changes no assumption: its notes stay the draft's and
+  // carry no recomputed lines.
+  const noteBlocksOut = noteFacts !== undefined && made.literal !== true;
+  if (revising) {
+    if (noteBlocksOut) {
+      // The reminders always travel, empty or not: a note whose condition no
+      // longer holds (the platform was named) must leave the page, and the
+      // version's adjust lines replace the carried-over ones.
+      base.reminders = { title: lines.notesTitle ?? NOTES_TITLE, items: lines.notes };
+      if (lines.adjustTitle !== undefined) base.adjust_title = lines.adjustTitle;
+      base.versions = made.versions.map((v) => ({ ...v, adjust: lines.suggestions.map((t) => t.replaceAll('{{cta}}', v.cta)) }));
+    }
+    return base;
+  }
   const adjusts = lines;
   base.versions = made.versions.map((v) => {
     const adjust = adjusts.suggestions.map((t) => t.replaceAll('{{cta}}', v.cta));

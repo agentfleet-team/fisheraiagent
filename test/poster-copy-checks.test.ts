@@ -9,6 +9,7 @@ import { checkDraft, memberTextProblem, questionProblems } from '../src/poster/c
 import { COPY_GUIDE_BLOCK } from '../src/poster/copyprompt.js';
 import { applyAnswers, parseComment } from '../src/poster/comment.js';
 import { PURPOSES } from '../src/poster/contract.js';
+import { MEMBER_HINT_ROWS, memberHint } from '../src/poster/guide/memberhints.js';
 import { menuLabel, rawMenuOption } from '../src/poster/guide/menulabels.js';
 import { optionLabelProblem } from '../src/poster/vocabulary.js';
 import { questionSchema, type Assumptions, type Purpose } from '../src/poster/contract.js';
@@ -218,6 +219,12 @@ test('menus: a number or the words of a choice answer a numbered question; any o
   assert.equal(parseComment('1) 3', questions).answers.get('purpose'), 'brand spirit');
   assert.equal(parseComment('2: Pinterest', questions).answers.get('platform'), 'Pinterest', 'the member own words stay');
   assert.equal(parseComment('2: 9', questions).answers.get('platform'), '9', 'a number outside the choices is not a choice');
+  // One line can answer several questions (agentfleet-team/fisheraiagent#207):
+  // "1: 1, 2: 2" picks purpose 1 and platform 2 of the rendered lists.
+  const multi = parseComment('1: 1, 2: 2', questions);
+  assert.equal(multi.answers.get('purpose'), 'conversion');
+  assert.equal(multi.answers.get('platform'), 'Instagram');
+  assert.equal(multi.direction, '', 'every segment answered a question');
 });
 
 test('menus: every option of the four question menus has a plain label in both languages, and no label is a raw code', () => {
@@ -415,7 +422,7 @@ test('reply rules: the assumptions line marks what the member gave; the scope li
     audience: { value: '上班族', given: false },
     platform: { value: 'Instagram', given: true },
   };
-  assert.equal(assumptionsLine(a), '我先這樣假設：目標＝conversion（你提供）；對象＝上班族；平台＝Instagram（你提供）');
+  assert.equal(assumptionsLine(a), `我先這樣假設：目標＝${menuLabel('conversion', 'zh')}（你提供）；對象＝上班族；平台＝Instagram（你提供）`);
   const text = expertSection('section-2-16.md');
   assert.ok(text.includes('我先這樣假設：目標＝…；對象＝…；平台＝…'));
   assert.equal(scopeLine(['headline']), '只改：主標。其餘不變。');
@@ -477,7 +484,7 @@ test('scorer: rubric rows and the delivery rule come from the file; the reply is
   assert.match(DELIVERY_RULE, /only `claims\.unsupported=true` withholds a version/);
   const ok = JSON.stringify({ scores: [passingScore(), passingScore({ failRows: ['6.cta'], unsupported: true })] });
   const parsed = parseScores(ok, 2, 'conversion');
-  assert.deepEqual(parsed?.map((s) => [s.failed.length, s.unsupported]), [[0, false], [1, true]]);
+  assert.deepEqual(parsed?.map((s) => [s.failedRows, s.unsupported]), [[[], false], [['6.cta'], true]]);
   // Each shape the model could get wrong is refused: count, missing claims, extra key, empty reason.
   assert.equal(parseScores(ok, 3, 'conversion'), undefined);
   assert.equal(parseScores(JSON.stringify({ scores: [{ ...(passingScore() as object), claims: undefined }] }), 1, 'conversion'), undefined);
@@ -529,12 +536,13 @@ interface RunOptions {
 async function run(
   texts: string[],
   options: RunOptions = {},
-): Promise<{ view: CopyJobView | undefined; calls: FakeCall[]; scoreCalls: FakeCall[]; localizeCalls: FakeCall[] }> {
+): Promise<{ view: CopyJobView | undefined; calls: FakeCall[]; scoreCalls: FakeCall[]; localizeCalls: FakeCall[]; lines: string[] }> {
+  const lines: string[] = [];
   const calls: FakeCall[] = [];
   const scoreCalls: FakeCall[] = [];
   const localizeCalls: FakeCall[] = [];
   const store = new CopyJobStore({
-    logSink: () => undefined,
+    logSink: (l) => lines.push(l),
     modelFactory: (provider, apiKey) =>
       createCopyModel({
         provider,
@@ -564,7 +572,7 @@ async function run(
     await new Promise((r) => setTimeout(r, 5));
     view = store.get('m', out.jobId);
   }
-  return { view, calls, scoreCalls, localizeCalls };
+  return { view, calls, scoreCalls, localizeCalls, lines };
 }
 
 test('job: the scorer runs once per attempt; a clean draft carries the reply-rule line, the notes and an adjust block per version', async () => {
@@ -573,7 +581,7 @@ test('job: the scorer runs once per attempt; a clean draft carries the reply-rul
   assert.equal(r.calls.length, 1);
   assert.equal(r.scoreCalls.length, 1);
   const result = r.view?.result;
-  assert.equal(result?.assumptions_line?.startsWith('我先這樣假設：目標＝conversion（你提供）'), true);
+  assert.equal(result?.assumptions_line?.startsWith(`我先這樣假設：目標＝${menuLabel('conversion', 'zh')}（你提供）`), true);
   assert.equal(result?.reminders?.title, '行銷提醒');
   assert.ok((result?.reminders?.items.length ?? 0) > 0);
   assert.ok(!result?.reminders?.items.some((l) => l.includes('廣告不能寫療效')), 'a tenant with no pack gets no law note');
@@ -650,17 +658,19 @@ test('job: a failed rubric row is a plain hint, not a gate and not a repair call
   assert.equal(r.view?.status, 'done');
   assert.equal(r.calls.length, 1, 'no repair call for a hint');
   assert.equal(r.view?.result?.versions.length, 3);
-  assert.deepEqual(r.view?.result?.versions[0]?.hints, ['this part can be stronger']);
+  assert.deepEqual(r.view?.result?.versions[0]?.hints, [memberHint('1.hook', 'zh'), memberHint('6.cta', 'zh')], 'the member reads the fixed hint of each failed row');
+  assert.ok(!JSON.stringify(r.view?.result).includes('this part can be stronger'), 'the scorer reason never reaches the member');
   assert.equal(r.view?.result?.versions[1]?.hints, undefined);
 });
 
-test('job: a hint that holds internal vocabulary is dropped before the member sees it', async () => {
+test('job: a scorer reason that holds internal vocabulary never reaches the member; the row shows its fixed hint', async () => {
   const leaky = { ...(passingScore({ failRows: ['2.lf8-expression'] }) as { rows: Record<string, { pass: boolean; reason: string }> }) };
   leaky.rows['2.lf8-expression'] = { pass: false, reason: 'the headline does not lead with Life Force 8 desire 3' };
   const r = await run([cjkDraft()], { score: (count) => Array.from({ length: count }, (_, i) => (i === 0 ? leaky : passingScore())) });
   assert.equal(r.view?.status, 'done');
-  assert.equal(r.view?.result?.versions[0]?.hints, undefined);
-  // The same check can fail: the unfiltered reason is internal vocabulary.
+  assert.deepEqual(r.view?.result?.versions[0]?.hints, [memberHint('2.lf8-expression', 'zh')]);
+  assert.ok(!JSON.stringify(r.view?.result).includes('Life Force'));
+  // The same check can fail: the reason is internal vocabulary.
   assert.notEqual(memberTextProblem('the headline does not lead with Life Force 8 desire 3'), undefined);
 });
 
@@ -786,8 +796,14 @@ test('revision: the scope line names the changed fields and a failed row is a hi
   assert.equal(view?.status, 'done', JSON.stringify(view?.error));
   assert.equal(view?.result?.scope_line, '只改：主標。其餘不變。');
   assert.equal(view?.result?.versions[0]?.sub, TEXT[0]?.sub);
-  assert.deepEqual(view?.result?.versions[0]?.hints, ['this part can be stronger']);
+  assert.deepEqual(view?.result?.versions[0]?.hints, [memberHint('1.hook', 'zh')]);
   assert.equal(view?.result?.reminders, undefined, 'a revision keeps the draft notes on the page');
+});
+
+test('revision: failed rows that mean the same thing reach the member once', async () => {
+  const view = await revise({ headline: '冬季茶罐溫暖上市' }, { failRows: ['G5', '6.cta'] });
+  assert.equal(view?.status, 'done', JSON.stringify(view?.error));
+  assert.deepEqual(view?.result?.versions[0]?.hints, [memberHint('G5', 'zh')], 'one hint per distinct problem');
 });
 
 test('revision: an unsupported claim in the revised version is repaired once, then the job fails', async () => {
@@ -802,6 +818,7 @@ interface ReviseOptions {
   previous?: Record<string, unknown>;
   assumptions?: unknown;
   questions?: unknown;
+  note_facts?: unknown;
   comment: string;
   changes?: Record<string, unknown>;
   brief?: string;
@@ -822,6 +839,7 @@ async function reviseJob(o: ReviseOptions): Promise<CopyJobView | undefined> {
     angle: '送禮',
     ...(o.assumptions === undefined ? {} : { assumptions: o.assumptions }),
     ...(o.questions === undefined ? {} : { questions: o.questions }),
+    ...(o.note_facts === undefined ? {} : { note_facts: o.note_facts }),
   };
   const out = store.submit('m', request as never, KEY);
   assert.equal(out.kind, 'accepted');
@@ -850,6 +868,29 @@ test('menus: a draft returns numbered choices and the next comment "N: M" record
   // The same number without a pending choice list stays text, so the control can fail.
   const plain = await reviseJob({ assumptions: drafted.view?.result?.assumptions, questions: questions.map(({ options: _o, ...q }) => q), comment: `${questionNumber}: ${choiceNumber}` });
   assert.equal(plain?.result?.assumptions.platform.value, String(choiceNumber));
+});
+
+test('revision: the echoed note facts recompute the page notes; the answered platform drops the stale note', async () => {
+  const drafted = await run([cjkDraft()]);
+  assert.equal(drafted.view?.status, 'done', JSON.stringify(drafted.view?.error));
+  const draftResult = drafted.view?.result;
+  const noteFacts = draftResult?.note_facts;
+  assert.ok(noteFacts !== undefined, 'a draft carries note_facts for the page to echo back');
+  assert.ok(draftResult?.reminders?.items.some((l) => l.includes('刊登平台')), 'the draft warns the platform is not named');
+  const questions = draftResult?.questions ?? [];
+  const questionNumber = questions.findIndex((q) => q.field === 'platform') + 1;
+  const choiceNumber = (questions.find((q) => q.field === 'platform')?.options ?? []).indexOf('Instagram') + 1;
+  assert.ok(questionNumber > 0 && choiceNumber > 0);
+  const revised = await reviseJob({
+    assumptions: draftResult?.assumptions,
+    questions,
+    note_facts: noteFacts,
+    comment: `${questionNumber}: ${choiceNumber}`,
+  });
+  assert.equal(revised?.status, 'done', JSON.stringify(revised?.error));
+  assert.ok(revised?.result?.reminders !== undefined, 'the reminders always travel on a revision, empty or not');
+  assert.ok(!revised?.result?.reminders?.items.some((l) => l.includes('刊登平台')), 'the platform note is gone once the platform is named');
+  assert.deepEqual(revised?.result?.note_facts, noteFacts, 'a platform answer changes no note fact');
 });
 
 // --- one consumer for the rubric and the claims rules (CP-14) ----------------------
@@ -993,10 +1034,51 @@ test('vocabulary: a code written beside CJK letters is internal vocabulary; ordi
   leaky.rows['3.aida'] = { pass: false, reason: bad };
   const r = await run([cjkDraft()], { score: (count) => Array.from({ length: count }, (_, i) => (i === 0 ? leaky : passingScore())) });
   assert.equal(r.view?.status, 'done');
-  assert.equal(r.view?.result?.versions[0]?.hints, undefined, 'the attached-code reason never reaches the API');
+  assert.deepEqual(r.view?.result?.versions[0]?.hints, [memberHint('3.aida', 'zh')], 'the attached-code reason never reaches the API; the row shows its fixed hint');
   assert.ok(!JSON.stringify(r.view?.result).includes('3.aida'));
   const plain = { ...(passingScore({ failRows: ['3.aida'] }) as { rows: Record<string, { pass: boolean; reason: string }> }) };
   plain.rows['3.aida'] = { pass: false, reason: '請補上第三段的內容' };
   const ok = await run([cjkDraft()], { score: (count) => Array.from({ length: count }, (_, i) => (i === 0 ? plain : passingScore())) });
-  assert.deepEqual(ok.view?.result?.versions[0]?.hints, ['請補上第三段的內容']);
+  assert.deepEqual(ok.view?.result?.versions[0]?.hints, [memberHint('3.aida', 'zh')], 'even a clean scorer reason is not shown');
+});
+
+// The two live hints of agentfleet-team/fisheraiagent#207, written by the scorer for the
+// same problem on two rows (the body asks people to act).
+const LIVE_REASONS = ['正文中包含引導行動的呼籲，請保留單純的用餐場景與食材好處。', '正文內包含「帶家人安心吃好鍋」的行動號召，請僅保留情境與好處描寫。'];
+
+test('hints: the two live scorer strings collapse to one fixed member hint and neither string reaches the card', async () => {
+  const scored = passingScore({ failRows: ['G5', '6.cta'], reasons: { G5: LIVE_REASONS[0] ?? '', '6.cta': LIVE_REASONS[1] ?? '' } });
+  // The leak check can fail: the scorer reply holds both strings.
+  const reply = JSON.stringify(scored);
+  for (const reason of LIVE_REASONS) assert.ok(reply.includes(reason), 'the seeded reason is in the scorer reply');
+  const r = await run([cjkDraft()], { score: (count) => Array.from({ length: count }, (_, i) => (i === 0 ? scored : passingScore())) });
+  assert.equal(r.view?.status, 'done', JSON.stringify(r.view?.error));
+  assert.deepEqual(r.view?.result?.versions[0]?.hints, [memberHint('G5', 'zh')]);
+  const card = JSON.stringify(r.view?.result);
+  for (const reason of LIVE_REASONS) assert.ok(!card.includes(reason), 'a scorer reason never reaches the card');
+  assert.ok(card.includes(memberHint('G5', 'zh') ?? 'missing'), 'the leak check sees a string that is on the card');
+  assert.ok(r.lines.some((l) => l.includes('"score_reasons":2')), 'the reasons are logged as a count');
+  assert.ok(!r.lines.some((l) => LIVE_REASONS.some((x) => l.includes(x))), 'no reason text in the log');
+});
+
+test('hints: the same row failing with either string shows the same one hint; an English brief reads the English hint', async () => {
+  for (const reason of LIVE_REASONS) {
+    const scored = passingScore({ failRows: ['G5'], reasons: { G5: reason } });
+    const r = await run([cjkDraft()], { score: (count) => Array.from({ length: count }, (_, i) => (i === 0 ? scored : passingScore())) });
+    assert.deepEqual(r.view?.result?.versions[0]?.hints, [memberHint('G5', 'zh')]);
+  }
+  assert.equal(memberHint('G5', 'en'), 'The body already asks people to act; you can keep it to the scene and the benefit.');
+});
+
+test('hints: every check row of the loaded data has a member hint in both languages, free of internal vocabulary and the writer voice', () => {
+  assert.ok(MEMBER_HINT_ROWS.length > 0);
+  for (const key of MEMBER_HINT_ROWS) {
+    for (const language of ['zh', 'en'] as const) {
+      const text = memberHint(key, language) ?? '';
+      assert.notEqual(text, '', `${key} ${language}`);
+      assert.equal(memberTextProblem(text), undefined, `${key} ${language}`);
+      assert.ok(!/\b(rewrite|you must|the writer)\b/i.test(text), `${key} ${language}`);
+    }
+  }
+  assert.equal(memberHint('no-such-row', 'en'), undefined, 'a row with no hint shows nothing');
 });

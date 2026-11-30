@@ -513,7 +513,7 @@ test('copy job: 202 then poll; each provider gets only its own key; stage is cop
       assert.equal(job.status, 'done');
       assert.equal(job.stage, 'copy');
       assert.equal(job.provider, provider);
-      assert.deepEqual(Object.keys(job.result).sort(), ['adjust_title', 'assumptions', 'assumptions_line', 'field_order', 'prompt_version', 'questions', 'reminders', 'versions']);
+      assert.deepEqual(Object.keys(job.result).sort(), ['adjust_title', 'assumptions', 'assumptions_line', 'field_order', 'note_facts', 'prompt_version', 'questions', 'reminders', 'versions']);
       assert.equal(job.result.versions.length, 3, 'a draft returns three versions');
       const seen = h.calls.slice(before);
       assert.ok(seen.length >= 1);
