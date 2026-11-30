@@ -63,6 +63,17 @@ The page lists every version as a card with its angle label, the assumptions lin
 - The member adds products, photos, audience segments or colours on any day. Each save in the Settings drawer, each import and each job that finds unsaved changes makes version N+1; earlier versions are never edited. The history lives in the browser (`web-poster/brand-versions.js`, `localStorage`): `{schema, next_asset, assets, versions[{version, saved_at, profile}]}`, with each image stored once and referenced by id. This is the shape the server store takes later (#124, #126). The page's "What we know about your brand" view reads it: counts and items per field, the photo grid with descriptions, the dated version history, and at most one next-addition hint chosen by code (a product named in the last ten briefs that has no photo).
 - An empty profile makes no version and blocks no job.
 
+## Setup guide (#177)
+
+- The Settings drawer opens with a "Setup guide": a checklist of what makes posters good, progress ("2 of 7 done") and one next step with its plain reason and how-to lines. A member with nothing saved also sees a short welcome under the input that names three things to add first. Nothing is required before the first poster.
+- The checklist is one shared data file, `web-poster/setup-checklist.js`, with a version id (`setup-checklist-v1`). The code that reads the saved brand profile and picks the next step is `web-poster/setup-guide.js` (`SetupGuide.evaluate`). The next step is first a product the last ten briefs name that has no photo (the #160 hint); otherwise the missing item that affects most of the last ten jobs (copy items count copy jobs, picture items count picture jobs); ties go to the checklist order.
+- Asset port rows (allen-state `research/agentfleet-poster-20261130/asset-port-map.md`), by identifier in `web-poster/setup-checklist.js`:
+  - SU-01 brand voice keys: item `story`, `keys: ['value_proposition', 'voice', 'style']`, shown as three plain prompts (what you promise, how you sound, how it looks). The keys are guidance in the story text; a profile field for them and a copy-prompt input are a separate ticket.
+  - SU-02 starter asset spec: items `logo`, `photos`, and the `later` list (`style-photos`, `contact-code`, `side-items`).
+  - SU-03 fact-from-photo method: item `descriptions`, first how-to line.
+  - IM-14 reference-photo spec: item `photos`, how-to lines (size, one product, light, angle, no marks). The warm-light and wood-table choices of one tenant are not defaults.
+  - IM-15 photo fact file: items `descriptions` (one description per photo) and `products` (one contents list per product).
+
 ## Poster revisions and adopt (stage 2b)
 
 - The page holds a version chain like the copy versions: each record is `{picture, copy, approved_hash, format, layout, text_mode, comment, parent}` plus `picture_prompt_version` and `check` when the result carried them (which picture prompt drew the picture, and the post-generation check; a recompose echoes both back). A revision sends `previous` — the whole record — in the job body.
