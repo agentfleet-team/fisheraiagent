@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { checkDraft, checkRevision, claimValues, numbers, parseDraft, parseRevision, sellingPointText, versionClaimText, type CheckPass, type CheckResult, type FrozenBrief, type InternalStrategy } from './check.js';
 import { judgeHeadlines } from './judge.js';
 import { scoreVersions, type ScoreInput, type VersionScore } from './score.js';
-import { BLOCK_ORDER, FIELD_ORDER, NOTES_TITLE, SUGGESTIONS_TITLE, assumptionsLine, noteBlocks, normalizeQuestions, packFor, scopeLine } from './guide/checks.js';
+import { BLOCK_ORDER, FIELD_ORDER, NOTES_TITLE, SUGGESTIONS_TITLE, assumptionsHead, assumptionsLine, noteBlocks, normalizeQuestions, packFor, scopeLine } from './guide/checks.js';
 import { localizeLines } from './localize.js';
 import { isCjkBrief } from './guide/expert.js';
 import { applyAnswers, applyReplacements, parseComment, type ParsedComment } from './comment.js';
@@ -391,7 +391,9 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
       throw new PosterError(code);
     }
     // The check ran and named problems; the repair call is the next attempt.
-    logLine(ctx.sink, 'node_end', { ...fields, ms: ctx.now() - checkStart });
+    // The rule that failed travels as its id, so the log can say what a repair
+    // cost (#212); an advisory result never reaches here — it stands above.
+    logLine(ctx.sink, 'node_end', { ...fields, trigger: checked.kind, ms: ctx.now() - checkStart });
     try {
       output = await call(attempt + 1, pipeline.repairPrompt(output, checked.problems));
     } catch (err) {
@@ -612,7 +614,7 @@ function englishLiteralLines(assumptions: Assumptions, changed: readonly (keyof 
   const part = (label: string, v: { value: string; given: boolean }, menu = false): string =>
     `${label} = ${menu ? menuLabel(v.value, 'en') : v.value}${v.given ? ' (you set this)' : ''}`;
   const out: GuideLines = {
-    assumptions: `I assumed: ${[part('goal', assumptions.purpose, true), part('audience', assumptions.audience), part('platform', assumptions.platform, true)].join('; ')}`,
+    assumptions: `${assumptionsHead(assumptions, 'en')}: ${[part('goal', assumptions.purpose, true), part('audience', assumptions.audience), part('platform', assumptions.platform, true)].join('; ')}`,
     notes: [],
     suggestions: [],
   };

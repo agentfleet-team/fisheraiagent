@@ -30,6 +30,7 @@ import {
   RUBRIC_ROW_IDS,
   TEMPLATE_BLOCKS,
   TEMPLATE_FIELDS,
+  assumptionsHead,
   assumptionsLine,
   claimHits,
   menuOptions,
@@ -430,6 +431,23 @@ test('reply rules: the assumptions line marks what the member gave; the scope li
   assert.equal(scopeLine([]), undefined);
 });
 
+test('reply rules: the line opens "you told me" only when every field is given (#212)', () => {
+  const all: Assumptions = {
+    purpose: { value: 'conversion', given: true },
+    audience: { value: '週末家庭客人', given: true },
+    platform: { value: 'Instagram', given: true },
+  };
+  assert.equal(assumptionsLine(all), `照你說的：目標＝${menuLabel('conversion', 'zh')}（你提供）；對象＝週末家庭客人（你提供）；平台＝Instagram（你提供）`);
+  // Any one assumed field brings the guide's "I assume" opener back.
+  for (const field of ['purpose', 'audience', 'platform'] as const) {
+    const one = { ...all, [field]: { value: all[field].value, given: false } };
+    assert.ok(assumptionsLine(one).startsWith('我先這樣假設：'), field);
+  }
+  // The English head follows the same rule (the literal revision builds it in code).
+  assert.equal(assumptionsHead(all, 'en'), 'You told me');
+  assert.equal(assumptionsHead({ ...all, audience: { value: 'x', given: false } }, 'en'), 'I assumed');
+});
+
 test('reply rules: question order, the cap and the audience choices come from the file and drive the engine', () => {
   assert.deepEqual(QUESTION_ORDER, ['goal', 'audience', 'platform', 'action', 'offer', 'period', 'proof']);
   assert.equal(MAX_QUESTIONS, 3);
@@ -600,6 +618,19 @@ test('job: the scorer runs once per attempt; a clean draft carries the reply-rul
 test('vocabulary: a rubric row id is internal vocabulary in any member text, and a plain phrase is not', () => {
   for (const id of RUBRIC_ROW_IDS) assert.notEqual(memberTextProblem(`this fails ${id} today`), undefined, id);
   assert.equal(memberTextProblem('the headline could name the product'), undefined);
+});
+
+test('vocabulary: an audience temperature code is refused as a bracketed tag; the plain words are copy (#212)', () => {
+  // The leak check can fail first: every level of the Temperature frame's
+  // codes, bracketed like the live "週末家庭客人（warm）", is caught.
+  for (const code of ['cold', 'warm', 'hot']) {
+    assert.notEqual(memberTextProblem(`週末家庭客人（${code}）`), undefined, code);
+    assert.notEqual(memberTextProblem(`weekend families (${code})`), undefined, code);
+    assert.notEqual(memberTextProblem(`the regulars [${code}]`), undefined, code);
+  }
+  // The same words as ordinary copy are not codes.
+  assert.equal(memberTextProblem('a warm cup on a cold evening'), undefined);
+  assert.equal(memberTextProblem('hot soup, fresh daily'), undefined);
 });
 
 test('job: an English brief gets the same selected rows translated by one call, and a draft where no row applies gets no block', async () => {
@@ -1014,6 +1045,60 @@ test('reply rules: the assumptions line comes after a draft and the scope line a
   assert.equal(view?.status, 'done', JSON.stringify(view?.error));
   assert.equal(view?.result?.scope_line, 'EN 只改：主標。其餘不變。');
   assert.match(view?.result?.assumptions_line ?? '', /^EN 我先這樣假設/);
+});
+
+test('reply rules: a draft with every field given opens 照你說的; an English literal revision opens You told me (#212)', async () => {
+  const full = JSON.parse(cjkDraft());
+  full.purpose = { value: 'conversion', given: true };
+  full.audience = { value: '週末家庭客人', given: true };
+  full.platform = { value: 'Instagram', given: true };
+  full.questions = [];
+  const r = await run([JSON.stringify(full)]);
+  assert.equal(r.view?.status, 'done', JSON.stringify(r.view?.error));
+  assert.match(r.view?.result?.assumptions_line ?? '', /^照你說的：/);
+  // The literal path of a non-CJK brief builds the line in code.
+  const lit = await reviseJob({
+    brief: GOLDEN.brief,
+    assumptions: {
+      purpose: { value: 'conversion', given: true },
+      audience: { value: 'weekend families', given: true },
+      platform: { value: 'Instagram', given: true },
+    },
+    comment: 'headline: Autumn tea, poured slowly',
+  });
+  assert.match(lit?.result?.assumptions_line ?? '', /^You told me: /);
+});
+
+test('job: an audience value carrying a temperature tag is refused and repaired out (#212)', async () => {
+  const tagged = JSON.parse(cjkDraft());
+  tagged.audience = { value: '週末家庭客人（warm）', given: true };
+  const r = await run([JSON.stringify(tagged), cjkDraft()]);
+  assert.equal(r.view?.status, 'done', JSON.stringify(r.view?.error));
+  assert.equal(r.calls.length, 2, 'the tag costs the one repair call');
+  assert.match(r.calls[1]?.body ?? '', /internal vocabulary/);
+  const result = r.view?.result;
+  assert.ok(!/\((cold|warm|hot)\)/i.test(JSON.stringify(result)), 'no temperature tag reaches the member');
+});
+
+test('job: the check that sends the repair call logs the trigger rule id; an advisory never triggers (#212, #194)', async () => {
+  // An unsupported claim sends the repair: the check node_end carries the rule id.
+  const unsupported = await run([cjkDraft(), cjkDraft()], {
+    score: (count) => Array.from({ length: count }, (_, i) => passingScore({ unsupported: i === 1 })),
+  });
+  assert.equal(unsupported.view?.status, 'done');
+  assert.equal(unsupported.calls.length, 2);
+  assert.ok(unsupported.lines.some((l) => l.includes('"node":"check"') && l.includes('"trigger":"unsupported"')), JSON.stringify(unsupported.lines));
+  // A shape fault is 'unreadable': the audience question without its options triggers the same repair.
+  const bad = draftWithQuestions([{ field: 'audience', text: '主要對象是誰？' }]);
+  const unreadable = await run([bad, cjkDraft()]);
+  assert.equal(unreadable.view?.status, 'done', JSON.stringify(unreadable.view?.error));
+  assert.ok(unreadable.lines.some((l) => l.includes('"trigger":"unreadable"')), JSON.stringify(unreadable.lines));
+  // An advisory-only failure ships with its hints after the first call: no repair, no trigger (#194).
+  const sameAngle = cjkDraft((_i, v) => ({ ...v, angle: '同一路' }));
+  const advisory = await run([sameAngle]);
+  assert.equal(advisory.view?.status, 'done', JSON.stringify(advisory.view?.error));
+  assert.equal(advisory.calls.length, 1, 'an advisory result never pays a repair call');
+  assert.ok(!advisory.lines.some((l) => l.includes('"trigger"')), 'no repair sent, no trigger logged');
 });
 
 // --- quality checks are hints (CP-08) ------------------------------------------------

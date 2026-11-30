@@ -22,6 +22,10 @@ export interface Frame {
   // Words that name this frame (or its author) in plain text. A member-visible
   // string never holds one; the leak check is built from these rows.
   hidden: readonly string[];
+  // Codes of this frame that are also plain words. A member-visible string
+  // never holds one written as a code — a bracketed tag like "（warm）" hung
+  // on a value — while the plain word ("a warm cup") is ordinary copy.
+  codes?: readonly string[];
 }
 
 export const FRAME_LIBRARY: readonly Frame[] = [
@@ -192,6 +196,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     source: 'src-frames-temperature',
     confidence: 'LOW',
     hidden: ['audience temperature'],
+    codes: ['cold', 'warm', 'hot'],
   },
   {
     id: 'RFM',
