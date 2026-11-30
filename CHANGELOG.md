@@ -95,7 +95,7 @@ git tags on `main`.
   section-in animation were still running, so the order check could see the
   poster between `result` and `final`. Every layout measurement now waits
   until `document.getAnimations()` is empty. The web tests write screenshots to
-  the git-ignored `test/web/out/`; the eight tracked `poster-*` and two
+  the git-ignored `test/web/out/`; the eleven tracked `poster-*` and two
   `page-*` screenshots are removed, so `npm run test:web` leaves `git status`
   clean.
 
