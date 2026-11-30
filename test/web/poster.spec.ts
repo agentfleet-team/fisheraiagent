@@ -330,11 +330,17 @@ test('the drawer edits the brand profile; jobs carry it and a photo links to its
   await segment.locator('input').nth(0).fill('上班族');
   await segment.locator('input').nth(1).fill('快速方便');
   await segment.locator('input').nth(2).fill('怕踩雷');
+  await page.fill('#position-word', '麻辣');
+  await page.fill('#position-category', '火鍋店');
+  await page.fill('#position-proof', '店內使用自熬牛油\n \n開業十年');
+  await page.fill('#position-rejected', '便宜，隨便');
   await page.click('#colour-add');
   await page.setInputFiles('#photos-input', { name: 'dish.png', mimeType: 'image/png', buffer: TEST_PICTURE });
   await page.waitForSelector('#photos-preview .photo-cell select');
   await page.selectOption('#photos-preview .photo-cell select', '招牌麻辣鍋');
   await page.click('#save-settings');
+  // The "what we know" view shows the one word in plain words.
+  await waitText(page, '#know-counts', /Your one word.*麻辣/s);
   // The link lives on the stored photo.
   const stored = (await readProfileRecord(page)).photos;
   assert.equal(stored[0]?.product, '招牌麻辣鍋');
@@ -350,6 +356,7 @@ test('the drawer edits the brand profile; jobs carry it and a photo links to its
   assert.deepEqual(body.brand_profile.products, [{ name: '招牌麻辣鍋', contents: ['牛油', '花椒'] }]);
   assert.deepEqual(body.brand_profile.audience, [{ name: '上班族', cares: '快速方便', pain: '怕踩雷' }]);
   assert.deepEqual(body.brand_profile.colours, ['#0b2d50']);
+  assert.deepEqual(body.brand_profile.position, { category: '火鍋店', word: '麻辣', proof: ['店內使用自熬牛油', '開業十年'], rejected: ['便宜', '隨便'] });
   // A copy job carries no asset bytes; assets ride only on image jobs.
   assert.ok(!('logo' in body.brand_profile) && !('photos' in body.brand_profile));
   await page.waitForSelector('#result:not([hidden])');
@@ -1367,7 +1374,7 @@ test('setup guide: welcome on an empty profile, progress moves with each save, n
   assert.equal(await page.locator('#welcome-list li').count(), 3);
   assert.equal(await page.locator('#submit-btn').isDisabled(), false);
   await page.click('#settings-btn');
-  assert.match(await page.textContent('#guide-progress') ?? '', /^0 of 7 done$/);
+  assert.match(await page.textContent('#guide-progress') ?? '', /^0 of 8 done$/);
   assert.match(await page.textContent('#guide-next h4') ?? '', /^Next step: Your brand story$/);
 
   // Jargon check: it can fail, then it runs on every guide text on the page.
@@ -1379,13 +1386,13 @@ test('setup guide: welcome on an empty profile, progress moves with each save, n
   // One product with contents moves the count and the next step.
   await page.fill('#brand-input', BRAND);
   await page.click('#save-settings');
-  await waitText(page, '#guide-progress', /^1 of 7 done$/);
+  await waitText(page, '#guide-progress', /^1 of 8 done$/);
   assert.match(await page.textContent('#guide-next h4') ?? '', /^Next step: A product and what comes with it$/);
   await page.click('#product-add');
   await page.locator('#products-list .profile-item').first().locator('input').first().fill('hotpot');
   await page.locator('#products-list .profile-item').first().locator('textarea').first().fill('beef\ntofu');
   await page.click('#save-settings');
-  await waitText(page, '#guide-progress', /^2 of 7 done$/);
+  await waitText(page, '#guide-progress', /^2 of 8 done$/);
   assert.equal(await page.locator('#guide-items li.done').count(), 2);
   assert.doesNotMatch(await visible(), banned);
   await page.click('#close-drawer');
@@ -1413,6 +1420,6 @@ test('setup guide: the welcome can be dismissed and a Chinese page shows Chinese
   await page.waitForSelector(READY);
   assert.equal(await page.locator('#welcome').isHidden(), true);
   await page.click('#settings-btn');
-  assert.match(await page.textContent('#guide-progress') ?? '', /已完成 0 \/ 7 項/);
+  assert.match(await page.textContent('#guide-progress') ?? '', /已完成 0 \/ 8 項/);
   await context.close();
 });

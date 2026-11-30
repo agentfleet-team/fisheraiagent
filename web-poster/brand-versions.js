@@ -45,6 +45,21 @@
     return id;
   }
 
+  // The position block in a fixed key order; null when no field is filled.
+  const filledText = (v) => typeof v === 'string' && v.trim() !== '';
+  function positionOf(raw) {
+    if (!isObject(raw)) return null;
+    const out = {};
+    if (filledText(raw.category)) out.category = raw.category;
+    if (filledText(raw.ladder)) out.ladder = raw.ladder;
+    if (filledText(raw.word)) out.word = raw.word;
+    const proof = Array.isArray(raw.proof) ? raw.proof.filter(filledText) : [];
+    if (proof.length) out.proof = proof;
+    const rejected = Array.isArray(raw.rejected) ? raw.rejected.filter(filledText) : [];
+    if (rejected.length) out.rejected = rejected;
+    return Object.keys(out).length ? out : null;
+  }
+
   // Fixed key order, so two equal profiles serialise to the same text.
   function toStored(store, wire) {
     const out = {};
@@ -59,6 +74,8 @@
         ...(a.pain === undefined ? {} : { pain: a.pain }),
       }));
     }
+    const position = positionOf(wire.position);
+    if (position !== null) out.position = position;
     if (Array.isArray(wire.colours) && wire.colours.length) out.colours = [...wire.colours];
     if (wire.logo) out.logo = intern(store, wire.logo);
     if (Array.isArray(wire.photos) && wire.photos.length) {
@@ -105,6 +122,7 @@
     if (p.story !== undefined) out.story = p.story;
     if (p.products) out.products = p.products.map((x) => ({ name: x.name, contents: [...x.contents] }));
     if (p.audience) out.audience = p.audience.map((x) => ({ ...x }));
+    if (p.position) out.position = structuredClone(p.position);
     if (p.colours) out.colours = [...p.colours];
     const logo = p.logo === undefined ? null : assetOf(store, p.logo);
     if (logo) out.logo = { mime_type: logo.mime_type, data: logo.data };
@@ -141,10 +159,11 @@
     for (const id of Object.keys(store.assets)) if (!keep.has(id)) delete store.assets[id];
   }
 
-  const FIELDS = ['story', 'products', 'audience', 'colours', 'logo', 'photos'];
+  const FIELDS = ['story', 'products', 'audience', 'position', 'colours', 'logo', 'photos'];
   const countOf = (profile, field) => {
     if (field === 'story') return profile.story ? 1 : 0;
     if (field === 'logo') return profile.logo ? 1 : 0;
+    if (field === 'position') return Object.keys(profile.position ?? {}).length;
     return (profile[field] ?? []).length;
   };
 
@@ -159,6 +178,7 @@
       story_chars: (p.story ?? '').length,
       products: (p.products ?? []).map((x) => ({ name: x.name, contents: x.contents.length })),
       audience: (p.audience ?? []).map((x) => x.name),
+      position: p.position === undefined ? null : structuredClone(p.position),
       colours: [...(p.colours ?? [])],
       has_logo: p.logo !== undefined,
       photos: (p.photos ?? [])

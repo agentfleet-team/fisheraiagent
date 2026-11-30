@@ -4,7 +4,7 @@ import type { Purpose } from './contract.js';
 import { PACK_FIELDS, RUBRIC_ROW_IDS, SCORER_RULES } from './guide/checks.js';
 import { scorerRowsFor } from './guide/copychecks.js';
 import { OWNER_LF8 } from './guide/expert.js';
-import { AVOID_ROW_KEY, packRowKey } from './guide/memberhints.js';
+import { AVOID_ROW_KEY, POSITION_ROW_KEY, packRowKey } from './guide/memberhints.js';
 import type { CopyModel } from './models.js';
 
 // The rubric scorer and the claims judge (port map CP-14): one separate model
@@ -43,6 +43,8 @@ export interface ScoreInput {
   purpose: Purpose;
   // The frozen single proposition (a draft has one; a revision does not).
   proposition?: string | undefined;
+  // The one word of the brand's position, when the member gave one (CP-23).
+  positionWord?: string | undefined;
   versions: readonly ScoreVersion[];
 }
 
@@ -70,6 +72,7 @@ export const SCORE_SYSTEM_PROMPT = [
   'The CHECKLIST lists more judge rows for this job, each as "id: what to check". Answer each one for every version.',
   `Reply with one JSON object and nothing else: {"scores": [one object per version, in order]}. Each object is {"rows": {${RUBRIC_ROW_IDS.map((id) => `"${id}"`).join(', ')}: each {"pass": boolean, "reason": nonempty string only when pass is false; leave it out when pass is true}}, "pack": {one {"pass", "reason": nonempty string only when pass is false} entry for each of ${PACK_FIELDS.join(', ')} that the version carries; the others are omitted}, "checks": {one {"pass", "reason": nonempty string only when pass is false} entry for each id in the CHECKLIST}, "claims": {"unsupported": boolean, "reason": nonempty string only when unsupported is true; leave it out otherwise}}.`,
   'When a version shows an "avoid_rule", add "avoid": {"pass", "reason": nonempty string only when pass is false} to its object. It fails when the version\'s copy breaks that rule. Judge only the rule; whether a number or claim is true is the claims verdict. Omit "avoid" when the version shows no avoid_rule.',
+  'When a version shows a "position_word", add "position": {"pass", "reason": nonempty string only when pass is false} to its object. It fails when the headline, the sub headline and the selling points neither carry that word nor imply it by meaning. Judge only that; whether a claim is true is the claims verdict. Omit "position" when the version shows no position_word.',
   'Write each reason in the language of the BRIEF, in plain words a member of a small business understands, as something the member may want to adjust. The service logs the reasons and never shows them to the member. Never name a row id, a rubric, a framework or a code in a reason.',
 ].join('\n');
 
@@ -90,6 +93,7 @@ export function buildScorePrompt(input: ScoreInput): string {
     ...(v.angle === undefined ? [] : [`angle: ${v.angle}`]),
     ...(v.note === undefined ? [] : [`note: ${v.note}`]),
     ...avoidLines(v),
+    ...(input.positionWord === undefined ? [] : [`position_word: ${input.positionWord}`]),
   ];
   return [
     `purpose: ${input.purpose}`,
@@ -117,6 +121,7 @@ const scoreSchema = (purpose: Purpose) =>
     checks: z.strictObject(Object.fromEntries(scorerRowsFor(purpose).map((r) => [r.id, rowSchema]))),
     pack: z.strictObject(Object.fromEntries(PACK_FIELDS.map((f) => [f, rowSchema.optional()]))),
     avoid: rowSchema.optional(),
+    position: rowSchema.optional(),
     claims: z.strictObject({ unsupported: z.boolean(), reason: reasonSchema.optional() }).refine((c) => !c.unsupported || c.reason !== undefined),
   });
 
@@ -153,6 +158,7 @@ export function parseScoresOrFault(raw: string, count: number, purpose: Purpose)
       ...Object.entries(s.checks),
       ...Object.entries(s.pack).map(([f, r]): [string, typeof r] => [packRowKey(f), r]),
       ...(s.avoid === undefined ? [] : [[AVOID_ROW_KEY, s.avoid] satisfies [string, typeof s.avoid]]),
+      ...(s.position === undefined ? [] : [[POSITION_ROW_KEY, s.position] satisfies [string, typeof s.position]]),
     ].filter((e): e is [string, z.infer<typeof rowSchema>] => e[1] !== undefined && !e[1].pass);
     return {
       failedRows: [...new Set(rows.map(([key]) => key))],

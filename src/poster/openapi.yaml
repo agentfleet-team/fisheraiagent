@@ -308,6 +308,7 @@ components:
         same uploads, each photo optionally linked to a product by name.
       properties:
         story: { type: string, maxLength: 50000, description: 'The free brand text.' }
+        position: { $ref: '#/components/schemas/BrandPosition' }
         jurisdiction: { type: string, maxLength: 120, description: 'Where the brand advertises (for example TW). With industry it selects a prohibited-claim pack the guide carries; no pack applies unless both match.' }
         industry: { type: string, maxLength: 120, description: 'What the brand sells (for example food). See jurisdiction.' }
         products: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/BrandProduct' } }
@@ -315,6 +316,21 @@ components:
         colours: { type: array, maxItems: 3, items: { type: string, pattern: '^#[0-9a-fA-F]{6}$' }, description: 'Up to three brand colours as #rrggbb codes: one main plus tints and one accent.' }
         logo: { $ref: '#/components/schemas/ImageAsset' }
         photos: { type: array, maxItems: 6, items: { $ref: '#/components/schemas/BrandPhoto' } }
+    BrandPosition:
+      type: object
+      additionalProperties: false
+      description: |
+        The brand's place in the customer's mind, in the member's own words
+        (additive, optional; every field may stay not-given and an empty block
+        never blocks a job). The copy reasons from the one word to the purpose,
+        the appeal and the frame. A first, only, best or No. 1 claim appears in
+        the copy only when a proof item backs it.
+      properties:
+        category: { type: string, minLength: 1, maxLength: 120, description: 'What customers call this kind of business, in their words.' }
+        ladder: { type: string, minLength: 1, maxLength: 200, description: 'Where the brand stands among the alternatives the member names; absent when there is no place yet.' }
+        word: { type: string, minLength: 1, maxLength: 60, description: 'The one word or short phrase the brand wants to own.' }
+        proof: { type: array, maxItems: 6, items: { type: string, minLength: 1, maxLength: 200 }, description: 'Facts that back the word, from the member’s own sources.' }
+        rejected: { type: array, maxItems: 10, items: { type: string, minLength: 1, maxLength: 60 }, description: 'Ideas the brand will not claim; the copy avoids them.' }
     BrandProduct:
       type: object
       additionalProperties: false

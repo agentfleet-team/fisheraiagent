@@ -13,6 +13,7 @@ import { CHECKS_PROMPT_LINES, CHECKS_VERSION } from './guide/checks.js';
 import { COPY_CHECKLIST_VERSION } from './guide/copychecks.js';
 import { LATIN_GUIDE, LATIN_VERSION } from './guide/latin.js';
 import { BLIND_SPOTS, BLIND_SPOTS_VERSION } from './guide/blindspots.js';
+import { POSITION_GUIDE_LINES, POSITION_VERSION } from './guide/position.js';
 import { FRAME_LIBRARY, FRAMES_VERSION } from './guide/frames.js';
 import {
   LEARNED_WANTS,
@@ -23,7 +24,7 @@ import {
   LIFE_FORCE_8,
 } from './guide/lf8.js';
 
-export const COPY_PROMPT_VERSION = 'copy-guide-v1d';
+export const COPY_PROMPT_VERSION = 'copy-guide-v1e';
 
 // The data modules under ./guide carry their own version ids. The prompt
 // version above moves with every edit to this block or to any of them; the
@@ -36,6 +37,7 @@ export const GUIDE_DATA_VERSIONS: Readonly<Record<string, string>> = {
   checks: CHECKS_VERSION,
   checklist: COPY_CHECKLIST_VERSION,
   latin: LATIN_VERSION,
+  position: POSITION_VERSION,
 };
 
 export { FRAME_IDS, FRAME_OF, type FrameId } from './guide/expert.js';
@@ -82,6 +84,7 @@ const blindSpotLines: readonly string[] = BLIND_SPOTS.filter((b) => b.applies_to
 export const COPY_GUIDE_LINES: readonly string[] = [
   'The job has a purpose: conversion (bring people to buy, visit or sign up), social (a post people react to and share) or brand (convey the brand spirit). The purpose picks the writing frame. Frame names are internal — the member never sees them.',
   ...purposeLines,
+  ...POSITION_GUIDE_LINES,
   `Frame library (internal). The purpose sets the main frame above. Take an angle from another frame when the audience or the circumstance in the BRIEF calls for it, and give each of the three versions a different approach. A frame never licenses a fact:`,
   ...frameLines,
   `Appeal: lead each version with one of the Life Force 8 drivers (${LF8_DEFINITION.toLowerCase().replace(/\.$/, '')}). They are internal appeal tags — never name or number them to the member:`,

@@ -1,0 +1,219 @@
+// Positioning base (agentfleet-team/fisheraiagent#219, port map CP-23, section 2.34, intent rule 49):
+// the brand profile's position block, the position -> purpose -> appeal -> frame order,
+// the drift hint and the rank-claim proof rule.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { checkDraft, checkRevision, memberTextProblem, parseRevision } from '../src/poster/check.js';
+import { brandProfileSchema, positionSchema } from '../src/poster/contract.js';
+import { COPY_GUIDE_BLOCK } from '../src/poster/copyprompt.js';
+import { expertSection } from '../src/poster/guide/expert.js';
+import { POSITION_ROW_KEY, memberHint } from '../src/poster/guide/memberhints.js';
+import { POSITION_GUIDE_LINES, positionPromptLines, rejectedWordsIn, unprovenRankClaims } from '../src/poster/guide/position.js';
+import { CopyJobStore } from '../src/poster/jobs.js';
+import { createCopyModel } from '../src/poster/models.js';
+import { brandSourceText, buildDraftPrompt, buildRevisePrompt } from '../src/poster/prompt.js';
+import { buildScorePrompt, parseScores } from '../src/poster/score.js';
+import { fakeProviderFetch, passingScore, type FakeCall } from './fakes-poster.js';
+
+const GOLDEN = JSON.parse(readFileSync('test/fixtures/poster/golden/tea.json', 'utf8'));
+const ORIGINAL = GOLDEN.model_output.versions[0];
+const SOURCES = { brief: GOLDEN.brief, brandText: GOLDEN.brand_text, givenPurpose: GOLDEN.purpose };
+const draftWith = (patch: Record<string, unknown>, extra: Record<string, unknown> = {}): string =>
+  JSON.stringify({ ...GOLDEN.model_output, ...extra, versions: [{ ...ORIGINAL, ...patch }, ...GOLDEN.model_output.versions.slice(1)] });
+const shippable = (r: ReturnType<typeof checkDraft>): boolean => r.ok || r.kind === 'advisory';
+
+const POSITION = { category: 'smoked tea tin', ladder: 'one of three tea shops on our street', word: 'smoky', proof: ['voted the first tea shop on the street by Harbour News'], rejected: ['cheap'] };
+
+test('guide file: section 2.34 is the generated copy, listed in the index with its sha, and holds the fields the engine reads', () => {
+  const index = JSON.parse(readFileSync('guides/expert/index.json', 'utf8'));
+  const entry = index.files['section-2-34.md'];
+  assert.equal(entry.section, '2.34');
+  assert.equal(entry.public, true);
+  const file = readFileSync('guides/expert/section-2-34.md', 'utf8');
+  assert.match(file, /generated_by: port_extract\.py/);
+  const body = expertSection('section-2-34.md');
+  for (const field of ['category', 'ladder position', 'the one word', 'proof', 'rejected words']) assert.ok(body.includes(`| ${field} |`), field);
+});
+
+test('contract: position is optional in every field, strict, and never required', () => {
+  assert.ok(positionSchema.safeParse({}).success, 'an empty block is legal');
+  assert.ok(brandProfileSchema.safeParse({}).success);
+  assert.ok(brandProfileSchema.safeParse({ position: POSITION }).success);
+  assert.ok(brandProfileSchema.safeParse({ position: { word: 'smoky' } }).success);
+  // The seeds: each of these is refused, so the checks above can fail.
+  assert.equal(positionSchema.safeParse({ word: 'smoky', rank: 1 }).success, false, 'unknown key');
+  assert.equal(positionSchema.safeParse({ word: '' }).success, false, 'empty word');
+  assert.equal(positionSchema.safeParse({ word: 'x'.repeat(61) }).success, false, 'word too long');
+  assert.equal(positionSchema.safeParse({ proof: Array.from({ length: 7 }, () => 'p') }).success, false, 'too many proof items');
+  assert.equal(positionSchema.safeParse({ rejected: [1] }).success, false, 'rejected must be text');
+});
+
+test('prompt: the position block carries the member words, the order rule is in the shared guide, and no block appears without a position', () => {
+  const draft = buildDraftPrompt({ brief: 'b', brand_text: 't', brand_profile: { position: POSITION } });
+  assert.match(draft, /<position>[\s\S]*the one word: smoky[\s\S]*<\/position>/);
+  assert.match(draft, /rejected idea \(never claim\): cheap/);
+  assert.match(draft, /POSITION lines are brand facts/);
+  for (const none of [undefined, {}, { position: {} }]) {
+    const p = buildDraftPrompt({ brief: 'b', brand_text: 't', ...(none === undefined ? {} : { brand_profile: none }) });
+    assert.ok(!p.includes('<position>'), JSON.stringify(none));
+    assert.ok(!p.includes('POSITION lines'), JSON.stringify(none));
+  }
+  const revise = buildRevisePrompt(
+    { brief: 'b', brand_text: 't', provider: 'gemini', comment: 'c', previous: { headline: 'h', sub: 's', body: 'b', selling_points: [], cta: 'c' }, brand_profile: { position: POSITION } },
+    { purpose: { value: 'conversion', given: true }, audience: { value: 'a', given: false }, platform: { value: 'p', given: false } },
+  );
+  assert.match(revise, /<position>/);
+  assert.match(COPY_GUIDE_BLOCK, /reason in this order for every poster: the one word, then the purpose, then the appeal, then the frame, then the copy/);
+  for (const line of POSITION_GUIDE_LINES) assert.ok(COPY_GUIDE_BLOCK.includes(line));
+  assert.deepEqual(positionPromptLines(undefined), []);
+});
+
+test('source text: the position facts and proof count as brand facts, the rejected words do not', () => {
+  const text = brandSourceText({ brand_text: 'story', brand_profile: { position: POSITION } });
+  for (const part of ['smoked tea tin', 'one of three tea shops on our street', 'smoky', 'voted the first tea shop on the street by Harbour News']) assert.ok(text.includes(part), part);
+  assert.ok(!text.includes('cheap'));
+  assert.equal(brandSourceText({ brand_text: 'story' }), 'story');
+});
+
+test('vocabulary: the member-visible hint and the guide lines never name the method', () => {
+  for (const lang of ['zh', 'en'] as const) {
+    const hint = memberHint(POSITION_ROW_KEY, lang);
+    assert.ok(hint !== undefined && hint.length > 10);
+    assert.doesNotMatch(hint, /positioning|ladder|rung|Ries|Trout|定位/i);
+  }
+  assert.match(memberHint(POSITION_ROW_KEY, 'en') ?? '', /drifts from your position/);
+});
+
+test('claims check: a rank claim passes only with a proof item that makes the same claim (seeded failures prove the check can fail)', () => {
+  const seeded = ['We are the first tea shop in town', 'No. 1 smoked tea', '#1 in Harbour', 'the best tea you can buy', 'the only tin you refill', '全城第一好茶', '唯一的煙燻茶', '最好的茶'];
+  for (const text of seeded) assert.ok(unprovenRankClaims(text, []).length > 0, `must be caught: ${text}`);
+  // Ordinary words are not rank claims.
+  for (const text of ['The first trial lesson is free', 'Only in March', 'your first sip', '第一次來', '最好是先預約', 'smoked black tea']) {
+    assert.deepEqual(unprovenRankClaims(text, []), [], `must pass: ${text}`);
+  }
+  // A proof item that makes the claim backs it; a proof for another claim does not.
+  assert.deepEqual(unprovenRankClaims('We are the first tea shop in town', ['voted the first tea shop by Harbour News']), []);
+  assert.deepEqual(unprovenRankClaims('全城第一好茶', ['2025 年榮獲第一名']), []);
+  assert.equal(unprovenRankClaims('the best tea you can buy', ['voted the first tea shop by Harbour News']).length, 1);
+});
+
+test('draft: an unproven rank claim is an invented fact for the repair; a proof item in the position or in the brief lets it stand', () => {
+  const ranked = { headline: 'The first tea shop on the street' };
+  const refused = checkDraft(draftWith(ranked), SOURCES);
+  assert.equal(refused.ok, false);
+  assert.equal(!refused.ok && refused.kind, 'invented');
+  assert.match(!refused.ok ? refused.problems.join('\n') : '', /rank claim and no proof item holds it; state the category/);
+  const withPositionProof = checkDraft(draftWith(ranked), { ...SOURCES, brandText: `${GOLDEN.brand_text}\n${POSITION.proof[0]}`, position: POSITION });
+  assert.ok(shippable(withPositionProof), JSON.stringify(withPositionProof));
+  // The brief's proof list backs the claim the same way.
+  const briefProof = { brief: { ...GOLDEN.model_output.brief, proof: { items: ['voted the first tea shop on the street'], given: true } } };
+  const own = `${GOLDEN.brand_text}\nvoted the first tea shop on the street`;
+  assert.ok(shippable(checkDraft(draftWith(ranked, briefProof), { ...SOURCES, brandText: own })));
+  // The category stated plainly is not a claim.
+  assert.ok(shippable(checkDraft(draftWith({ headline: 'A smoked tea tin for cold evenings' }), SOURCES)));
+});
+
+test('revision: a new rank claim needs proof; one the previous draft or the comment already made stands', () => {
+  const previous = { headline: 'A warm cup for the cold months', sub: 'Smoked black tea with orange peel', body: 'Each tin holds 12 tea bags.', selling_points: [], cta: 'Order your winter tin' };
+  const revise = (headline: string, comment: string, prev = previous, position?: typeof POSITION): ReturnType<typeof checkRevision> =>
+    checkRevision(JSON.stringify({ changes: { headline } }), {
+      brief: GOLDEN.brief,
+      brandText: GOLDEN.brand_text,
+      comment,
+      previous: prev,
+      assumptions: GOLDEN.model_output && { purpose: { value: 'conversion', given: true }, audience: { value: 'a', given: false }, platform: { value: 'p', given: false } },
+      questions: [],
+      lockedFields: new Set(),
+      replacements: {},
+      ...(position === undefined ? {} : { position }),
+    });
+  const bad = revise('The first tea shop on the street', 'make it bolder');
+  assert.equal(!bad.ok && bad.kind, 'invented');
+  assert.ok(revise('The first tea shop on the street', 'make it bolder', undefined, { ...POSITION }).ok);
+  assert.ok(revise('The first tea shop on the street', 'say we are the first tea shop on the street').ok, 'the member asked for it');
+  assert.ok(revise('The first tea shop on the street', 'shorter', { ...previous, sub: 'The first tea shop on the street' }).ok, 'the previous draft already made it');
+  assert.ok(parseRevision(JSON.stringify({ changes: { headline: 'x' } })) !== undefined);
+});
+
+test('rejected words: a copy field that uses one gets a plain hint, never a block', () => {
+  assert.deepEqual(rejectedWordsIn('A Cheap and cheerful tin', ['cheap', 'loud']), ['cheap']);
+  assert.deepEqual(rejectedWordsIn('A tin', ['cheap']), []);
+  assert.deepEqual(rejectedWordsIn('A tin', undefined), []);
+  const used = checkDraft(draftWith({ headline: 'A cheap tin for cold evenings' }), { ...SOURCES, position: POSITION });
+  assert.equal(!used.ok && used.kind, 'advisory');
+  assert.match(!used.ok ? used.problems.join('\n') : '', /the headline uses "cheap", an idea you asked us to leave out/);
+  const hints = !used.ok && used.kind === 'advisory' ? (used.candidate.versions[0]?.hints ?? []) : [];
+  assert.ok(hints.some((h) => /cheap/.test(h)), JSON.stringify(hints));
+  assert.equal(memberTextProblem(hints.join(' ')), undefined);
+  assert.ok(checkDraft(draftWith({ headline: 'A warm tin for cold evenings' }), { ...SOURCES, position: POSITION }).ok);
+});
+
+test('scorer: the one word is shown only when given; a failed answer is one advisory hint and never withholds', () => {
+  const version = { headline: 'h', sub: 's', body: 'b', cta: 'c', selling_points: [] };
+  assert.ok(buildScorePrompt({ brief: 'b', brandText: '', purpose: 'conversion', positionWord: 'smoky', versions: [version] }).includes('position_word: smoky'));
+  assert.ok(!buildScorePrompt({ brief: 'b', brandText: '', purpose: 'conversion', versions: [version] }).includes('position_word'));
+  const failed = { ...(passingScore() as Record<string, unknown>), position: { pass: false, reason: 'the word is missing' } };
+  const parsed = parseScores(JSON.stringify({ scores: [failed] }), 1, 'conversion');
+  assert.deepEqual(parsed?.[0]?.failedRows.filter((k) => k === POSITION_ROW_KEY), [POSITION_ROW_KEY]);
+  assert.equal(parsed?.[0]?.unsupported, false);
+  const passed = parseScores(JSON.stringify({ scores: [{ ...(passingScore() as Record<string, unknown>), position: { pass: true } }] }), 1, 'conversion');
+  assert.deepEqual(passed?.[0]?.failedRows, []);
+  // The real parser refuses a failed row with no reason and an unknown key.
+  assert.equal(parseScores(JSON.stringify({ scores: [{ ...(passingScore() as Record<string, unknown>), position: { pass: false } }] }), 1, 'conversion'), undefined);
+  assert.equal(parseScores(JSON.stringify({ scores: [{ ...(passingScore() as Record<string, unknown>), positioning: { pass: true } }] }), 1, 'conversion'), undefined);
+});
+
+// --- end to end through the job store --------------------------------------
+
+const KEY = 'SEED-GEMINI-KEY-position219';
+const MODEL = 'gem-model';
+
+async function run(profile: Record<string, unknown> | undefined, scorePatch: Record<string, unknown>, texts: string[], scoreCalls: FakeCall[] = []) {
+  const calls: FakeCall[] = [];
+  const store = new CopyJobStore({
+    logSink: () => undefined,
+    modelFactory: (provider, apiKey) =>
+      createCopyModel({
+        provider,
+        apiKey,
+        model: MODEL,
+        fetchImpl: fakeProviderFetch(
+          { provider: 'gemini', apiKey: KEY, texts, calls, scoreCalls, score: (count) => Array.from({ length: count }, () => ({ ...(passingScore() as Record<string, unknown>), ...scorePatch })) },
+          MODEL,
+        ),
+      }),
+  });
+  const out = store.submit('m', { provider: 'gemini', brief: GOLDEN.brief, brand_text: GOLDEN.brand_text, purpose: GOLDEN.purpose, ...(profile === undefined ? {} : { brand_profile: profile }) }, KEY);
+  assert.equal(out.kind, 'accepted');
+  if (out.kind !== 'accepted') throw new Error('not accepted');
+  for (let i = 0; i < 400; i += 1) {
+    const view = store.get('m', out.jobId);
+    if (view && (view.status === 'done' || view.status === 'failed')) return { view, calls };
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error('job did not finish');
+}
+
+test('job: a position reaches the writer and the scorer; a drift answer shows one plain hint on each version and nothing is withheld', async () => {
+  const scoreCalls: FakeCall[] = [];
+  const { view, calls } = await run({ position: POSITION }, { position: { pass: false, reason: 'the word is missing' } }, [JSON.stringify(GOLDEN.model_output)], scoreCalls);
+  assert.equal(view.status, 'done', JSON.stringify(view.error));
+  assert.ok(calls[0]?.body.includes('the one word: smoky'), 'the writer reads the position');
+  assert.ok(scoreCalls[0]?.body.includes('position_word: smoky'), 'the scorer reads the one word');
+  const versions = view.result?.versions ?? [];
+  assert.equal(versions.length, 3);
+  for (const v of versions) assert.ok((v.hints ?? []).includes(memberHint(POSITION_ROW_KEY, 'en') ?? 'missing'), JSON.stringify(v.hints));
+  assert.doesNotMatch(JSON.stringify(view.result), /positioning|ladder/i);
+});
+
+test('job: a position that is passed, empty or absent never blocks and shows no drift hint', async () => {
+  const hint = memberHint(POSITION_ROW_KEY, 'en') ?? 'missing';
+  for (const profile of [{ position: POSITION }, { position: {} }, undefined]) {
+    const scoreCalls: FakeCall[] = [];
+    const { view } = await run(profile, profile?.position?.word === undefined ? {} : { position: { pass: true } }, [JSON.stringify(GOLDEN.model_output)], scoreCalls);
+    assert.equal(view.status, 'done', JSON.stringify(profile));
+    for (const v of view.result?.versions ?? []) assert.ok(!(v.hints ?? []).includes(hint));
+    assert.equal(scoreCalls.some((c) => c.body.includes('position_word: smoky')), profile?.position?.word !== undefined);
+  }
+});
