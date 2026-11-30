@@ -41,7 +41,7 @@ The page lists every version as a card with its angle label, the assumptions lin
 
 ## Image jobs
 
-- `POST /v1/image-jobs` with `{"copy", "approved_hash", "brand_text", "provider", "text_mode"?, "format"?, "brief"?, "logo"?, "photos"?, "brand_profile"?, "previous"?, "comment"?}` returns `202 {"job_id"}`.
+- `POST /v1/image-jobs` with `{"copy", "approved_hash", "brand_text", "provider", "text_mode"?, "format"?, "brief"?, "logo"?, "photos"?, "brand_profile"?, "brand_profile_version"?, "previous"?, "comment"?}` returns `202 {"job_id"}`.
 - `approved_hash` is the sha256 hex of the canonical Markdown of the approved version — the same bytes the `.md` download writes. A `copy` that does not hash to it is `400 unapproved_copy`: the only approval the service can check while approval stays browser-side.
 - Assets travel in the body as `{mime_type, data}` base64: one logo (decoded ≤ 1 MB) and up to 6 photos (decoded ≤ 4 MB each), png/jpeg/webp. The validate node decodes each asset and checks the magic bytes against the declared mime; oversized or mismatched bytes are `400 invalid_request` before a job exists. A missing logo or photos never blocks the job — the job result lists the gaps.
 - `format` is an id in `formats/poster.json` (default `ig-4x5`). The canvas, logo box, text zone, margins and font sizes live in that one data file; adding a format is a data change only. The picture is cover-cropped to the canvas by code, never regenerated for a format change. `GET /v1/config` lists the formats for the page's picker.
@@ -54,6 +54,12 @@ The page lists every version as a card with its angle label, the assumptions lin
 - `brand_profile` is an optional structured object on both job requests — the member's tenant data as fields: `story` (the same text `brand_text` carries), `products` (each `{name, contents[]}`), `audience` segments (`{name, cares?, pain?}`), `colours` (up to 3 `#rrggbb` codes), `logo` and `photos` (a photo may name the product it shows). All fields optional, every object strict; the size caps sit next to the schema in `contract.ts` and ride `/v1/config`.
 - On an image job the job's own `logo`/`photos` win; when the job does not name them, the profile's are the job's. `brand_profile` never replaces `brand_text` — a brand-text-only client sends the same bytes it always did.
 - In this ticket no engine reads the new fields: the service validates the shape and passes them through to the prompt builders' input. The page's Settings drawer edits them, keeps them in `localStorage` like the other tenant data, and exports or imports the whole profile as one JSON file (the same shape the contract carries).
+
+## Brand profile versions (#160)
+
+- `brand_profile_version` is an optional positive integer on both job requests (a copy revision included): the saved profile version the job carried. The job view echoes it as `brand_profile_version`; a job that names none has none. A photo in `brand_profile.photos` may also carry a `description` (up to 300 characters).
+- The member adds products, photos, audience segments or colours on any day. Each save in the Settings drawer, each import and each job that finds unsaved changes makes version N+1; earlier versions are never edited. The history lives in the browser (`web-poster/brand-versions.js`, `localStorage`): `{schema, next_asset, assets, versions[{version, saved_at, profile}]}`, with each image stored once and referenced by id. This is the shape the server store takes later (#124, #126). The page's "What we know about your brand" view reads it: counts and items per field, the photo grid with descriptions, the dated version history, and at most one next-addition hint chosen by code (a product named in the last ten briefs that has no photo).
+- An empty profile makes no version and blocks no job.
 
 ## Poster revisions and adopt (stage 2b)
 

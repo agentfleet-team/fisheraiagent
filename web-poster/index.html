@@ -29,6 +29,16 @@
     <h2 id="drawer-title" data-i18n="settings">Settings</h2>
     <p class="hint" data-i18n="storeHint">Everything here stays in this browser (localStorage). The service receives it only when you press Generate.</p>
 
+    <section id="brand-know" aria-labelledby="know-title">
+      <h3 id="know-title" data-i18n="knowTitle">What we know about your brand</h3>
+      <p id="know-version" class="hint"></p>
+      <ul id="know-counts"></ul>
+      <div id="know-photos" class="asset-preview" hidden></div>
+      <p id="know-next" class="hint" hidden></p>
+      <h4 id="know-history-title" data-i18n="knowHistory" hidden>Version history</h4>
+      <ol id="know-history"></ol>
+    </section>
+
     <h3 data-i18n="brandTitle">Brand text</h3>
     <label for="brand-input" data-i18n="brandLabel">Paste your brand story, product notes and facts</label>
     <textarea id="brand-input" rows="8" spellcheck="false"></textarea>
@@ -170,6 +180,7 @@
       </section>
     </div>
   </main>
+  <script src="/brand-versions.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

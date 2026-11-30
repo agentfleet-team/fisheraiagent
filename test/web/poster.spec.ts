@@ -183,6 +183,100 @@ test('the drawer edits the brand profile; jobs carry it and a photo links to its
   await context.close();
 });
 
+test('brand setup grows: three photos, a job, two more photos, a job; the view shows version 2 with five photos', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  await page.selectOption('#provider-select', 'openai');
+
+  await page.click('#settings-btn');
+  await page.fill('#key-openai', KEY);
+  await page.fill('#brand-input', BRAND);
+  assert.match(await page.textContent('#know-version') ?? '', /Nothing saved yet/);
+  const files = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ name: `d${i}.png`, mimeType: 'image/png', buffer: Buffer.concat([TEST_PICTURE, Buffer.from([i + Date.now() % 251])]) }));
+  await page.setInputFiles('#photos-input', files(3));
+  await page.waitForFunction(() => document.querySelectorAll('#photos-preview .photo-cell').length === 3);
+  const descriptions = ['red pot', 'green plate', 'side dishes'];
+  for (let i = 0; i < 3; i++) await page.locator('#photos-preview .photo-cell input[type="text"]').nth(i).fill(descriptions[i] ?? '');
+  await page.click('#save-settings');
+  assert.match(await page.textContent('#know-version') ?? '', /version 1/);
+  await page.click('#close-drawer');
+
+  setTexts(GOOD);
+  const first = page.waitForRequest((r) => r.url().includes('/v1/copy-jobs'));
+  await page.fill('#brief-input', 'Poster for the hotpot launch.');
+  await page.click('#submit-btn');
+  assert.equal((await first).postDataJSON().brand_profile_version, 1);
+  await page.waitForSelector('#result:not([hidden])');
+
+  // Two more photos join the three; nothing is replaced.
+  await page.click('#settings-btn');
+  await page.setInputFiles('#photos-input', files(2).map((f, i) => ({ ...f, buffer: Buffer.concat([f.buffer, Buffer.from([200 + i])]) })));
+  await page.waitForFunction(() => document.querySelectorAll('#photos-preview .photo-cell').length === 5);
+  await page.click('#save-settings');
+  assert.match(await page.textContent('#know-version') ?? '', /version 2/);
+  assert.equal(await page.locator('#know-photos .know-photo').count(), 5);
+  const captions = await page.locator('#know-photos figcaption').allTextContents();
+  assert.ok(captions[0]?.includes('red pot'), captions.join('|'));
+  assert.equal(await page.locator('#know-history li').count(), 2);
+  assert.match((await page.locator('#know-history li').first().textContent()) ?? '', /^v2 .*\+2 photos/);
+  await page.click('#close-drawer');
+
+  setTexts(GOOD);
+  const second = page.waitForRequest((r) => r.url().includes('/v1/copy-jobs'));
+  await page.fill('#brief-input', 'Another poster for the hotpot.');
+  await page.click('#submit-btn');
+  assert.equal((await second).postDataJSON().brand_profile_version, 2);
+  await page.waitForFunction(() => !document.querySelector('#submit-btn')?.hasAttribute('disabled'));
+
+  // The history survives a reload, and version 1 stays readable in storage.
+  await page.reload();
+  await page.waitForSelector(READY);
+  const store = await page.evaluate(() => JSON.parse(localStorage.getItem('poster.brandVersions') ?? '{}'));
+  assert.equal(store.versions.length, 2);
+  assert.equal(store.versions[0].profile.photos.length, 3);
+  assert.equal(store.versions[1].profile.photos.length, 5);
+
+  // A product the briefs name that has no photo becomes the one hint; linking a photo clears it.
+  await page.click('#settings-btn');
+  await page.click('#product-add');
+  await page.locator('#products-list .profile-item').first().locator('input').fill('hotpot');
+  await page.click('#save-settings');
+  assert.match(await page.textContent('#know-next') ?? '', /photo of hotpot/);
+  await page.selectOption('#photos-preview .photo-cell select >> nth=0', 'hotpot');
+  await page.click('#save-settings');
+  assert.equal(await page.isHidden('#know-next'), true);
+  await context.close();
+});
+
+test('an empty profile never blocks a job and names no version', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  await page.selectOption('#provider-select', 'openai');
+  await page.click('#settings-btn');
+  await page.fill('#key-openai', KEY);
+  await page.click('#save-settings');
+  await page.click('#close-drawer');
+  setTexts(GOOD);
+  const req = page.waitForRequest((r) => r.url().includes('/v1/copy-jobs'));
+  await page.fill('#brief-input', 'Poster for the hotpot launch.');
+  await page.click('#submit-btn');
+  const body = (await req).postDataJSON();
+  assert.ok(!('brand_profile_version' in body) && !('brand_profile' in body));
+  // The service accepted it: an empty profile blocks nothing.
+  const accepted = await page.waitForResponse((r) => r.url().includes('/v1/copy-jobs') && r.request().method() === 'POST');
+  assert.equal(accepted.status(), 202);
+  await context.close();
+});
+
 test('an uninvited member sees the fixed not-invited page', async () => {
   oidc.email = 'mallory@example.com';
   const context = await browser.newContext({ locale: 'en-US' });

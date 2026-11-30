@@ -119,3 +119,7 @@ h1 { font-size: clamp(1.8rem, 5vw, 2.6rem); margin: 0 0 8px; }
 .edit-grid input, .edit-grid textarea, .edit-grid select { width: 100%; resize: vertical; }
 @media (max-width: 560px) { .edit-grid { grid-template-columns: 1fr; } }
 #pic-comment { width: 100%; resize: vertical; }
+#brand-know ul, #brand-know ol { margin: 6px 0; padding-left: 18px; font-size: 0.85rem; }
+.know-photo { display: grid; gap: 4px; width: 120px; margin: 0; font-size: 0.75rem; }
+.know-photo img { width: 120px; height: 90px; }
+.photo-cell input[type="text"] { width: 100%; font-size: 0.8rem; }

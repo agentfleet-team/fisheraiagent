@@ -58,6 +58,11 @@ export const MAX_CONTENT_CHARS = 200;
 export const MAX_AUDIENCE_SEGMENTS = 10;
 export const MAX_AUDIENCE_CHARS = 300;
 export const MAX_COLOURS = 3;
+export const MAX_PHOTO_DESCRIPTION_CHARS = 300;
+// The brand-profile version a job used (#160): the member's saved profile
+// history is numbered 1, 2, 3 ...; a job that carries a profile names the
+// version it carried. Absent when the member has no saved profile.
+export const brandProfileVersionSchema = z.number().int().min(1).max(1_000_000);
 
 export const brandProductSchema = z
   .object({
@@ -87,6 +92,8 @@ export const brandPhotoSchema = assetSchema
     // Which product this photo shows — a products[] name. Not enforced
     // against products[]: a dangling link is member data, never a blocker.
     product: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
+    // What the photo shows, in the member's words (#160).
+    description: z.string().trim().min(1).max(MAX_PHOTO_DESCRIPTION_CHARS).optional(),
   })
   .strict();
 export type BrandPhoto = z.infer<typeof brandPhotoSchema>;
@@ -116,6 +123,7 @@ export const copyRequestSchema = z
     brand_text: z.string().max(MAX_BRAND_TEXT_CHARS),
     provider: z.enum(['gemini', 'openai', 'xai']),
     brand_profile: brandProfileSchema.optional(),
+    brand_profile_version: brandProfileVersionSchema.optional(),
     // Optional: the member states the purpose; absent it is assumed from the
     // brief and marked "(assumed)" on the assumptions line.
     purpose: purposeSchema.optional(),
@@ -288,6 +296,7 @@ export const imageJobRequestSchema = z
     // photos itself, the profile's assets are the job's (see the validate
     // node). The job's own fields win over the profile's.
     brand_profile: brandProfileSchema.optional(),
+    brand_profile_version: brandProfileVersionSchema.optional(),
     // Stage 2b revisions: `previous` alone recomposes with zero model
     // calls (the member changed copy or format); `previous` + `comment`
     // sends the previous picture to the provider's edit route.

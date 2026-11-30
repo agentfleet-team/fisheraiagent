@@ -208,6 +208,7 @@ components:
         logo: { $ref: '#/components/schemas/ImageAsset' }
         photos: { type: array, maxItems: 6, items: { $ref: '#/components/schemas/ImageAsset' } }
         brand_profile: { $ref: '#/components/schemas/BrandProfile', description: 'The structured brand profile; when the job does not name a logo or photos itself, the profile’s assets are the job’s.' }
+        brand_profile_version: { type: integer, minimum: 1, maximum: 1000000, description: 'The saved brand-profile version this job carried; echoed on the job view.' }
         previous: { $ref: '#/components/schemas/ImageVersion' }
         comment: { type: string, minLength: 1, maxLength: 1000, description: 'A picture revision comment; requires previous.' }
     ImageJobResult:
@@ -240,6 +241,7 @@ components:
         status: { type: string, enum: [queued, running, done, failed] }
         stage: { $ref: '#/components/schemas/Stage' }
         provider: { $ref: '#/components/schemas/Provider' }
+        brand_profile_version: { type: integer, minimum: 1, description: 'The brand-profile version the job carried, when it named one.' }
         result: { $ref: '#/components/schemas/ImageJobResult' }
         error: { $ref: '#/components/schemas/Error' }
     BrandProfile:
@@ -280,6 +282,7 @@ components:
         mime_type: { type: string, enum: [image/png, image/jpeg, image/webp] }
         data: { type: string, format: byte, description: 'Base64 of the image bytes.' }
         product: { type: string, minLength: 1, maxLength: 120, description: 'Which product this photo shows — a products[] name.' }
+        description: { type: string, minLength: 1, maxLength: 300, description: 'What the photo shows, in the member’s words.' }
     CopyRequest:
       type: object
       additionalProperties: false
@@ -289,6 +292,7 @@ components:
         brand_text: { type: string, maxLength: 50000, description: 'May be empty.' }
         provider: { $ref: '#/components/schemas/Provider' }
         brand_profile: { $ref: '#/components/schemas/BrandProfile' }
+        brand_profile_version: { type: integer, minimum: 1, maximum: 1000000, description: 'The saved brand-profile version this job carried; echoed on the job view.' }
         # The member's reason for the poster; it picks the writing frame.
         # Absent, the engine assumes it and marks the line "(assumed)".
         purpose: { type: string, enum: [conversion, social, brand] }
@@ -392,6 +396,7 @@ components:
         status: { type: string, enum: [queued, running, done, failed] }
         stage: { $ref: '#/components/schemas/Stage' }
         provider: { $ref: '#/components/schemas/Provider' }
+        brand_profile_version: { type: integer, minimum: 1, description: 'The brand-profile version the job carried, when it named one.' }
         result: { $ref: '#/components/schemas/CopyResult' }
         error: { $ref: '#/components/schemas/Error' }
     Config:

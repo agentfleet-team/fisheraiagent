@@ -42,6 +42,27 @@
       photoLinkLabel: 'Which product this photo shows',
       photoNoProduct: 'not linked',
       remove: 'Remove',
+      photoDescription: 'What the photo shows',
+      knowTitle: 'What we know about your brand',
+      knowEmpty: 'Nothing saved yet. Add a product, a photo or a colour any day; every job works without them.',
+      knowVersion: 'Brand profile version {v}, saved {d}',
+      knowStory: 'Story',
+      knowStoryValue: '{n} characters',
+      knowProducts: 'Products',
+      knowAudience: 'Audience',
+      knowColours: 'Colours',
+      knowLogo: 'Logo',
+      knowPhotos: 'Photos',
+      knowNone: 'none yet',
+      knowYes: 'saved',
+      knowPhotoTag: 'for {p}',
+      knowPhotoUnlinked: 'no product linked',
+      knowNoDescription: 'no description',
+      knowNext: 'Next addition: add a photo of {p}. Your recent briefs name it and it has none.',
+      knowHistory: 'Version history',
+      knowChangeStart: 'first save',
+      knowChangeNone: 'no count change',
+      knowField: { story: 'story', products: 'products', audience: 'segments', colours: 'colours', logo: 'logo', photos: 'photos' },
       exportProfile: 'Export profile',
       importProfile: 'Import profile',
       importDone: 'Profile imported.',
@@ -158,6 +179,27 @@
       photoLinkLabel: '這張照片是哪個產品',
       photoNoProduct: '未連結',
       remove: '移除',
+      photoDescription: '照片內容說明',
+      knowTitle: '我們對你的品牌的了解',
+      knowEmpty: '還沒有儲存內容。任何一天都能加產品、照片或顏色；沒有這些也能產生。',
+      knowVersion: '品牌檔第 {v} 版，儲存於 {d}',
+      knowStory: '品牌故事',
+      knowStoryValue: '{n} 字',
+      knowProducts: '產品',
+      knowAudience: '客群',
+      knowColours: '品牌色',
+      knowLogo: '標誌',
+      knowPhotos: '照片',
+      knowNone: '尚無',
+      knowYes: '已儲存',
+      knowPhotoTag: '產品：{p}',
+      knowPhotoUnlinked: '未連結產品',
+      knowNoDescription: '沒有說明',
+      knowNext: '下一步：為「{p}」加一張照片。最近的企劃提到它，但還沒有照片。',
+      knowHistory: '版本紀錄',
+      knowChangeStart: '第一次儲存',
+      knowChangeNone: '數量沒有變化',
+      knowField: { story: '故事', products: '產品', audience: '客群', colours: '顏色', logo: '標誌', photos: '照片' },
       exportProfile: '匯出品牌檔',
       importProfile: '匯入品牌檔',
       importDone: '品牌檔已匯入。',
@@ -278,6 +320,8 @@
   const LS_PRODUCTS = 'poster.products';
   const LS_AUDIENCE = 'poster.audience';
   const LS_COLOURS = 'poster.colours';
+  const LS_BRAND_STORE = 'poster.brandVersions';
+  const LS_JOB_LOG = 'poster.jobLog';
   const lsKey = (id) => `poster.key.${id}`;
   const POLL_MS = 1500;
 
@@ -386,9 +430,33 @@
     }
   };
   const isAsset = (a) => a && IMAGE_MIMES.includes(a.mime_type) && typeof a.data === 'string';
-  let logo = loadJson(LS_LOGO, null);
-  if (!isAsset(logo)) logo = null;
-  let photos = (loadJson(LS_PHOTOS, []) || []).filter(isAsset).slice(0, 6);
+  // The saved brand profile history (#160) holds each image's bytes once;
+  // the working logo and photos below point into it, so a photo kept across
+  // versions costs the browser quota one copy.
+  const BV = globalThis.BrandVersions;
+  let brandStore = BV.parseStore(loadJson(LS_BRAND_STORE, null));
+  let jobLog = (loadJson(LS_JOB_LOG, []) || []).filter((e) => e && typeof e.brief === 'string');
+  let legacyAssets = false;
+  // A stored asset is a reference into the history store; a full asset from
+  // before the history existed is accepted once and moved into the store.
+  const hydrateAsset = (e) => {
+    if (!e || typeof e !== 'object') return null;
+    if (isAsset(e)) {
+      legacyAssets = true;
+      return { ...e };
+    }
+    const a = brandStore.assets[e.asset];
+    return a && isAsset(a) ? { mime_type: a.mime_type, data: a.data } : null;
+  };
+  const hydratePhoto = (e) => {
+    const base = hydrateAsset(e);
+    if (!base) return null;
+    if (typeof e.product === 'string' && e.product.trim() !== '') base.product = e.product.trim().slice(0, 120);
+    if (typeof e.description === 'string' && e.description.trim() !== '') base.description = e.description.trim().slice(0, 300);
+    return base;
+  };
+  let logo = hydrateAsset(loadJson(LS_LOGO, null));
+  let photos = (loadJson(LS_PHOTOS, []) || []).map(hydratePhoto).filter(Boolean).slice(0, 6);
   // The structured brand profile: the member's tenant data the engines read
   // later — products with contents, audience segments, colour codes — kept
   // browser-side like the assets and sent inside brand_profile on each job.
@@ -531,15 +599,31 @@
     }
     return Object.keys(p).length ? p : undefined;
   };
-  const persistAssets = () => {
+  const persistBrandStore = () => {
     try {
-      if (logo) localStorage.setItem(LS_LOGO, JSON.stringify(logo));
+      localStorage.setItem(LS_BRAND_STORE, JSON.stringify(brandStore));
+    } catch {
+      // Quota exceeded: the history still works for this session.
+    }
+  };
+  const persistAssets = () => {
+    const logoId = logo ? BV.intern(brandStore, logo) : null;
+    const photoRefs = photos.map((p) => ({
+      asset: BV.intern(brandStore, p),
+      ...(p.product === undefined ? {} : { product: p.product }),
+      ...(p.description === undefined ? {} : { description: p.description }),
+    }));
+    BV.prune(brandStore, [...(logoId ? [logoId] : []), ...photoRefs.map((r) => r.asset)]);
+    try {
+      if (logoId) localStorage.setItem(LS_LOGO, JSON.stringify({ asset: logoId }));
       else localStorage.removeItem(LS_LOGO);
-      localStorage.setItem(LS_PHOTOS, JSON.stringify(photos));
+      localStorage.setItem(LS_PHOTOS, JSON.stringify(photoRefs));
     } catch {
       // Quota exceeded: the assets still work for this session.
     }
+    persistBrandStore();
   };
+  if (legacyAssets) persistAssets();
   const renderAssets = () => {
     const lp = $('logo-preview');
     const pp = $('photos-preview');
@@ -580,7 +664,23 @@
         else delete p.product;
         persistAssets();
       });
-      cell.append(img, sel);
+      const desc = document.createElement('input');
+      desc.type = 'text';
+      desc.maxLength = 300;
+      desc.value = p.description ?? '';
+      desc.placeholder = t('photoDescription');
+      desc.setAttribute('aria-label', t('photoDescription'));
+      desc.addEventListener('input', () => {
+        const v = desc.value.trim();
+        if (v) p.description = v;
+        else delete p.description;
+        persistAssets();
+      });
+      cell.append(img, sel, desc, removeButton(() => {
+        photos = photos.filter((x) => x !== p);
+        persistAssets();
+        renderAssets();
+      }));
       pp.append(cell);
     }
     const bits = [];
@@ -600,6 +700,96 @@
       r.readAsDataURL(file);
     });
 
+  // Save the working profile as a version when it differs from the latest
+  // one; returns the version number, or null when nothing was ever saved.
+  // The drawer's Save, an import and every job call it, so a job always
+  // names a version that exists in the history.
+  const commitProfile = () => {
+    const wire = brandProfile(true);
+    const before = brandStore.versions.length;
+    const version = BV.commit(brandStore, wire ?? {}, Date.now());
+    if (brandStore.versions.length !== before) persistBrandStore();
+    return version;
+  };
+  // The profile fields a job carries, the version they were saved as, and a
+  // log line so the suggestion can read recent briefs. An empty profile adds
+  // nothing and never blocks a job.
+  const jobBrand = (withAssets, kind, brief) => {
+    const profile = brandProfile(withAssets);
+    const version = commitProfile();
+    jobLog = BV.logJob(jobLog, { at: new Date().toISOString(), kind, brief, ...(version ? { brand_profile_version: version } : {}) });
+    try {
+      localStorage.setItem(LS_JOB_LOG, JSON.stringify(jobLog));
+    } catch {
+      // Quota exceeded: the log still works for this session.
+    }
+    return { ...(profile ? { brand_profile: profile } : {}), ...(version ? { brand_profile_version: version } : {}) };
+  };
+  const fmt = (key, vars) => t(key).replace(/\{(\w+)\}/g, (_, k) => String(vars[k]));
+  const dateLabel = (iso) => new Date(iso).toLocaleDateString(lang === 'zh' ? 'zh-TW' : 'en-GB', { year: 'numeric', month: 'short', day: 'numeric' });
+  const knowRow = (label, value) => {
+    const li = document.createElement('li');
+    const b = document.createElement('strong');
+    b.textContent = label;
+    li.append(b, document.createTextNode(`: ${value}`));
+    return li;
+  };
+  const renderKnow = () => {
+    const last = BV.latest(brandStore);
+    const counts = $('know-counts');
+    const grid = $('know-photos');
+    const next = $('know-next');
+    const hist = $('know-history');
+    counts.replaceChildren();
+    grid.replaceChildren();
+    hist.replaceChildren();
+    next.hidden = true;
+    $('know-history-title').hidden = last === null;
+    if (last === null) {
+      $('know-version').textContent = t('knowEmpty');
+      grid.hidden = true;
+      return;
+    }
+    const s = BV.summary(brandStore, last.version);
+    $('know-version').textContent = fmt('knowVersion', { v: s.version, d: dateLabel(s.saved_at) });
+    const none = t('knowNone');
+    counts.append(
+      knowRow(t('knowStory'), s.story_chars ? fmt('knowStoryValue', { n: s.story_chars }) : none),
+      knowRow(`${t('knowProducts')} (${s.products.length})`, s.products.length ? s.products.map((p) => p.name).join(', ') : none),
+      knowRow(`${t('knowAudience')} (${s.audience.length})`, s.audience.length ? s.audience.join(', ') : none),
+      knowRow(`${t('knowColours')} (${s.colours.length})`, s.colours.length ? s.colours.join(', ') : none),
+      knowRow(t('knowLogo'), s.has_logo ? t('knowYes') : none),
+      knowRow(t('knowPhotos'), s.photos.length ? String(s.photos.length) : none),
+    );
+    grid.hidden = s.photos.length === 0;
+    for (const ph of s.photos) {
+      const cell = document.createElement('figure');
+      cell.className = 'know-photo';
+      const img = document.createElement('img');
+      img.src = assetToDataUrl(ph.asset_data);
+      img.alt = ph.description ?? '';
+      const cap = document.createElement('figcaption');
+      cap.textContent = `${ph.product ? fmt('knowPhotoTag', { p: ph.product }) : t('knowPhotoUnlinked')} · ${ph.description ?? t('knowNoDescription')}`;
+      cell.append(img, cap);
+      grid.append(cell);
+    }
+    const hint = BV.suggest(brandStore, jobLog);
+    if (hint) {
+      next.textContent = fmt('knowNext', { p: hint.product });
+      next.hidden = false;
+    }
+    for (const h of BV.history(brandStore)) {
+      const li = document.createElement('li');
+      const what = h.version === 1 && h.changes.length === 0
+        ? t('knowChangeStart')
+        : h.changes.length
+          ? h.changes.map((c) => `${c.delta > 0 ? '+' : ''}${c.delta} ${t('knowField')[c.field]}`).join(', ')
+          : t('knowChangeNone');
+      li.textContent = `v${h.version} · ${dateLabel(h.saved_at)} · ${what}`;
+      hist.append(li);
+    }
+  };
+
   function refreshSettingsState() {
     brandState.textContent = brandText() ? t('brandSaved') : t('brandEmpty');
     const stored = PROVIDER_IDS.filter((id) => keyFor(id) !== '');
@@ -612,6 +802,7 @@
     refreshSettingsState();
     renderAssets();
     renderProfile();
+    renderKnow();
     brandInput.focus();
   }
   function closeDrawer() {
@@ -634,7 +825,9 @@
       if (value) localStorage.setItem(lsKey(id), value);
       $(`key-${id}`).value = '';
     }
+    commitProfile();
     refreshSettingsState();
+    renderKnow();
   });
   $('clear-settings').addEventListener('click', () => {
     localStorage.removeItem(LS_BRAND);
@@ -650,6 +843,10 @@
     localStorage.removeItem(LS_PRODUCTS);
     localStorage.removeItem(LS_AUDIENCE);
     localStorage.removeItem(LS_COLOURS);
+    localStorage.removeItem(LS_BRAND_STORE);
+    localStorage.removeItem(LS_JOB_LOG);
+    brandStore = BV.emptyStore();
+    jobLog = [];
     for (const id of PROVIDER_IDS) localStorage.removeItem(lsKey(id));
     logo = null;
     photos = [];
@@ -660,6 +857,7 @@
     refreshSettingsState();
     renderAssets();
     renderProfile();
+    renderKnow();
     resetSession();
   });
 
@@ -702,14 +900,19 @@
     if (isAsset(data.logo)) logo = data.logo;
     if (Array.isArray(data.photos)) {
       photos = data.photos.filter(isAsset).slice(0, 6)
-        .map((p) => (typeof p.product === 'string' && p.product.trim() !== ''
-          ? { mime_type: p.mime_type, data: p.data, product: p.product.trim().slice(0, 120) }
-          : { mime_type: p.mime_type, data: p.data }));
+        .map((p) => ({
+          mime_type: p.mime_type,
+          data: p.data,
+          ...(typeof p.product === 'string' && p.product.trim() !== '' ? { product: p.product.trim().slice(0, 120) } : {}),
+          ...(typeof p.description === 'string' && p.description.trim() !== '' ? { description: p.description.trim().slice(0, 300) } : {}),
+        }));
     }
     persistAssets();
+    commitProfile();
     refreshSettingsState();
     renderAssets();
     renderProfile();
+    renderKnow();
     $('profile-state').textContent = t('importDone');
   });
 
@@ -733,9 +936,14 @@
     if (!files.length) return;
     const maxPhotos = config.limits.max_photos ?? 6;
     const maxBytes = config.limits.max_photo_bytes ?? 4_000_000;
-    const next = [];
+    // New photos join the saved ones, up to the limit; nothing is replaced.
+    const next = [...photos];
     let dropped = false;
-    for (const file of files.slice(0, maxPhotos)) {
+    for (const file of files) {
+      if (next.length >= maxPhotos) {
+        dropped = true;
+        break;
+      }
       const asset = await readFileAsset(file, maxBytes);
       if (asset) next.push(asset);
       else dropped = true;
@@ -1115,10 +1323,10 @@
     const brief = briefInput.value.trim();
     setBusy(true);
     showStatus(t('queued'));
-    const profile = brandProfile(false);
+    const brand = jobBrand(false, 'copy', brief);
     try {
       const job = await submitJob(
-        { brief, brand_text: brandText(), provider: auth.provider, ...(profile ? { brand_profile: profile } : {}) },
+        { brief, brand_text: brandText(), provider: auth.provider, ...brand },
         auth,
       );
       if (job.status === 'done' && job.result) {
@@ -1150,7 +1358,7 @@
     const brief = briefInput.value.trim();
     const v = versions[selected];
     const from = selected + 1;
-    const profile = brandProfile(false);
+    const brand = jobBrand(false, 'copy', brief);
     setBusy(true);
     showStatus(t('queued'));
     try {
@@ -1165,7 +1373,7 @@
           ...(assumptions ? { assumptions } : {}),
           ...(questions.length ? { questions } : {}),
           comment,
-          ...(profile ? { brand_profile: profile } : {}),
+          ...brand,
         },
         auth,
       );
@@ -1417,7 +1625,7 @@
       showStatus(t('errInternal'), { error: true });
       return;
     }
-    const profile = brandProfile(true);
+    const brand = jobBrand(true, 'image', briefInput.value.trim());
     const payload = {
       copy: draft,
       approved_hash,
@@ -1426,7 +1634,7 @@
       provider: auth.provider,
       text_mode: textModeSelect.value,
       format: formatSelect.value,
-      ...(profile ? { brand_profile: profile } : {}),
+      ...brand,
     };
     setBusy(true);
     setImageBusy(true);
@@ -1471,7 +1679,7 @@
       showStatus(t('errInternal'), { error: true });
       return;
     }
-    const profile = brandProfile(true);
+    const brand = jobBrand(true, 'image', briefInput.value.trim());
     const payload = {
       copy,
       approved_hash,
@@ -1480,7 +1688,7 @@
       provider: providerSelect.value,
       format: eFormat.value,
       previous: versionForWire(v),
-      ...(profile ? { brand_profile: profile } : {}),
+      ...brand,
     };
     const parent = iselected + 1;
     setBusy(true);
@@ -1515,7 +1723,7 @@
     const auth = providerAuth();
     if (!auth) return;
     const v = imageVersions[iselected];
-    const profile = brandProfile(true);
+    const brand = jobBrand(true, 'image', briefInput.value.trim());
     const payload = {
       copy: v.copy,
       approved_hash: v.approved_hash,
@@ -1525,7 +1733,7 @@
       format: v.format,
       previous: versionForWire(v),
       comment,
-      ...(profile ? { brand_profile: profile } : {}),
+      ...brand,
     };
     const parent = iselected + 1;
     setBusy(true);
