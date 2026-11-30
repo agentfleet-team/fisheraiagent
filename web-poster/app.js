@@ -99,7 +99,19 @@
       generateImage: 'Generate poster',
       drawing: 'Drawing the poster…',
       posterTitle: 'Poster',
-      posterGaps: 'Missing inputs (the poster still renders): ',
+      posterGaps: 'Good to know (the poster is still made): ',
+      noteNoLogo: 'no logo added yet',
+      noteNoPhotos: 'no product photos added yet',
+      noteTooMany: '{zone}: only some fit this template, the rest were left out',
+      noteTooLong: '{zone}: shortened to fit',
+      noteCut: '{zone}: trimmed to fit',
+      zoneHeadline: 'Headline',
+      zoneSub: 'Subheading',
+      zonePoints: 'Selling points',
+      zoneBody: 'Body text',
+      zoneCta: 'Call to action',
+      zoneOther: 'Text',
+      posterNotKept: 'This poster version could not be kept in this browser. It will be gone after you reload.',
       posterCheck: 'May not match: ',
       checkExtra: 'extra',
       checkMissing: 'missing',
@@ -252,7 +264,19 @@
       generateImage: '生圖',
       drawing: '海報產生中……',
       posterTitle: '海報',
-      posterGaps: '缺少的素材（海報仍會產生）：',
+      posterGaps: '提醒（海報仍會產生）：',
+      noteNoLogo: '尚未加入標誌',
+      noteNoPhotos: '尚未加入產品照片',
+      noteTooMany: '{zone}：此版型放不下全部，多的已略過',
+      noteTooLong: '{zone}：已縮短以符合版型',
+      noteCut: '{zone}：已裁短以符合版型',
+      zoneHeadline: '標題',
+      zoneSub: '副標',
+      zonePoints: '賣點',
+      zoneBody: '內文',
+      zoneCta: '行動呼籲',
+      zoneOther: '文字',
+      posterNotKept: '這個海報版本無法保存在此瀏覽器，重新整理後會消失。',
       posterCheck: '可能與產品不符：',
       checkExtra: '多出',
       checkMissing: '缺少',
@@ -971,6 +995,9 @@
     if (idb) {
       writeChain = writeChain.then(() => idbTx(idb, 'readwrite', (os) => os.delete(IDB_KEY))).catch(storageFailed);
     }
+    if (idb) {
+      posterChain = posterChain.then(() => idbTx(idb, 'readwrite', (os) => os.delete(IDB_POSTER_KEY))).then(() => markPosterSaved(0)).catch(storageFailed);
+    }
     for (const id of PROVIDER_IDS) localStorage.removeItem(lsKey(id));
     logo = null;
     photos = [];
@@ -1159,8 +1186,7 @@
       renderQuestions();
       resultBox.hidden = false;
     }
-    imageVersions = loadImageVersions();
-    adopted = loadAdopted();
+    await loadImageVersions();
     renderFinal();
     form.dataset.ready = 'true';
     submitBtn.disabled = false;
@@ -1710,26 +1736,70 @@
     (v.comment === null || typeof v.comment === 'string') &&
     (v.parent === null || Number.isInteger(v.parent));
 
-  function loadImageVersions() {
+  // Reads the saved poster versions from IndexedDB. Versions an older page
+  // kept in localStorage move into IndexedDB once; the old keys go only after
+  // the new copy is committed.
+  async function loadImageVersions() {
+    let record = null;
+    try {
+      if (idb) record = await idbTx(idb, 'readonly', (os) => os.get(IDB_POSTER_KEY));
+    } catch {
+      record = null;
+    }
+    if (record && Array.isArray(record.versions)) {
+      imageVersions = record.versions.filter(isImageVersion);
+      const n = Number.isInteger(record.adopted) ? record.adopted : -1;
+      adopted = n >= 0 && n < imageVersions.length ? n : -1;
+      markPosterSaved(imageVersions.length);
+      return;
+    }
+    let legacy = [];
     try {
       const raw = JSON.parse(localStorage.getItem(LS_IVERSIONS) || '[]');
-      return Array.isArray(raw) ? raw.filter(isImageVersion) : [];
+      legacy = Array.isArray(raw) ? raw.filter(isImageVersion) : [];
     } catch {
-      return [];
+      legacy = [];
     }
-  }
-
-  function loadAdopted() {
+    imageVersions = legacy;
     const n = Number.parseInt(localStorage.getItem(LS_ADOPTED) || '', 10);
-    return n >= 1 && n <= imageVersions.length ? n - 1 : -1;
+    adopted = n >= 1 && n <= imageVersions.length ? n - 1 : -1;
+    if (legacy.length > 0) {
+      try {
+        await saveImageVersions();
+        localStorage.removeItem(LS_IVERSIONS);
+        localStorage.removeItem(LS_ADOPTED);
+      } catch {
+        // The versions stay in localStorage and the member was told.
+      }
+    } else {
+      markPosterSaved(0);
+    }
   }
 
+  // Poster versions carry the PNG and the raw picture (1 to 2 MB each), far
+  // beyond the localStorage quota, so they live in IndexedDB next to the
+  // brand profile, under their own key. Writes are queued; the page marks
+  // data-poster-saved on <html> with the count the storage holds, once the
+  // transaction has committed (tests wait on it).
+  const IDB_POSTER_KEY = 'posterVersions';
+  const markPosterSaved = (n, adoptedNow = adopted) => {
+    document.documentElement.dataset.posterSaved = String(n);
+    document.documentElement.dataset.posterAdopted = String(adoptedNow + 1);
+  };
+  let posterChain = Promise.resolve();
   const saveImageVersions = () => {
-    try {
-      localStorage.setItem(LS_IVERSIONS, JSON.stringify(imageVersions));
-    } catch {
-      // Quota exceeded: the versions still work for this session.
-    }
+    const record = structuredClone({ versions: imageVersions, adopted });
+    const run = posterChain.then(async () => {
+      if (!idb) throw new Error('no storage');
+      await idbTx(idb, 'readwrite', (os) => os.put(record, IDB_POSTER_KEY));
+      markPosterSaved(record.versions.length, record.adopted);
+    });
+    posterChain = run.catch(() => {});
+    run.catch(() => {
+      $('assets-state').textContent = t('storeFailed');
+      showStatus(t('posterNotKept'), { error: true });
+    });
+    return run;
   };
 
   // The API wants the previous version whole on a revision.
@@ -1781,6 +1851,23 @@
     return parts.length ? t('posterCheck') + parts.join(', ') : '';
   }
 
+  // The page and the service speak in codes (`too_many:points`); a member
+  // reads plain words. Unknown codes are left out rather than shown raw.
+  const ZONE_KEYS = { headline: 'zoneHeadline', sub: 'zoneSub', points: 'zonePoints', body: 'zoneBody', cta: 'zoneCta' };
+  function plainNotes(gaps, flags) {
+    const out = [];
+    for (const g of Array.isArray(gaps) ? gaps : []) {
+      if (g === 'logo') out.push(t('noteNoLogo'));
+      else if (g === 'photos') out.push(t('noteNoPhotos'));
+    }
+    for (const f of Array.isArray(flags) ? flags : []) {
+      const [kind, zone] = String(f).split(':');
+      const key = { too_many: 'noteTooMany', too_long: 'noteTooLong', cut: 'noteCut' }[kind];
+      if (key) out.push(fmt(key, { zone: t(ZONE_KEYS[zone] ?? 'zoneOther') }));
+    }
+    return out;
+  }
+
   function showImageVersion(i) {
     iselected = i;
     renderIVersions();
@@ -1791,10 +1878,10 @@
     posterImg.src = posterUrl;
     posterImg.alt = draftAsMarkdown(v.copy);
     $('poster-version').textContent = `v${i + 1} · ${v.format}`;
-    const notes = [...(Array.isArray(v.gaps) ? v.gaps : []), ...(Array.isArray(v.flags) ? v.flags : [])];
+    const notes = plainNotes(v.gaps, v.flags);
     if (notes.length) {
       posterGaps.hidden = false;
-      posterGaps.textContent = t('posterGaps') + notes.join(', ');
+      posterGaps.textContent = t('posterGaps') + notes.join('; ');
     } else {
       posterGaps.hidden = true;
     }
@@ -1855,9 +1942,10 @@
       ...(result.check ? { check: result.check } : {}),
     });
     iselected = imageVersions.length - 1;
-    saveImageVersions();
+    const saved = saveImageVersions();
     showImageVersion(iselected);
     posterBox.scrollIntoView({ block: 'nearest' });
+    return saved;
   }
 
   const setImageBusy = (on) => {
@@ -2036,7 +2124,7 @@
   adoptBtn.addEventListener('click', () => {
     if (iselected < 0) return;
     adopted = iselected;
-    localStorage.setItem(LS_ADOPTED, String(adopted + 1));
+    void saveImageVersions().catch(() => {});
     renderIVersions();
     const v = imageVersions[adopted];
     const a = document.createElement('a');
