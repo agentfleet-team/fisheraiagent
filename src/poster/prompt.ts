@@ -130,3 +130,48 @@ export function buildModelTextPrompt(request: ImageJobRequest): string {
     'Style: minimal flat-design marketing poster, the product featured prominently.',
   ].join('\n');
 }
+
+// --- picture revision prompts (stage 2b) -----------------------------------
+// A picture revision sends the previous picture to the provider's edit route
+// with the member's comment. Copy, logo and layout are reused unchanged and
+// code recomposes on the new picture, so the prompt asks to keep the
+// composition: in compose mode the picture stays text-free; in model mode
+// the same copy text must come out rendered again.
+
+export function buildPictureRevisePrompt(request: ImageJobRequest & { comment: string }): string {
+  return [
+    'Edit the attached poster background picture as the comment asks.',
+    'Keep the same composition and product; leave the lower third visually calm and keep the top-left corner clean.',
+    'Absolutely NO text, letters, numbers, logos or watermarks anywhere in the image.',
+    'The picture belongs to this brand and approved poster copy (context only — do not render it):',
+    ...copyBlock(request.copy),
+    '<brief>',
+    (request.brief ?? '') === '' ? '(none given)' : (request.brief ?? ''),
+    '</brief>',
+    '<brand_text>',
+    request.brand_text === '' ? '(none given)' : request.brand_text,
+    '</brand_text>',
+    '<comment>',
+    request.comment,
+    '</comment>',
+    'Style: minimal flat-design marketing poster, the product featured prominently.',
+  ].join('\n');
+}
+
+export function buildModelTextRevisePrompt(request: ImageJobRequest & { comment: string }): string {
+  return [
+    'Edit the attached marketing poster as the comment asks. Keep EXACTLY this text rendered, glyph-correct and legible:',
+    ...copyBlock(request.copy),
+    'Draw only the text and the picture. Keep the top-left corner clean; attached photos are the product to feature.',
+    '<brief>',
+    (request.brief ?? '') === '' ? '(none given)' : (request.brief ?? ''),
+    '</brief>',
+    '<brand_text>',
+    request.brand_text === '' ? '(none given)' : request.brand_text,
+    '</brand_text>',
+    '<comment>',
+    request.comment,
+    '</comment>',
+    'Style: minimal flat-design marketing poster, the product featured prominently.',
+  ].join('\n');
+}

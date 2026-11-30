@@ -12,6 +12,7 @@ import {
   sniffMime,
   type Provider,
 } from '../src/poster/contract.js';
+import { DEFAULT_FORMAT_ID, FORMATS } from '../src/poster/formats.js';
 import { createImageModel } from '../src/poster/imagemodels.js';
 import { createPosterService } from '../src/poster/service.js';
 import { fakeImageProviderFetch, type FakeImageCall } from './fakes-poster.js';
@@ -44,8 +45,11 @@ test('leak check negative control: assertNoLeak fails on a seeded key', () => {
   assertNoLeak('clean haystack', [KEYS.openai], 'clean');
 });
 
-// A picture tall enough that the layout scale is exactly 1: the logo box is
-// then (36,36,120) and a 120px logo lands unscaled — pixel equality is real.
+const FMT = FORMATS[DEFAULT_FORMAT_ID];
+
+// A picture the cover crop can fill the canvas from, and a logo exactly the
+// format's logo box side: at s = 1 the logo lands unscaled — pixel equality
+// is real.
 const BIG_PICTURE = Buffer.from(
   new Resvg(
     '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1264"><rect width="800" height="1264" fill="#204060"/></svg>',
@@ -55,9 +59,9 @@ const BIG_PICTURE = Buffer.from(
 );
 const BIG_LOGO = Buffer.from(
   new Resvg(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">' +
-      '<rect x="12" y="12" width="96" height="96" fill="#ee886f"/>' +
-      '<rect x="48" y="48" width="24" height="24" fill="#0b1d35"/></svg>',
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${FMT.logo.side}" height="${FMT.logo.side}">` +
+      `<rect x="${FMT.logo.side * 0.1}" y="${FMT.logo.side * 0.1}" width="${FMT.logo.side * 0.8}" height="${FMT.logo.side * 0.8}" fill="#ee886f"/>` +
+      `<rect x="${FMT.logo.side * 0.4}" y="${FMT.logo.side * 0.4}" width="${FMT.logo.side * 0.2}" height="${FMT.logo.side * 0.2}" fill="#0b1d35"/></svg>`,
   )
     .render()
     .asPng(),
@@ -111,10 +115,11 @@ test('compose: the placed logo is pixel-identical to the upload (s = 1)', () => 
     copy: TEST_DRAFT,
     logo: { data: BIG_LOGO, mime_type: 'image/png' },
     text_mode: 'compose',
+    format: FMT,
   });
   const out = decodeRaster(poster.png, 'image/png');
   const want = decodeRaster(BIG_LOGO, 'image/png');
-  const box = { x: 36, y: 36, side: 120 };
+  const box = FMT.logo;
   for (let y = 0; y < box.side; y++) {
     for (let x = 0; x < box.side; x++) {
       const li = (y * box.side + x) * 4;
@@ -140,6 +145,7 @@ test('compose: no frame, border or box around the logo', () => {
     copy: TEST_DRAFT,
     logo: { data: TEST_LOGO, mime_type: 'image/png' },
     text_mode: 'compose',
+    format: FMT,
   });
   assert.ok(!svg.includes('stroke'), svg);
   assert.ok(svg.includes('preserveAspectRatio="xMidYMid meet"'));
@@ -151,6 +157,7 @@ test('compose: the bundled fonts draw real CJK glyphs', () => {
     copy: TEST_DRAFT,
     logo: undefined,
     text_mode: 'compose',
+    format: FMT,
   });
   const out = decodeRaster(poster.png, 'image/png');
   // Text is drawn near-white (#f5efe3) on the navy picture: count light
@@ -173,6 +180,7 @@ test('compose: text_mode model draws no text layer; a missing logo is just absen
     copy: TEST_DRAFT,
     logo: { data: TEST_LOGO, mime_type: 'image/png' },
     text_mode: 'model',
+    format: FMT,
   });
   assert.ok(!modelSvg.includes('<text'));
   // Compose mode without a logo still renders.
@@ -180,9 +188,10 @@ test('compose: text_mode model draws no text layer; a missing logo is just absen
     picture: { data: TEST_PICTURE, mime_type: 'image/png' },
     copy: TEST_DRAFT,
     text_mode: 'compose',
+    format: FMT,
   });
   assert.ok(poster.png.length > 0);
-  assert.deepEqual(imageDims(poster.png), { width: 200, height: 300 });
+  assert.deepEqual(imageDims(poster.png), FMT.canvas);
 });
 
 test('compose: unreadable picture bytes are compose_failed', () => {
@@ -192,6 +201,7 @@ test('compose: unreadable picture bytes are compose_failed', () => {
         picture: { data: Buffer.from('not an image'), mime_type: 'image/png' },
         copy: TEST_DRAFT,
         text_mode: 'compose',
+        format: FMT,
       }),
     { code: 'compose_failed' },
   );
@@ -494,8 +504,8 @@ test('image job: text_mode model sends no logo to the model; code still places i
     assert.ok(!/logo/i.test(wire.prompt), 'prompt has a logo instruction');
     const png = Buffer.from(job.result.png, 'base64');
     const picture = { data: TEST_PICTURE, mime_type: 'image/png' as const };
-    const withLogo = renderPoster({ picture, copy: TEST_DRAFT, logo: { data: TEST_LOGO, mime_type: 'image/png' }, text_mode: 'model' });
-    const without = renderPoster({ picture, copy: TEST_DRAFT, text_mode: 'model' });
+    const withLogo = renderPoster({ picture, copy: TEST_DRAFT, logo: { data: TEST_LOGO, mime_type: 'image/png' }, text_mode: 'model', format: FMT });
+    const without = renderPoster({ picture, copy: TEST_DRAFT, text_mode: 'model', format: FMT });
     assert.ok(withLogo.png.equals(png), 'composed PNG lacks the placed logo');
     assert.ok(!without.png.equals(png));
   } finally {

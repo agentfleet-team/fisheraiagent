@@ -66,3 +66,12 @@ h1 { font-size: clamp(1.8rem, 5vw, 2.6rem); margin: 0 0 8px; }
 #poster-img { display: block; max-width: 100%; border-radius: 8px; }
 #poster .form-row { margin-top: 16px; }
 #poster .form-row button { margin-left: auto; }
+#iversions { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 16px; }
+.poster-revise { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--navy-line); }
+.poster-revise h3 { margin: 18px 0 4px; font-size: 1rem; }
+.poster-revise .hint { margin: 0 0 8px; }
+.edit-grid { display: grid; grid-template-columns: 10rem 1fr; gap: 6px 12px; align-items: start; }
+.edit-grid label { padding-top: 8px; color: var(--ink-2); font-size: 0.9rem; }
+.edit-grid input, .edit-grid textarea, .edit-grid select { width: 100%; resize: vertical; }
+@media (max-width: 560px) { .edit-grid { grid-template-columns: 1fr; } }
+#pic-comment { width: 100%; resize: vertical; }

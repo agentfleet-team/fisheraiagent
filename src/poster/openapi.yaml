@@ -3,10 +3,15 @@ info:
   title: fisheraiagent poster
   version: 0.1.0
   description: |
-    Stage 2a of the poster tool: a brief and a brand text in, one structured
+    Stage 2b of the poster tool: a brief and a brand text in, one structured
     copy draft out; a revision request adds the previous version and a
     comment and produces the next version; an image job takes the approved
-    copy plus optional logo and product photos and returns a poster PNG.
+    copy plus optional logo and product photos and returns a poster PNG on
+    the picked format canvas. A poster revision sends the previous version
+    in the job body: `previous` alone recomposes (text or layout change,
+    zero model calls, no key needed, the picture bytes stay identical);
+    `previous` + `comment` sends the previous picture to the provider's
+    edit route. Adopting a version is browser-side — a download, no call.
     Sign-in is a Google session cookie (`af_session`) for an invited e-mail
     address. Every input of a job is explicit. The service stores neither
     the brand text, the assets nor the API key: they live only in the
@@ -105,12 +110,18 @@ paths:
         The picture node draws the poster art with the image model
         (Gemini `interactions` — `image/jpeg` output only, OpenAI or xAI
         `images/generations` or `images/edits` when reference images are
-        present); the compose node renders the PNG with resvg: the logo
-        top-left with its alpha and no frame, the approved copy over the
-        lower part in `text_mode` `compose` (default); in `text_mode`
-        `model` the copy goes into the image prompt instead and no text is
-        composited. A missing logo or photos never blocks the job — the
-        result lists the gaps.
+        present); the compose node renders the PNG on the format canvas
+        with resvg: the logo top-left with its alpha and no frame, the
+        approved copy over the lower part in `text_mode` `compose`
+        (default); in `text_mode` `model` the copy goes into the image
+        prompt instead and no text is composited. A missing logo or photos
+        never blocks the job — the result lists the gaps.
+        Stage 2b revisions: `previous` alone recomposes with zero model
+        calls (the member changed copy or format; no key header is needed);
+        `previous` + `comment` puts the previous picture first on the
+        provider's edit route. `comment` without `previous`, a `text_mode`
+        that differs from the previous version's, or a changed copy on a
+        `model`-mode recompose are `invalid_request`.
       parameters:
         - { name: x-gemini-key, in: header, required: false, description: 'Required when provider is gemini; refused for any other provider.', schema: { type: string } }
         - { name: x-openai-key, in: header, required: false, description: 'Required when provider is openai; refused for any other provider.', schema: { type: string } }
@@ -151,8 +162,8 @@ components:
       enum: [gemini, openai, xai]
     Stage:
       type: string
-      description: The page stage. `copy` once a draft exists, `approved` once the member picks a final version (a browser-side event), `image` once a poster exists.
-      enum: [empty, copy, approved, image]
+      description: The page stage. `copy` once a draft exists, `approved` once the member picks a final copy version (a browser-side event), `image` once a poster exists, `adopted` once the member marks a poster version as final (a browser-side event).
+      enum: [empty, copy, approved, image, adopted]
     TextMode:
       type: string
       description: Who draws the poster text. `compose` (default) — code places the approved copy; `model` — the copy goes into the image prompt and the model draws it.
@@ -164,6 +175,23 @@ components:
       properties:
         mime_type: { type: string, enum: [image/png, image/jpeg, image/webp] }
         data: { type: string, format: byte, description: 'Base64 of the image bytes. The decoded bytes must match mime_type by magic number. Decoded caps: 1 MB for the logo, 4 MB per photo, at most 6 photos.' }
+    ImageVersion:
+      type: object
+      additionalProperties: false
+      required: [picture, copy, approved_hash, format, layout, text_mode, comment, parent]
+      description: |
+        One poster version as the page holds it. `picture` is the raw
+        picture the image model returned — the compose input — so a
+        recompose or an edit call can reuse it byte for byte.
+      properties:
+        picture: { $ref: '#/components/schemas/ImageAsset' }
+        copy: { $ref: '#/components/schemas/CopyDraft' }
+        approved_hash: { type: string, pattern: '^[0-9a-f]{64}$' }
+        format: { type: string, description: 'A format id from formats/poster.json.' }
+        layout: { type: string, description: 'The layout variant name inside the format record.' }
+        text_mode: { $ref: '#/components/schemas/TextMode' }
+        comment: { type: string, nullable: true, maxLength: 1000, description: 'The picture comment that produced this version; null on the first.' }
+        parent: { type: integer, nullable: true, description: 'The 1-based index of the version it was based on; null on the first.' }
     ImageJobRequest:
       type: object
       additionalProperties: false
@@ -175,14 +203,20 @@ components:
         brand_text: { type: string, maxLength: 50000 }
         provider: { $ref: '#/components/schemas/Provider' }
         text_mode: { $ref: '#/components/schemas/TextMode' }
+        format: { type: string, description: 'A format id from formats/poster.json (the page reads the list from /v1/config). A revision inherits the previous version’s format when absent.' }
         logo: { $ref: '#/components/schemas/ImageAsset' }
         photos: { type: array, maxItems: 6, items: { $ref: '#/components/schemas/ImageAsset' } }
+        previous: { $ref: '#/components/schemas/ImageVersion' }
+        comment: { type: string, minLength: 1, maxLength: 1000, description: 'A picture revision comment; requires previous.' }
     ImageJobResult:
       type: object
-      required: [mime_type, png, width, height, gaps]
+      required: [mime_type, png, picture, format, layout, width, height, gaps]
       properties:
         mime_type: { type: string, enum: [image/png] }
         png: { type: string, format: byte, description: 'Base64 of the composed poster PNG.' }
+        picture: { $ref: '#/components/schemas/ImageAsset', description: 'The raw picture the compose node drew on — the page keeps it in the version record for the next revision.' }
+        format: { type: string, description: 'The format id the poster was rendered on.' }
+        layout: { type: string, description: 'The layout variant inside the format record.' }
         width: { type: integer }
         height: { type: integer }
         gaps: { type: array, items: { type: string, enum: [logo, photos] }, description: 'Inputs the job ran without.' }
@@ -246,6 +280,18 @@ components:
       properties:
         stages: { type: array, items: { $ref: '#/components/schemas/Stage' } }
         text_modes: { type: array, items: { $ref: '#/components/schemas/TextMode' } }
+        formats:
+          type: array
+          description: The poster formats from formats/poster.json — canvas size, label and layout id. The page picks one per image job.
+          items:
+            type: object
+            required: [id, label, layout, width, height]
+            properties:
+              id: { type: string }
+              label: { type: string }
+              layout: { type: string }
+              width: { type: integer }
+              height: { type: integer }
         providers:
           type: array
           items:

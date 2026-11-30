@@ -1,0 +1,27 @@
+{
+  "default": "ig-4x5",
+  "formats": {
+    "ig-4x5": {
+      "label": "Instagram post (4:5)",
+      "layout": "lower-third",
+      "canvas": { "width": 1080, "height": 1350 },
+      "logo": { "x": 38, "y": 38, "side": 128 },
+      "margin": 68,
+      "bottom": 60,
+      "text_zone": 0.46,
+      "sizes": { "headline": 68, "sub": 34, "body": 28, "cta": 32 },
+      "gaps": { "sub": 21, "points_first": 19, "points": 6, "body": 19, "cta": 23 }
+    },
+    "story-9x16": {
+      "label": "Story (9:16)",
+      "layout": "lower-third",
+      "canvas": { "width": 1080, "height": 1920 },
+      "logo": { "x": 50, "y": 50, "side": 150 },
+      "margin": 80,
+      "bottom": 90,
+      "text_zone": 0.42,
+      "sizes": { "headline": 88, "sub": 44, "body": 36, "cta": 40 },
+      "gaps": { "sub": 28, "points_first": 26, "points": 9, "body": 26, "cta": 32 }
+    }
+  }
+}
