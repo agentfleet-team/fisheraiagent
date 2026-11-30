@@ -1,0 +1,15 @@
+diff --git a/changes/unreleased/blank.md b/changes/unreleased/blank.md
+new file mode 100644
+index 0000000..139597f
+--- /dev/null
++++ b/changes/unreleased/blank.md
+@@ -0,0 +1,2 @@
++
++
+diff --git a/src/service.ts b/src/service.ts
+index ad1d380..25dfdc4 100644
+--- a/src/service.ts
++++ b/src/service.ts
+@@ -1 +1 @@
+-export const x = 1;
++export const x = 2;

@@ -372,7 +372,7 @@ GEMINI_API_KEY=<your Gemini API key> npm start -- https://youtu.be/hWe-j78vNpc
 
 Error codes (stderr, non-zero exit): `invalid_url`, `video_unavailable`, `missing_key`, `key_rejected`, `quota_exceeded`, `upstream_timeout`, `upstream_rejected`, `upstream_media_error`, `model_not_found`, `bad_model_output`.
 
-Develop: `npm test` runs the offline unit tests (no key, no network). `npm run test:web` runs the browser test (`npx playwright-core install chromium` once first). `.github/workflows/ci.yml` runs both on every push. A pull request that changes shipped code (`src/`, `web/`, `apps/`, `Dockerfile`, `openapi.yaml`) must add a CHANGELOG `[Unreleased]` entry, unless it carries the `no-changelog` label; the `changelog` CI job enforces it.
+Develop: `npm test` runs the offline unit tests (no key, no network). `npm run test:web` runs the browser test (`npx playwright-core install chromium` once first). `.github/workflows/ci.yml` runs both on every push. A pull request that changes shipped code (`src/`, `web/`, `apps/`, `Dockerfile`, `openapi.yaml`) must add a changelog fragment, a new file `changes/unreleased/<pr-number>.md` (see [changes/README.md](changes/README.md)), unless it carries the `no-changelog` label; the `changelog` CI job enforces it. Fragments, not CHANGELOG.md, keep parallel PRs from conflicting.
 
 ## How the YouTube transcript tool works
 
@@ -429,7 +429,7 @@ Releases are semantic-version git tags on `main` (`vMAJOR.MINOR.PATCH`); user-vi
 
 The hosted AgentFleet service deploys through two owner steps, run by the owner on the host in this order. `fisheraiagent-aws` builds and pushes the image; `faiservice` rolls it out. `<sha>` is a full commit sha on `main`.
 
-1. Open a changelog PR: move the `Unreleased` entries under `## [X.Y.Z] - YYYY-MM-DD`, check that every user-visible commit since the last tag has a line, and merge it to `main`.
+1. Open a changelog PR: run `node scripts/release-changelog.mjs --version X.Y.Z --dry-run` to preview, then without `--dry-run` to fold the `changes/unreleased/` fragments into `## [X.Y.Z] - YYYY-MM-DD` and delete them. Check that every user-visible commit since the last tag has a line, and merge it to `main`.
 2. On `main`: `npm ci && npm run build && npm test && npm run test:web && npm run typecheck` all green.
 3. Live check of the sha: `ownerrun fisheraiagent-aws <sha>`, then `ownerrun faiservice <sha>`. Run the live acceptance gate (the 9-run D2 oracle) against the service.
 4. Tag the accepted commit: `git tag -a vX.Y.Z -m "vX.Y.Z" <sha>` and `git push origin vX.Y.Z`.
