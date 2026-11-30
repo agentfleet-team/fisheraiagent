@@ -1,6 +1,6 @@
 // Browser test for the poster page (agentfleet-team/fisheraiagent#141, #142,
-// #151): a real Chromium against the poster service with a fake OIDC provider
-// and fake provider APIs. No network, no real key.
+// #151, #157): a real Chromium against the poster service with a fake OIDC
+// provider and fake provider APIs. No network, no real key.
 // Run: npm run test:web (requires `npx playwright-core install chromium` once).
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -15,7 +15,7 @@ import { createCopyModel } from '../../src/poster/models.js';
 import { createPosterService } from '../../src/poster/service.js';
 import { fakeImageProviderFetch, fakeProviderFetch, type FakeCall } from '../fakes-poster.js';
 import { FakeOidcProvider, freePort } from '../fakes.js';
-import { TEST_PICTURE_B64 } from '../poster-image-helpers.js';
+import { TEST_PICTURE, TEST_PICTURE_B64 } from '../poster-image-helpers.js';
 
 const GOOD = readFileSync(new URL('../fixtures/poster/draft-good.json', import.meta.url), 'utf8');
 const BRAND = readFileSync(new URL('../fixtures/poster/brand.txt', import.meta.url), 'utf8');
@@ -134,6 +134,52 @@ test('a job without the chosen provider key opens Settings and sends nothing', a
   await page.click('#submit-btn');
   await page.waitForSelector('#settings-drawer:not([hidden])');
   assert.equal(calls.length, before);
+  await context.close();
+});
+
+test('the drawer edits the brand profile; jobs carry it and a photo links to its product', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+
+  await page.click('#settings-btn');
+  await page.fill('#brand-input', BRAND);
+  await page.fill('#key-openai', KEY);
+  await page.click('#product-add');
+  const product = page.locator('#products-list .profile-item').first();
+  await product.locator('input').fill('招牌麻辣鍋');
+  await product.locator('textarea').fill('牛油\n花椒');
+  await page.click('#audience-add');
+  const segment = page.locator('#audience-list .profile-item').first();
+  await segment.locator('input').nth(0).fill('上班族');
+  await segment.locator('input').nth(1).fill('快速方便');
+  await segment.locator('input').nth(2).fill('怕踩雷');
+  await page.click('#colour-add');
+  await page.setInputFiles('#photos-input', { name: 'dish.png', mimeType: 'image/png', buffer: TEST_PICTURE });
+  await page.waitForSelector('#photos-preview .photo-cell select');
+  await page.selectOption('#photos-preview .photo-cell select', '招牌麻辣鍋');
+  await page.click('#save-settings');
+  // The link lives on the stored photo.
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('poster.photos') ?? '[]'));
+  assert.equal(stored[0]?.product, '招牌麻辣鍋');
+  await page.click('#close-drawer');
+
+  await page.selectOption('#provider-select', 'openai');
+  setTexts(GOOD);
+  const jobRequest = page.waitForRequest((r) => r.url().includes('/v1/copy-jobs'));
+  await page.fill('#brief-input', 'Poster for the hotpot launch.');
+  await page.click('#submit-btn');
+  const body = (await jobRequest).postDataJSON();
+  assert.equal(body.brand_profile.story, BRAND.trim());
+  assert.deepEqual(body.brand_profile.products, [{ name: '招牌麻辣鍋', contents: ['牛油', '花椒'] }]);
+  assert.deepEqual(body.brand_profile.audience, [{ name: '上班族', cares: '快速方便', pain: '怕踩雷' }]);
+  assert.deepEqual(body.brand_profile.colours, ['#0b2d50']);
+  // A copy job carries no asset bytes; assets ride only on image jobs.
+  assert.ok(!('logo' in body.brand_profile) && !('photos' in body.brand_profile));
+  await page.waitForSelector('#result:not([hidden])');
   await context.close();
 });
 
