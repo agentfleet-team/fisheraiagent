@@ -24,6 +24,14 @@ export interface FakeProviderOptions {
   texts: string[];
   // A fixed HTTP status for every call, with an error body.
   failStatus?: number;
+  // The HTTP status the nth writer call (0-based) answers instead of a text,
+  // with an error body. Only the writer lane is counted; the judge, scorer
+  // and translation lanes always answer.
+  failWriterStatuses?: readonly (number | undefined)[];
+  // When set, the Gemini reply's promptTokenCount is derived from the real
+  // prompt length (~4 chars a token) instead of the fixed 100, so a test can
+  // compare prompt sizes across calls.
+  measureUsage?: boolean;
   calls: FakeCall[];
   // The S20 judge call (its own system prompt) is answered here, never from
   // `texts`. It gets the headlines and returns one desire per headline. The
@@ -255,15 +263,19 @@ export function fakeProviderFetch(options: FakeProviderOptions, model: string): 
       const desires = options.judge?.(headlines) ?? leadsOf(lastWriter);
       text = JSON.stringify({ judgments: headlines.map((_, i) => ({ index: i + 1, desire: desires[i] ?? 0 })) });
     } else {
-      text = options.texts[Math.min(n, options.texts.length - 1)] ?? '';
+      const i = n;
       n += 1;
+      const status = options.failWriterStatuses?.[i];
+      if (status !== undefined) return reply(status, { error: { message: `upstream detail dp7-${status}` } });
+      text = options.texts[Math.min(i, options.texts.length - 1)] ?? '';
       lastWriter = text;
     }
     if (options.provider === 'gemini') {
       // Token counts the real reply carries in usageMetadata; the fixed numbers let a test read them back.
+      const promptTokens = options.measureUsage === true ? Math.ceil((systemOf(options.provider, body).length + userOf(options.provider, body).length) / 4) : 100;
       return reply(200, {
         candidates: [{ content: { role: 'model', parts: [{ text }] }, finishReason: 'STOP' }],
-        usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 40, thoughtsTokenCount: 25, totalTokenCount: 165 },
+        usageMetadata: { promptTokenCount: promptTokens, candidatesTokenCount: 40, thoughtsTokenCount: 25, totalTokenCount: promptTokens + 65 },
       });
     }
     return reply(200, {

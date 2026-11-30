@@ -22,6 +22,8 @@ export interface PosterLogFields {
   reason?: string;
   node?: PosterNode;
   attempt?: number;
+  // The retry number of a call that timed out (a number only, from 1).
+  retry?: number;
   // The purpose and the frame + driver list of a finished job. Internal ids
   // only — member text never enters a field.
   purpose?: string;
@@ -54,6 +56,7 @@ export function logLine(sink: PosterLogSink, event: PosterLogEvent, fields: Post
   if (fields.port !== undefined) safe.port = fields.port;
   if (fields.node !== undefined && /^(validate|draft|revise|check|judge|score|localize|picture|compose)$/.test(fields.node)) safe.node = fields.node;
   if (fields.attempt !== undefined && Number.isInteger(fields.attempt) && fields.attempt >= 0) safe.attempt = fields.attempt;
+  if (fields.retry !== undefined && Number.isInteger(fields.retry) && fields.retry >= 1 && fields.retry <= 9) safe.retry = fields.retry;
   if (fields.purpose !== undefined && /^(conversion|social|brand)$/.test(fields.purpose)) safe.purpose = fields.purpose;
   if (fields.frames !== undefined && /^[a-z0-9_|,.:-]{1,160}$/.test(fields.frames)) safe.frames = fields.frames;
   if (fields.mismatches !== undefined && Number.isInteger(fields.mismatches) && fields.mismatches >= 0) safe.mismatches = fields.mismatches;
