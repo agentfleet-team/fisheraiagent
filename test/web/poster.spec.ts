@@ -19,8 +19,20 @@ import { fakeImageProviderFetch, fakeProviderFetch, fakeVisionProviderFetch, typ
 import { FakeOidcProvider, freePort } from '../fakes.js';
 import { TEST_PICTURE, TEST_PICTURE_B64 } from '../poster-image-helpers.js';
 
-const GOOD = readFileSync(new URL('../fixtures/poster/draft-good.json', import.meta.url), 'utf8');
 const BRAND = readFileSync(new URL('../fixtures/poster/brand.txt', import.meta.url), 'utf8');
+// The fake model's reply must hold for the brief and the brand each case
+// submits. Most cases send a brief without "350 ml stoneware", so the one
+// REQUEST quote of the shared draft becomes a BRAND quote the brand text holds.
+const GOOD = (() => {
+  const draft = JSON.parse(readFileSync(new URL('../fixtures/poster/draft-good.json', import.meta.url), 'utf8'));
+  for (const v of draft.versions) {
+    for (const p of v.selling_points) {
+      if (p.source === 'REQUEST') Object.assign(p, { feature: '350 ml', source: 'BRAND', quote: 'Our mugs hold 350 ml' });
+    }
+  }
+  assert.ok(BRAND.includes('Our mugs hold 350 ml'));
+  return JSON.stringify(draft);
+})();
 const KEY = 'WEB-POSTER-KEY-OPENAI-q1w2';
 const MODELS = { gemini: 'gem-model', openai: 'oai-model', xai: 'xai-model' } as const;
 const SHOTS = fileURLToPath(new URL('./out/', import.meta.url));
@@ -468,7 +480,8 @@ test('revisions: brief -> literal + model revisions -> approve v4 byte for byte;
   assert.match((await card5.locator('.v-label').textContent()) ?? '', /a quicker ask/);
 
   // v4 = v1's draft with only the headline changed; byte-identical elsewhere.
-  const { angle, feeling, life_forces, considered, headline_leads, ...v1Draft } = JSON.parse(GOOD).versions[0];
+  const { angle, feeling, life_forces, considered, headline_leads, hook, formula, selling_points, ...v1Rest } = JSON.parse(GOOD).versions[0];
+  const v1Draft = { ...v1Rest, selling_points: selling_points.map((p: { feature: string; benefit: string }) => `${p.feature}: ${p.benefit}`) };
   const v4: Draft = { ...v1Draft, headline: 'Autumn mugs, thrown slowly' };
   const expected = md(v4);
 

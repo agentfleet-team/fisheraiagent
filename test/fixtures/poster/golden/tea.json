@@ -3,12 +3,45 @@
   "brand_text": "Tidewater Tea is a small tea shop. We blend smoked black tea with orange peel and pack it in a reusable tin. Each tin holds 12 tea bags. The tin keeps the tea fresh and is made to be refilled.",
   "purpose": "conversion",
   "model_output": {
-    "purpose": { "value": "conversion", "given": true },
-    "audience": { "value": "people who like a warm cup on a cold evening", "given": false },
-    "platform": { "value": "a counter card in the shop", "given": false },
+    "purpose": {
+      "value": "conversion",
+      "given": true
+    },
+    "audience": {
+      "value": "people who like a warm cup on a cold evening",
+      "given": false
+    },
+    "platform": {
+      "value": "a counter card in the shop",
+      "given": false
+    },
+    "brief": {
+      "proposition": {
+        "value": "A warm cup for the cold months.",
+        "given": false
+      },
+      "offer": {
+        "value": "",
+        "given": false
+      },
+      "period": {
+        "value": "",
+        "given": false
+      },
+      "proof": {
+        "items": [],
+        "given": false
+      }
+    },
     "questions": [
-      { "field": "audience", "text": "Who is this poster for?" },
-      { "field": "platform", "text": "Where will this poster go?" }
+      {
+        "field": "audience",
+        "text": "Who is this poster for?"
+      },
+      {
+        "field": "platform",
+        "text": "Where will this poster go?"
+      }
     ],
     "versions": [
       {
@@ -16,48 +49,119 @@
         "sub": "Smoked black tea with orange peel, in a tin you can refill",
         "body": "Tidewater Tea blends smoked black tea with orange peel and packs it in a reusable tin. Each tin holds 12 tea bags, and the tin keeps the tea fresh.",
         "selling_points": [
-          "Smoked black tea with orange peel",
-          "12 tea bags in each tin",
-          "A reusable tin made to be refilled"
+          {
+            "feature": "smoked black tea with orange peel",
+            "benefit": "something you can count on",
+            "source": "BRAND",
+            "quote": "smoked black tea with orange peel"
+          },
+          {
+            "feature": "12 tea bags in each tin",
+            "benefit": "something you can count on",
+            "source": "REQUEST",
+            "quote": "12 tea bags in each tin"
+          },
+          {
+            "feature": "reusable tin",
+            "benefit": "less to throw away",
+            "source": "BRAND",
+            "quote": "pack it in a reusable tin"
+          }
         ],
         "cta": "Order your winter tin",
         "angle": "a cozy winter evening",
         "feeling": "comfort and quiet",
-        "life_forces": [5, 2],
-        "considered": [5, 2, 7],
-        "headline_leads": 5
+        "life_forces": [
+          5,
+          2
+        ],
+        "considered": [
+          5,
+          2,
+          7
+        ],
+        "headline_leads": 5,
+        "hook": "self-identification",
+        "formula": "4U"
       },
       {
         "headline": "The tin they will refill",
         "sub": "A small gift that keeps the tea fresh",
-        "body": "Give a tin of smoked black tea with orange peel. It holds 12 tea bags, keeps the tea fresh, and is made to be refilled.",
+        "body": "A tin of smoked black tea with orange peel. It holds 12 tea bags, keeps the tea fresh, and is made to be refilled.",
         "selling_points": [
-          "A reusable tin",
-          "Smoked black tea with orange peel",
-          "12 tea bags inside"
+          {
+            "feature": "a reusable tin",
+            "benefit": "something you can count on",
+            "source": "BRAND",
+            "quote": "a reusable tin"
+          },
+          {
+            "feature": "smoked black tea with orange peel",
+            "benefit": "something you can count on",
+            "source": "BRAND",
+            "quote": "smoked black tea with orange peel"
+          },
+          {
+            "feature": "12 tea bags",
+            "benefit": "enough for a few cups",
+            "source": "BRAND",
+            "quote": "Each tin holds 12 tea bags"
+          }
         ],
         "cta": "Give a winter tin",
         "angle": "a gift that keeps giving",
         "feeling": "care for someone close",
-        "life_forces": [7],
-        "considered": [7, 2, 5],
-        "headline_leads": 7
+        "life_forces": [
+          7
+        ],
+        "considered": [
+          7,
+          2,
+          5
+        ],
+        "headline_leads": 7,
+        "hook": "question",
+        "formula": "BAB"
       },
       {
         "headline": "Twelve evenings in one tin",
         "sub": "Smoked black tea, packed fresh",
         "body": "Each winter tin of Tidewater Tea holds 12 tea bags of smoked black tea with orange peel. The tin keeps the tea fresh and is made to be refilled.",
         "selling_points": [
-          "12 tea bags per tin",
-          "The tin keeps the tea fresh",
-          "Made to be refilled"
+          {
+            "feature": "12 tea bags",
+            "benefit": "enough for a few cups",
+            "source": "BRAND",
+            "quote": "Each tin holds 12 tea bags"
+          },
+          {
+            "feature": "The tin keeps the tea fresh",
+            "benefit": "something you can count on",
+            "source": "BRAND",
+            "quote": "The tin keeps the tea fresh"
+          },
+          {
+            "feature": "made to be refilled",
+            "benefit": "something you can count on",
+            "source": "BRAND",
+            "quote": "made to be refilled"
+          }
         ],
         "cta": "Pick up your tin",
         "angle": "the nightly tea ritual",
         "feeling": "a small pleasure every evening",
-        "life_forces": [1, 2],
-        "considered": [1, 2, 5],
-        "headline_leads": 1
+        "life_forces": [
+          1,
+          2
+        ],
+        "considered": [
+          1,
+          2,
+          5
+        ],
+        "headline_leads": 1,
+        "hook": "supplied-number",
+        "formula": "PAS"
       }
     ]
   }

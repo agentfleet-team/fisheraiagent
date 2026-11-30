@@ -11,7 +11,7 @@ import { PROVIDERS, type Provider } from '../src/poster/contract.js';
 import { createImageModel } from '../src/poster/imagemodels.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { createPosterService, NOT_INVITED_HTML } from '../src/poster/service.js';
-import { fakeImageProviderFetch, fakeProviderFetch, type FakeCall } from './fakes-poster.js';
+import { fakeImageProviderFetch, fakeProviderFetch, pointsOf, type FakeCall } from './fakes-poster.js';
 import { TEST_PICTURE_B64 } from './poster-image-helpers.js';
 import { cookiePair, FakeOidcProvider, freePort } from './fakes.js';
 
@@ -193,10 +193,12 @@ test('check: full-width digits in the source match the same number in the draft'
     headline: 'Holds 350 ml',
     sub: 'a small mug',
     body: 'Holds 350 ml.',
-    selling_points: ['a', 'b', 'c'],
+    selling_points: [{ feature: '３５０ ml', benefit: 'a small mug', source: 'BRAND', quote: '３５０ ml' }],
     cta: 'Order one',
     angle,
     feeling: 'calm',
+    hook: angle === 'angle one' ? 'question' : angle === 'angle two' ? 'ease' : 'curiosity',
+    formula: angle === 'angle one' ? '4U' : angle === 'angle two' ? 'BAB' : 'PAS',
     life_forces: [5],
     considered: [5, 2, 7],
     headline_leads: 5,
@@ -205,6 +207,12 @@ test('check: full-width digits in the source match the same number in the draft'
     purpose: { value: 'conversion', given: false },
     audience: { value: 'mug drinkers', given: false },
     platform: { value: 'a counter', given: false },
+    brief: {
+      proposition: { value: 'A small mug.', given: false },
+      offer: { value: '', given: false },
+      period: { value: '', given: false },
+      proof: { items: [], given: false },
+    },
     questions: [],
     versions: [version('angle one'), version('angle two'), version('angle three')],
   };
@@ -214,7 +222,8 @@ test('check: full-width digits in the source match the same number in the draft'
 // --- revision check: scoped patch merged onto the previous version -----------
 
 const GOOD_VERSION = JSON.parse(GOOD).versions[0];
-const { life_forces: _GOOD_LF, considered: _GC, headline_leads: _GH, angle: PREV_ANGLE, feeling: PREV_FEELING, ...PREVIOUS } = GOOD_VERSION;
+const { life_forces: _GOOD_LF, considered: _GC, headline_leads: _GH, hook: _GHK, formula: _GFM, selling_points: _GSP, angle: PREV_ANGLE, feeling: PREV_FEELING, ...PREVIOUS_REST } = GOOD_VERSION;
+const PREVIOUS = { ...PREVIOUS_REST, selling_points: pointsOf(GOOD_VERSION) };
 const PREV_ASSUMPTIONS = (() => {
   const o = JSON.parse(GOOD);
   return { purpose: o.purpose, audience: o.audience, platform: o.platform };
@@ -595,7 +604,8 @@ test('copy job: bad bodies are invalid_request', async () => {
 // --- revisions through the job API -------------------------------------------
 
 const PREV_VERSION = JSON.parse(GOOD).versions[0];
-const { life_forces: _PV_LF, considered: _PVC, headline_leads: _PVH, angle: PREV_ANGLE_JOB, feeling: PREV_FEELING_JOB, ...PREV_DRAFT } = PREV_VERSION;
+const { life_forces: _PV_LF, considered: _PVC, headline_leads: _PVH, hook: _PVHK, formula: _PVFM, selling_points: _PVSP, angle: PREV_ANGLE_JOB, feeling: PREV_FEELING_JOB, ...PREV_DRAFT_REST } = PREV_VERSION;
+const PREV_DRAFT = { ...PREV_DRAFT_REST, selling_points: pointsOf(PREV_VERSION) };
 const reviseBody = (over: Record<string, unknown> = {}) => ({
   brief: BRIEF,
   brand_text: BRAND,

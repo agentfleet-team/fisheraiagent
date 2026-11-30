@@ -1,60 +1,165 @@
 {
-  "purpose": { "value": "conversion", "given": false },
-  "audience": { "value": "people who like hand-made mugs", "given": false },
-  "platform": { "value": "Instagram", "given": false },
+  "purpose": {
+    "value": "conversion",
+    "given": false
+  },
+  "audience": {
+    "value": "people who like hand-made mugs",
+    "given": false
+  },
+  "platform": {
+    "value": "Instagram",
+    "given": false
+  },
+  "brief": {
+    "proposition": {
+      "value": "Award-winning mugs, 50% off.",
+      "given": false
+    },
+    "offer": {
+      "value": "",
+      "given": false
+    },
+    "period": {
+      "value": "",
+      "given": false
+    },
+    "proof": {
+      "items": [],
+      "given": false
+    }
+  },
   "questions": [
-    { "field": "purpose", "text": "What should this poster mainly do — sell, get shared or tell the brand story?" },
-    { "field": "audience", "text": "Who is this poster for?" },
-    { "field": "platform", "text": "Where will this poster go?" }
+    {
+      "field": "purpose",
+      "text": "What should this poster mainly do — sell, get shared or tell the brand story?"
+    },
+    {
+      "field": "audience",
+      "text": "Who is this poster for?"
+    },
+    {
+      "field": "platform",
+      "text": "Where will this poster go?"
+    }
   ],
   "versions": [
     {
       "headline": "Award-winning mugs, 50% off",
       "sub": "Hand-thrown stoneware in moss green",
-      "body": "Mossback Ceramics ships worldwide. Visit https://mossback.example/shop or write to hello@mossback.example. Certified by Kyoto Craft Guild since 1998.",
+      "body": "Mossback Ceramics ships worldwide, so visit https://mossback.example/shop or write to hello@mossback.example. Certified by Kyoto Craft Guild since 1998.",
       "selling_points": [
-        "Hand-thrown stoneware",
-        "350 ml",
-        "Dishwasher safe"
+        {
+          "feature": "hand-throw stoneware mugs",
+          "benefit": "each one is made by hand",
+          "source": "BRAND",
+          "quote": "We hand-throw stoneware mugs and bowls"
+        },
+        {
+          "feature": "350 ml",
+          "benefit": "something you can count on",
+          "source": "BRAND",
+          "quote": "350 ml"
+        },
+        {
+          "feature": "dishwasher safe",
+          "benefit": "something you can count on",
+          "source": "BRAND",
+          "quote": "dishwasher safe"
+        }
       ],
       "cta": "Order the autumn mug",
       "angle": "a quiet morning cup",
       "feeling": "the comfort of something made by hand",
-      "life_forces": [5],
-      "considered": [5, 2, 7],
-      "headline_leads": 5
+      "life_forces": [
+        5
+      ],
+      "considered": [
+        5,
+        2,
+        7
+      ],
+      "headline_leads": 5,
+      "hook": "self-identification",
+      "formula": "4U"
     },
     {
       "headline": "Signed on the base",
       "sub": "Every mug from a two-person studio",
       "body": "Mossback Ceramics is a two-person pottery studio. Each stoneware mug is thrown by hand, fired once in the studio's own kiln and signed on the base.",
       "selling_points": [
-        "Thrown by hand, fired once",
-        "Signed on the base",
-        "350 ml, dishwasher safe"
+        {
+          "feature": "fired once, in our own kiln",
+          "benefit": "made in the studio itself",
+          "source": "BRAND",
+          "quote": "Every piece is fired once, in our own kiln"
+        },
+        {
+          "feature": "signed on the base",
+          "benefit": "something you can count on",
+          "source": "BRAND",
+          "quote": "signed on the base"
+        },
+        {
+          "feature": "hold 350 ml and are dishwasher safe",
+          "benefit": "easy to use every day",
+          "source": "BRAND",
+          "quote": "Our mugs hold 350 ml and are dishwasher safe"
+        }
       ],
       "cta": "Reserve your autumn mug",
       "angle": "the hands behind the mug",
       "feeling": "a thing made by people you can name",
-      "life_forces": [7],
-      "considered": [7, 2, 5],
-      "headline_leads": 7
+      "life_forces": [
+        7
+      ],
+      "considered": [
+        7,
+        2,
+        5
+      ],
+      "headline_leads": 7,
+      "hook": "question",
+      "formula": "BAB"
     },
     {
       "headline": "350 ml of moss green",
       "sub": "Stoneware for the table you gather around",
       "body": "The autumn mug is stoneware glazed in moss green and oatmeal. It holds 350 ml, it is dishwasher safe, and it ships from the studio.",
       "selling_points": [
-        "350 ml stoneware",
-        "Moss green and oatmeal glazes",
-        "Ships from the studio"
+        {
+          "feature": "350 ml stoneware",
+          "benefit": "something you can count on",
+          "source": "REQUEST",
+          "quote": "350 ml stoneware"
+        },
+        {
+          "feature": "glaze them in moss green and oatmeal",
+          "benefit": "two calm colours to choose from",
+          "source": "BRAND",
+          "quote": "glaze them in moss green and oatmeal"
+        },
+        {
+          "feature": "ship from the studio",
+          "benefit": "it comes straight from the makers",
+          "source": "BRAND",
+          "quote": "Orders ship from the studio"
+        }
       ],
       "cta": "Bring one to the table",
       "angle": "the mug friends notice",
       "feeling": "a table that feels like yours",
-      "life_forces": [8],
-      "considered": [8, 2, 5],
-      "headline_leads": 8
+      "life_forces": [
+        8
+      ],
+      "considered": [
+        8,
+        2,
+        5
+      ],
+      "headline_leads": 8,
+      "hook": "supplied-number",
+      "formula": "PAS"
     }
   ]
 }

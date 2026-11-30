@@ -2,6 +2,7 @@ import {
   MAX_ANGLE_CHARS,
   MAX_FEELING_CHARS,
   draftSchema,
+  OPEN_FIELDS,
   normalizeQuestions,
   purposeSchema,
   questionSchema,
@@ -14,6 +15,7 @@ import {
 } from './contract.js';
 import { z } from 'zod';
 import { FRAME_OF, type FrameId } from './copyprompt.js';
+import { FAB_SOURCES, HOOKS, MAX_FAB, VARIANT_FORMULAS, fieldRuleProblems, isFragmentOf, propositionProblems } from './guide/expert.js';
 import { desireProblems } from './judge.js';
 import { internalTermPattern } from './vocabulary.js';
 
@@ -34,6 +36,18 @@ import { internalTermPattern } from './vocabulary.js';
 export interface InternalStrategy {
   frame: FrameId;
   life_forces: number[];
+  // The hook and the variant formula the version took from the guide menus.
+  hook?: string;
+  formula?: string;
+}
+
+// The brief the engine froze before writing (guide: brief fields): each entry
+// says whether the member gave it or the engine assumed it. Internal record.
+export interface FrozenBrief {
+  proposition: { value: string; given: boolean };
+  offer: { value: string; given: boolean };
+  period: { value: string; given: boolean };
+  proof: { items: string[]; given: boolean };
 }
 
 export interface CheckPass {
@@ -42,6 +56,7 @@ export interface CheckPass {
   assumptions: Assumptions;
   questions: Question[];
   strategies: InternalStrategy[];
+  brief?: FrozenBrief;
 }
 
 // `misaligned` is the S20 hint: the independent judge read a headline as a
@@ -88,8 +103,38 @@ export function driverProblems(v: {
   return out;
 }
 
+// A selling point (guide: FAB object): a feature quoted from the brief or the
+// brand text, the benefit it gives, and where the quote came from.
+const fabSchema = z
+  .object({
+    feature: z.string().trim().min(1).max(120),
+    benefit: z.string().trim().min(1).max(160),
+    source: z.enum(FAB_SOURCES),
+    quote: z.string().trim().min(1).max(200),
+  })
+  .strict();
+export type Fab = z.infer<typeof fabSchema>;
+const fabListSchema = z.array(fabSchema).max(MAX_FAB);
+
+const hookSchema = z.string().refine((h) => HOOKS.includes(h), { message: 'hook is not on the menu' });
+const formulaSchema = z.string().refine((f) => VARIANT_FORMULAS.includes(f), { message: 'formula is not on the menu' });
+
+const briefFieldSchema = z.object({ value: z.string().trim().max(240), given: z.boolean() }).strict();
+const frozenBriefSchema = z
+  .object({
+    proposition: z.object({ value: z.string().trim().min(1).max(240), given: z.boolean() }).strict(),
+    offer: briefFieldSchema,
+    period: briefFieldSchema,
+    proof: z.object({ items: z.array(z.string().trim().min(1).max(200)).max(6), given: z.boolean() }).strict(),
+  })
+  .strict();
+
 const versionInputSchema = draftSchema
+  .omit({ selling_points: true })
   .extend({
+    selling_points: fabListSchema,
+    hook: hookSchema,
+    formula: formulaSchema,
     angle: z.string().trim().min(1).max(MAX_ANGLE_CHARS),
     feeling: z.string().trim().min(1).max(MAX_FEELING_CHARS),
     life_forces: lifeForcesSchema,
@@ -105,12 +150,20 @@ const purposeInputSchema = z
   .object({ value: purposeSchema, given: z.boolean() })
   .strict();
 
+const openQuestionSchema = z
+  .object({ field: z.enum(OPEN_FIELDS), text: z.string().trim().min(1).max(240) })
+  .strict();
+
 const modelDraftSchema = z
   .object({
     purpose: purposeInputSchema,
     audience: stringAssumptionSchema,
     platform: stringAssumptionSchema,
+    brief: frozenBriefSchema,
     questions: z.array(questionSchema).max(3),
+    // Consultant duty 2: offer details, price and period the sources lack are
+    // asked, never invented. They reach the member as plain questions.
+    open_questions: z.array(openQuestionSchema).max(3).optional(),
     versions: z.array(versionInputSchema).length(3),
   })
   .strict();
@@ -120,7 +173,11 @@ const modelDraftSchema = z
 // version, so they stay byte-identical.
 const modelReviseSchema = z
   .object({
-    changes: draftSchema.partial().refine((c) => Object.keys(c).length > 0, {
+    changes: draftSchema
+      .omit({ selling_points: true })
+      .extend({ selling_points: fabListSchema })
+      .partial()
+      .refine((c) => Object.keys(c).length > 0, {
       message: 'changes must name at least one field',
     }),
     angle: z.string().trim().min(1).max(MAX_ANGLE_CHARS).optional(),
@@ -237,6 +294,45 @@ function factProblems(text: string, sourceRaw: string, sourcePhrase: string): st
   return problems;
 }
 
+// The selling points as the member-visible strings the poster carries.
+export const sellingPointText = (f: Fab): string => `${f.feature}: ${f.benefit}`;
+
+// Selling points (guide: FAB object): the quote is a verbatim fragment of the
+// source it names, and the feature is a verbatim fragment of the quote.
+function fabProblems(points: readonly Fab[], requestText: string, brandText: string): string[] {
+  const out: string[] = [];
+  points.forEach((f, i) => {
+    const source = f.source === 'REQUEST' ? requestText : brandText;
+    if (!isFragmentOf(f.quote, source)) out.push(`selling point ${i + 1}: the quote is not a verbatim fragment of the ${f.source === 'REQUEST' ? 'brief' : 'brand text'}`);
+    if (!isFragmentOf(f.feature, f.quote)) out.push(`selling point ${i + 1}: the feature is not a verbatim fragment of its quote`);
+  });
+  return out;
+}
+
+// The frozen brief: the proposition is one offer, the proof items and the
+// offer and period facts are copied from the sources, never improved.
+function briefProblems(brief: FrozenBrief, sourceText: string): string[] {
+  const out = propositionProblems(brief.proposition).map((p) => `brief: ${p}`);
+  for (const item of brief.proof.items) {
+    if (!isFragmentOf(item, sourceText)) out.push(`brief: the proof "${item}" is not a verbatim fragment of the sources`);
+  }
+  const briefFacts: ('offer' | 'period')[] = ['offer', 'period'];
+  for (const name of briefFacts) {
+    const value = brief[name].value;
+    if (value !== '' && !isFragmentOf(value, sourceText)) out.push(`brief: the ${name} is not a verbatim fragment of the sources`);
+  }
+  return out;
+}
+
+// The three versions take three different formulas and three different hooks
+// (variant slots).
+function slotProblems(versions: readonly { formula: string; hook: string }[]): string[] {
+  const out: string[] = [];
+  if (new Set(versions.map((v) => v.formula)).size !== versions.length) out.push('the three versions must take three different formulas');
+  if (new Set(versions.map((v) => v.hook)).size !== versions.length) out.push('the three versions must take three different hooks');
+  return out;
+}
+
 export interface DraftSources {
   brief: string;
   brandText: string;
@@ -295,9 +391,12 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     audience: parsed.audience,
     platform: parsed.platform,
   };
-  const questions = normalizeQuestions(parsed.questions, assumptions);
+  // An offer or period the member gave needs no question.
+  const open = (parsed.open_questions ?? []).filter((q) => !(q.field === 'offer' && parsed.brief.offer.given) && !(q.field === 'period' && parsed.brief.period.given));
+  const questions = normalizeQuestions([...parsed.questions, ...open], assumptions);
   const problems = [...labelProblems(parsed.versions), ...questionProblems(questions)];
   const own = `${sources.brief}\n${sources.brandText}`;
+  problems.push(...briefProblems(parsed.brief, own), ...slotProblems(parsed.versions));
   const shown: [string, string][] = [
     ['audience', assumptions.audience.value],
     ['platform', assumptions.platform.value],
@@ -306,27 +405,47 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     const bad = copyTextProblem(value, own);
     if (bad) problems.push(`the ${name} assumption ${bad}`);
   }
+  const drafts = parsed.versions.map((v) => ({ ...v, selling_points: v.selling_points.map(sellingPointText) }));
   parsed.versions.forEach((v, i) => {
-    const bad = copyTextProblem(draftText(v), own);
+    const d = drafts[i];
+    if (d === undefined) return;
+    const bad = copyTextProblem(draftText(d), own);
     if (bad) problems.push(`version ${i + 1}: the copy ${bad}`);
-    for (const d of driverProblems(v)) problems.push(`version ${i + 1}: ${d}`);
+    for (const x of driverProblems(v)) problems.push(`version ${i + 1}: ${x}`);
+    for (const x of fabProblems(v.selling_points, sources.brief, sources.brandText)) problems.push(`version ${i + 1}: ${x}`);
+    for (const x of fieldRuleProblems(d, assumptions.purpose.value, sources.brief)) problems.push(`version ${i + 1}: ${x}`);
   });
-  const memberText = parsed.versions.map((v) => `${draftText(v)}\n${v.angle}\n${v.feeling}`).join('\n');
+  const briefText = [parsed.brief.proposition.value, parsed.brief.offer.value, parsed.brief.period.value].join('\n');
+  const memberText = [briefText, ...drafts.map((d) => `${draftText(d)}\n${d.angle}\n${d.feeling ?? ''}`)].join('\n');
   const facts = factProblems(memberText, `${sources.brief}\n${sources.brandText}`, 'neither the brief nor the brand text');
   // A vocabulary or shape problem is a bad output, not a dishonest draft —
   // 'unreadable' names it; the problems still list any fact issue beside it.
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
-  const versions: CopyVersion[] = parsed.versions.map(({ life_forces: _life, considered: _considered, headline_leads: _leads, ...v }) => v);
+  const versions: CopyVersion[] = drafts.map(
+    ({ life_forces: _life, considered: _considered, headline_leads: _leads, hook: _hook, formula: _formula, ...v }) => v,
+  );
   const strategies: InternalStrategy[] = parsed.versions.map((v) => ({
     frame: FRAME_OF[assumptions.purpose.value],
     life_forces: v.life_forces,
+    hook: v.hook,
+    formula: v.formula,
   }));
-  const pass: CheckPass = { ok: true, versions, assumptions, questions, strategies };
+  const pass: CheckPass = { ok: true, versions, assumptions, questions, strategies, brief: parsed.brief };
   const judged = sources.headlineDesires;
   const s20 = judged === undefined ? [] : desireProblems(parsed.versions.map((v) => v.life_forces[0] ?? 0), judged);
   if (s20.length > 0) return { ok: false, kind: 'misaligned', problems: s20, candidate: pass };
   return pass;
+}
+
+// A rule problem names its field first ("the headline ..."). A revision is
+// held to the rules only for the fields the model just wrote; a field the
+// member replaced word for word is the member's text.
+function changedFieldProblems(problems: string[], written: ReadonlySet<string>): string[] {
+  return problems.filter((p) => {
+    if (p.startsWith('the body holds')) return written.has('body') || written.has('cta');
+    return [...written].some((f) => p.startsWith(`the ${f} `));
+  });
 }
 
 export interface ReviseSources {
@@ -361,7 +480,13 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
       problems: ['the output is not a {"changes": {...}} object that names at least one field to change'],
     };
   }
-  const draft: CopyDraft = { ...sources.previous, ...patch.changes, ...sources.replacements };
+  const { selling_points: patchedPoints, ...patchedText } = patch.changes;
+  const draft: CopyDraft = {
+    ...sources.previous,
+    ...patchedText,
+    ...(patchedPoints === undefined ? {} : { selling_points: patchedPoints.map(sellingPointText) }),
+    ...sources.replacements,
+  };
   const version: CopyVersion = {
     ...draft,
     angle: patch.angle ?? sources.angle ?? 'updated draft',
@@ -396,6 +521,12 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
     const bad = value === undefined ? undefined : copyTextProblem(value, own);
     if (bad) problems.push(`the ${name} assumption ${bad}`);
   }
+  // The member's comment is a request source for a quote; the replaced fields
+  // are the member's own text and are not held to the guide's length rules.
+  if (patchedPoints !== undefined) problems.push(...fabProblems(patchedPoints, `${sources.brief}\n${sources.comment}`, sources.brandText));
+  const replaced = new Set(Object.keys(sources.replacements));
+  const written = new Set(Object.keys(patchedText).filter((f) => !replaced.has(f)));
+  problems.push(...changedFieldProblems(fieldRuleProblems(draft, assumptions.purpose.value, sources.brief), written));
   if (patch.life_forces !== undefined) {
     for (const d of driverProblems({
       life_forces: patch.life_forces,

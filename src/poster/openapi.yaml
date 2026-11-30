@@ -391,7 +391,7 @@ components:
         headline: { type: string, maxLength: 120 }
         sub: { type: string, maxLength: 240 }
         body: { type: string, maxLength: 2000 }
-        selling_points: { type: array, minItems: 3, maxItems: 6, items: { type: string, maxLength: 200 } }
+        selling_points: { type: array, maxItems: 6, items: { type: string, maxLength: 200 } }
         cta: { type: string, maxLength: 80 }
     CopyVersion:
       description: |
@@ -434,7 +434,7 @@ components:
       additionalProperties: false
       required: [field, text]
       properties:
-        field: { type: string, enum: [purpose, audience, platform] }
+        field: { type: string, enum: [purpose, audience, platform, offer, price, period] }
         text: { type: string, maxLength: 240 }
     CopyResult:
       description: |
