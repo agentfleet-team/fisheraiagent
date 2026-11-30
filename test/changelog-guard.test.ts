@@ -91,3 +91,17 @@ test('the retired --changelog option is a usage error', () => {
   );
   assert.equal(old.status, 2, old.stderr);
 });
+
+// Fixtures below come from real `git diff` with core.quotePath=true, so the
+// headers carry C-style quoted paths ("a/src/\351\251\227\350\255\211.ts").
+test('a quoted shipped path without a fragment fails', () => {
+  const r = run('shipped-quoted-src.diff');
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, FAIL_LINE);
+});
+
+test('a quoted shipped path with a quoted fragment passes', () => {
+  const r = run('shipped-quoted-with-fragment.diff');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /OK fragment changes\/unreleased\/驗證\.md added/);
+});

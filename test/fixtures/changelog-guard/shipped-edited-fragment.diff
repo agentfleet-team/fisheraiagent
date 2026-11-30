@@ -2,11 +2,9 @@ diff --git a/changes/unreleased/1.md b/changes/unreleased/1.md
 index aa64b58..b9f1098 100644
 --- a/changes/unreleased/1.md
 +++ b/changes/unreleased/1.md
-@@ -1,3 +1,5 @@
+@@ -1,2 +1,3 @@
  ### Added
- 
  - Old entry (#1).
-+
 +- more
 diff --git a/src/service.ts b/src/service.ts
 index ad1d380..25dfdc4 100644

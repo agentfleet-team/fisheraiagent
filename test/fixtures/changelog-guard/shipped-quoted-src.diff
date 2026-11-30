@@ -1,0 +1,7 @@
+diff --git "a/src/\351\251\227\350\255\211.ts" "b/src/\351\251\227\350\255\211.ts"
+new file mode 100644
+index 0000000..cc798ff
+--- /dev/null
++++ "b/src/\351\251\227\350\255\211.ts"
+@@ -0,0 +1 @@
++export const a = 1;
