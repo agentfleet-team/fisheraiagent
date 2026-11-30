@@ -75,7 +75,7 @@ export const SCORE_SYSTEM_PROMPT = [
 
 const avoidLines = (v: ScoreVersion): string[] => {
   const lead = OWNER_LF8.find((r) => r.id === v.life_forces?.[0]);
-  return lead === undefined ? [] : [`avoid_rule: ${lead.avoid_rule}`];
+  return lead === undefined ? [] : [`life_force: ${lead.id} ${lead.owner_name}`, `avoid_rule: ${lead.avoid_rule}`];
 };
 
 export function buildScorePrompt(input: ScoreInput): string {

@@ -63,6 +63,7 @@ const escape = (t: string): string =>
 
 // Words and codes written as digits (LF8, LF-3, "life force 8") are patterns,
 // not rows: the numbers are an internal record.
+const ASCII_BOUND = (source: string): string => `(?<![A-Za-z0-9])${source}(?![A-Za-z0-9])`;
 const CODE_PATTERNS = ['lf\\s*-?\\s*\\d', 'life\\s*force\\s*-?\\s*(?:\\d|eight)'];
 
 // The owner names of the eight and of the nine learned wants (求生存, 享受美食 ...)
@@ -81,6 +82,8 @@ const HARD_LABEL_PATTERNS = [
   ...[...GROUP_QUALIFIERS, '八大'].map((q) => `${q}原力`),
   `第\\s*${NUMBER}\\s*(?:項|个|個|大)?\\s*原力`,
   `原力\\s*[-#]?\\s*${NUMBER}`,
+  // The English numbered labels are strategy labels too, never member copy.
+  ...CODE_PATTERNS.map(ASCII_BOUND),
 ];
 export const HARD_LABEL_SOURCE = HARD_LABEL_PATTERNS.join('|');
 export const hardLabelPattern = (flags = 'iu'): RegExp => new RegExp(HARD_LABEL_SOURCE, flags);
@@ -103,7 +106,6 @@ const labelCodes = [...HOOKS, ...VARIANT_FORMULAS, ...FRAME_IDS, ...FRAME_LIBRAR
 export const LABEL_SOURCE = `(?<![A-Za-z0-9])(?:${LABEL_WORDS.join('|')})\\s*[:：=\\-–]\\s*(?:${labelCodes.map((c) => `${escape(c)}${after(c)}`).join('|')})`;
 
 const termSource = (t: string): string => `${before(t)}${escape(t)}${after(t)}`;
-const ASCII_BOUND = (source: string): string => `(?<![A-Za-z0-9])${source}(?![A-Za-z0-9])`;
 
 // A frame's plain-word codes (`codes` on a library row: the audience
 // temperature levels) are refused only written as a code — a bracketed tag
