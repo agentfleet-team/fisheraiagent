@@ -392,6 +392,26 @@ test('member vocabulary: every hook code and formula code is internal in a label
   assert.match(problemsOf(out({}, { angle: 'the curiosity hook' })), /internal vocabulary/);
 });
 
+test('expert check: a Latin body that starts with the CTA first word or holds the whole CTA is refused', () => {
+  const copy = { headline: 'Tea for slow mornings', sub: 'Small batch', body: 'Hand-blended in small batches.', cta: 'Shop our teas' };
+  const brief = 'Poster for a tea shop.';
+  assert.deepEqual(fieldRuleProblems(copy, 'conversion', brief), [], 'control');
+  assert.notDeepEqual(fieldRuleProblems({ ...copy, body: 'Shop now.' }, 'conversion', brief), []);
+  assert.notDeepEqual(fieldRuleProblems({ ...copy, body: 'Fresh leaves. Shop now!' }, 'conversion', brief), []);
+  assert.notDeepEqual(fieldRuleProblems({ ...copy, body: 'Visit us to shop our teas today.' }, 'conversion', brief), []);
+  assert.deepEqual(fieldRuleProblems({ ...copy, body: 'We blend and pack each tin by hand.' }, 'conversion', brief), []);
+});
+
+test('expert check: an explicit framework label is refused, a plain word that equals a code stays', () => {
+  const benefit = (text: string) =>
+    out({}, { selling_points: [{ feature: 'smoked black tea with orange peel', benefit: text, source: 'BRAND', quote: 'smoked black tea with orange peel' }] });
+  assert.match(problemsOf(benefit('Hook: question')), /internal vocabulary/);
+  for (const h of HOOKS) assert.ok(memberTextProblem(`Hook: ${h}`) !== undefined, h);
+  assert.ok(memberTextProblem('AIDA: attention') !== undefined || memberTextProblem('Frame: AIDA') !== undefined);
+  assert.equal(problemsOf(out({}, { angle: 'Curiosity', hook: 'curiosity' })).includes('internal vocabulary'), false);
+  assert.equal(memberTextProblem('Curiosity'), undefined);
+});
+
 test('expert check: a numbered answer to an open question goes to the model as direction and clears the question', () => {
   const pending = [
     { field: 'audience' as const, text: 'Who is this for?' },

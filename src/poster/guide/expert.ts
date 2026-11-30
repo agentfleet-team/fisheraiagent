@@ -215,6 +215,25 @@ export interface FieldLike {
   cta: string;
 }
 
+const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+const stripEdges = (t: string): string => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').toLowerCase();
+
+// Language-neutral CTA repeat: a body sentence that starts with the first word
+// of the CTA, or holds the whole CTA, repeats the action.
+function ctaRepeatedInBody(cta: string, body: string): boolean {
+  const words = (t: string): string[] =>
+    [...new Intl.Segmenter(undefined, { granularity: 'word' }).segment(t)].filter((w) => w.isWordLike).map((w) => w.segment.toLowerCase());
+  const first = words(cta)[0];
+  const whole = stripEdges(cta);
+  if (first === undefined || whole === '') return false;
+  for (const { segment } of new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(body)) {
+    if (words(segment)[0] === first) return true;
+    if (segment.toLowerCase().includes(whole)) return true;
+  }
+  return false;
+}
+
 // The numbers and the rules above as problems a repair call can fix.
 export function fieldRuleProblems(copy: FieldLike, purpose: Purpose, brief: string): string[] {
   const out: string[] = [];
@@ -255,6 +274,7 @@ export function fieldRuleProblems(copy: FieldLike, purpose: Purpose, brief: stri
     out.push(`the body holds the CTA verb "${word}"`);
   }
   if (out.length === before && /\s/u.test(cta) && body.toLowerCase().includes(cta.toLowerCase())) out.push('the body holds the CTA text');
+  if (out.length === before && !CJK_CHAR.test(cta) && ctaRepeatedInBody(cta, body)) out.push('the body repeats the CTA action');
   return out;
 }
 

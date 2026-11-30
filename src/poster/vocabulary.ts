@@ -57,5 +57,15 @@ const escape = (t: string): string =>
 // not rows: the numbers are an internal record.
 const CODE_PATTERNS = ['lf\\s*-?\\s*\\d', 'life\\s*force\\s*-?\\s*(?:\\d|eight)'];
 
-export const INTERNAL_TERM_SOURCE = `(?<![\\p{L}\\p{N}])(?:${[...INTERNAL_TERMS.map(escape), ...CODE_PATTERNS].join('|')})(?![\\p{L}\\p{N}])`;
+// An explicit framework label followed by a loaded hook code or label. The
+// labels are the framework names; the codes come from the data. A plain word
+// that equals a code ("Curiosity") is not a label.
+const LABEL_WORDS = ['hook', 'frame', 'formula', 'aida', 'lf8', 'life\\s*force'];
+const labelCodes = [...HOOKS, ...VARIANT_FORMULAS, ...FRAME_IDS, ...FRAME_LIBRARY.map((f) => f.id), ...LIFE_FORCE_8.map((f) => f.name)]
+  .map((c) => c.toLowerCase().trim())
+  .filter((c) => c !== '')
+  .sort((a, b) => b.length - a.length);
+export const LABEL_SOURCE = `(?<![\\p{L}\\p{N}])(?:${LABEL_WORDS.join('|')})\\s*[:：=\\-–]\\s*(?:${labelCodes.map(escape).join('|')})(?![\\p{L}\\p{N}])`;
+
+export const INTERNAL_TERM_SOURCE = `(?<![\\p{L}\\p{N}])(?:${[...INTERNAL_TERMS.map(escape), ...CODE_PATTERNS].join('|')})(?![\\p{L}\\p{N}])|${LABEL_SOURCE}`;
 export const internalTermPattern = (flags = 'iu'): RegExp => new RegExp(INTERNAL_TERM_SOURCE, flags);
