@@ -17,7 +17,7 @@ export const SYSTEM_PROMPT = [
   '"audience" ({"value": string, "given": boolean}),',
   '"platform" ({"value": string, "given": boolean}),',
   '"brief" ({"proposition": {"value": string, "given": boolean}, "offer": {"value": string, "given": boolean}, "period": {"value": string, "given": boolean}, "proof": {"items": array of strings, "given": boolean}}),',
-  '"questions" (array of {"field": "purpose"|"audience"|"platform", "text": string}; empty when every field is given),',
+  '"questions" (array of {"field": "purpose"|"audience"|"platform", "text": string, "options": optional array of short strings}; empty when every field is given; an audience question carries 3 to 4 options proposed for this product),',
   '"open_questions" (optional array of {"field": "offer"|"price"|"period", "text": string}; the offer details, price or period the sources lack; with "questions" at most three),',
   `"versions" (array of exactly 3 objects): each "headline" (string), "sub" (string), "body" (string), "selling_points" (array of 0 to ${MAX_FAB} objects {"feature": string, "benefit": string, "source": "REQUEST"|"BRAND", "quote": string}), "cta" (string), "angle" (string), "feeling" (string), "hook" (one of the hook menu; the three differ), "formula" (one of the variant formulas; the three differ), "life_forces" (array of 1 or 2 driver numbers), "considered" (array of the 3 driver numbers you weighed; every number in "life_forces" comes from it), "headline_leads" (the driver number the headline leads with; it equals the first number in "life_forces").`,
 ].join('\n');

@@ -379,6 +379,16 @@ components:
           properties:
             angle: { type: string, maxLength: 80 }
             feeling: { type: string, maxLength: 160 }
+            hints:
+              type: array
+              maxItems: 12
+              items: { type: string, maxLength: 400 }
+              description: Plain hints the member may use. A hint withholds nothing.
+            adjust:
+              type: array
+              maxItems: 12
+              items: { type: string, maxLength: 400 }
+              description: 'The "you can adjust" lines of the draft.'
     GivenValue:
       type: object
       additionalProperties: false
@@ -407,6 +417,11 @@ components:
       properties:
         field: { type: string, enum: [purpose, audience, platform, offer, price, period] }
         text: { type: string, maxLength: 240 }
+        options:
+          type: array
+          maxItems: 8
+          items: { type: string, maxLength: 80 }
+          description: The choices of a decision menu, as plain options.
     CopyResult:
       description: |
         The copy versions (three for a fresh draft, one for a revision),
@@ -419,7 +434,17 @@ components:
       properties:
         versions: { type: array, items: { $ref: '#/components/schemas/CopyVersion' } }
         assumptions: { $ref: '#/components/schemas/Assumptions' }
+        assumptions_line: { type: string, description: 'The assumptions line (zh-TW briefs).' }
+        scope_line: { type: string, description: 'After a revision: the fields it changed (zh-TW briefs).' }
         questions: { type: array, items: { $ref: '#/components/schemas/Question' } }
+        reminders:
+          type: object
+          additionalProperties: false
+          required: [title, items]
+          properties:
+            title: { type: string }
+            items: { type: array, items: { type: string } }
+        adjust_title: { type: string, description: 'The title of each version`s adjust block.' }
         prompt_version: { type: string }
     CopyJobView:
       type: object

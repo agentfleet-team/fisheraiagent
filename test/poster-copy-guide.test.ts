@@ -7,8 +7,9 @@ import { checkDraft, checkRevision, driverProblems, memberTextProblem } from '..
 import { createCopyModel } from '../src/poster/models.js';
 import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
 import { parseJudgment, JUDGE_SYSTEM_PROMPT } from '../src/poster/judge.js';
+import { SCORE_SYSTEM_PROMPT } from '../src/poster/score.js';
 import { INTERNAL_TERMS, frameNames } from '../src/poster/vocabulary.js';
-import { fakeProviderFetch, pointsOf, type FakeCall } from './fakes-poster.js';
+import { fakeProviderFetch, passingScore, pointsOf, type FakeCall } from './fakes-poster.js';
 import { COPY_GUIDE_BLOCK, COPY_PROMPT_VERSION, GUIDE_DATA_VERSIONS } from '../src/poster/copyprompt.js';
 import { BLIND_SPOTS } from '../src/poster/guide/blindspots.js';
 import { FRAME_LIBRARY } from '../src/poster/guide/frames.js';
@@ -170,8 +171,8 @@ test('guide: the draft and revise prompts carry the ported content, and the vers
   for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) {
     assert.ok(system.includes(COPY_GUIDE_BLOCK));
   }
-  assert.equal(COPY_PROMPT_VERSION, 'copy-guide-v1b');
-  assert.deepEqual(Object.keys(GUIDE_DATA_VERSIONS).sort(), ['blindspots', 'expert', 'frames', 'latin', 'lf8']);
+  assert.equal(COPY_PROMPT_VERSION, 'copy-guide-v1c');
+  assert.deepEqual(Object.keys(GUIDE_DATA_VERSIONS).sort(), ['blindspots', 'checks', 'expert', 'frames', 'latin', 'lf8']);
   for (const v of Object.values(GUIDE_DATA_VERSIONS)) assert.match(v, /-v\d/);
 });
 
@@ -434,7 +435,7 @@ test('S20 job: a hint, not a gate: a repair that still misreads ships the candid
 test('S20 job: an unreadable judge reply fails the job closed, it never falls back to the writer claim', async () => {
   const store = new CopyJobStore({
     logSink: () => undefined,
-    modelFactory: () => async (req) => (req.system === JUDGE_SYSTEM_PROMPT ? 'not json' : draftWith({})),
+    modelFactory: () => async (req) => (req.system === JUDGE_SYSTEM_PROMPT ? 'not json' : req.system === SCORE_SYSTEM_PROMPT ? JSON.stringify({ scores: [0, 1, 2].map(() => passingScore()) }) : draftWith({})),
   });
   const out = store.submit('m', { brief: GOLDEN.brief, brand_text: GOLDEN.brand_text, provider: 'gemini', purpose: GOLDEN.purpose }, KEY);
   assert.equal(out.kind, 'accepted');

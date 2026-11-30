@@ -177,6 +177,10 @@ export const versionSchema = draftSchema
   .extend({
     angle: z.string().trim().min(1).max(MAX_ANGLE_CHARS),
     feeling: z.string().trim().min(1).max(MAX_FEELING_CHARS).optional(),
+    // Plain hints the member may use (failed checks that withhold nothing) and
+    // the "you can adjust" lines of the draft (guide: notes and suggestions).
+    hints: z.array(z.string().trim().min(1).max(400)).max(12).optional(),
+    adjust: z.array(z.string().trim().min(1).max(400)).max(12).optional(),
   })
   .strict();
 export type CopyVersion = z.infer<typeof versionSchema>;
@@ -213,6 +217,8 @@ export const questionSchema = z
   .object({
     field: z.enum([...ASSUMPTION_FIELDS, ...OPEN_FIELDS]),
     text: z.string().trim().min(1).max(240),
+    // The choices of a decision menu, as plain options the member can pick.
+    options: z.array(z.string().trim().min(1).max(80)).max(8).optional(),
   })
   .strict();
 export type Question = z.infer<typeof questionSchema>;
@@ -242,7 +248,15 @@ export function normalizeQuestions(questions: readonly Question[], assumptions: 
 export interface CopyResult {
   versions: CopyVersion[];
   assumptions: Assumptions;
+  // The assumptions line and, after a revision, the scope line, as the reply
+  // rules write them (zh-TW briefs only; the data rows are zh-TW text).
+  assumptions_line?: string;
+  scope_line?: string;
   questions: Question[];
+  // Situational notes of the draft with their title (guide: output template).
+  reminders?: { title: string; items: string[] };
+  // The title of each version's "you can adjust" block.
+  adjust_title?: string;
   prompt_version: string;
 }
 

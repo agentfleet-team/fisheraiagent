@@ -6,12 +6,13 @@ import { test } from 'node:test';
 import { createAuth, createOidcClient } from '../src/auth.js';
 import { checkDraft, checkRevision } from '../src/poster/check.js';
 import { JUDGE_SYSTEM_PROMPT } from '../src/poster/judge.js';
+import { SCORE_SYSTEM_PROMPT } from '../src/poster/score.js';
 import { loadPosterConfig, parseInvitedEmails } from '../src/poster/config.js';
 import { PROVIDERS, type Provider } from '../src/poster/contract.js';
 import { createImageModel } from '../src/poster/imagemodels.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { createPosterService, NOT_INVITED_HTML } from '../src/poster/service.js';
-import { fakeImageProviderFetch, fakeProviderFetch, pointsOf, type FakeCall } from './fakes-poster.js';
+import { fakeImageProviderFetch, fakeProviderFetch, passingScore, pointsOf, type FakeCall } from './fakes-poster.js';
 import { TEST_PICTURE_B64 } from './poster-image-helpers.js';
 import { cookiePair, FakeOidcProvider, freePort } from './fakes.js';
 
@@ -746,6 +747,8 @@ test('revise job: node logs show validate, revise and check with their ends', as
       'revise:node_start:0',
       'revise:node_end:0',
       'check:node_start:0',
+      'score:node_start:0',
+      'score:node_end:0',
       'check:node_end:0',
     ]);
     // The node lines hold no key, brief, brand text or comment.
@@ -908,6 +911,8 @@ test('node logs: a done job logs start and end for validate, draft and check', a
       'check:node_start:0',
       'judge:node_start:0',
       'judge:node_end:0',
+      'score:node_start:0',
+      'score:node_end:0',
       'check:node_end:0',
     ]);
     assert.ok(!events.some((e) => e.event === 'node_fail'), 'unexpected node_fail');
@@ -975,12 +980,16 @@ test('node logs: a check failure logs the repair attempt and check fail with its
       'check:node_start:0',
       'judge:node_start:0',
       'judge:node_end:0',
+      'score:node_start:0',
+      'score:node_end:0',
       'check:node_end:0',
       'draft:node_start:1',
       'draft:node_end:1',
       'check:node_start:1',
       'judge:node_start:1',
       'judge:node_end:1',
+      'score:node_start:1',
+      'score:node_end:1',
       'check:node_fail:1',
     ]);
     assert.equal(mine.at(-1)?.code, 'invented_fact');
@@ -1046,7 +1055,11 @@ test('job store keeps no request text: its state holds the outcome only', async 
   const { CopyJobStore } = await import('../src/poster/jobs.js');
   const store = new CopyJobStore({
     modelFactory: () => async (req) =>
-      req.system === JUDGE_SYSTEM_PROMPT ? JSON.stringify({ judgments: [5, 7, 1].map((desire, i) => ({ index: i + 1, desire })) }) : GOOD,
+      req.system === JUDGE_SYSTEM_PROMPT
+        ? JSON.stringify({ judgments: [5, 7, 1].map((desire, i) => ({ index: i + 1, desire })) })
+        : req.system === SCORE_SYSTEM_PROMPT
+          ? JSON.stringify({ scores: [0, 1, 2].map(() => passingScore()) })
+          : GOOD,
     logSink: () => undefined,
   });
   const outcome = store.submit('alice@example.com', { brief: BRIEF, brand_text: `${SEED_BRAND}\n${BRAND}`, provider: 'gemini' }, KEYS.gemini);

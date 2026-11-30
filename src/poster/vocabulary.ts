@@ -1,5 +1,6 @@
 import { FRAME_IDS } from './copyprompt.js';
 import { BLIND_SPOTS } from './guide/blindspots.js';
+import { RUBRIC_ROW_IDS } from './guide/checks.js';
 import { HOOKS, VARIANT_FORMULAS } from './guide/expert.js';
 import { FRAME_LIBRARY } from './guide/frames.js';
 import { LIFE_FORCE_8 } from './guide/lf8.js';
@@ -46,6 +47,8 @@ export const INTERNAL_TERMS: readonly string[] = [
       ...HOOKS.flatMap((h) => hookTerms(h.toLowerCase())),
       ...VARIANT_FORMULAS.map((f) => f.toLowerCase()),
       ...RUBRIC_TERMS,
+      // The rubric row ids of the guide (2.11) and the scorer's rows are internal.
+      ...RUBRIC_ROW_IDS,
     ].map((t) => t.trim()),
   ),
 ].sort((a, b) => b.length - a.length);

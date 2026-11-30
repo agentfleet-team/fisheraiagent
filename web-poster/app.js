@@ -393,6 +393,7 @@
   const LS_APPROVED = 'poster.approved';
   const LS_ASSUMPTIONS = 'poster.assumptions';
   const LS_QUESTIONS = 'poster.questions';
+  const LS_REMINDERS = 'poster.reminders';
   const LS_LOGO = 'poster.logo';
   const LS_PHOTOS = 'poster.photos';
   const LS_TEXT_MODE = 'poster.textMode';
@@ -477,6 +478,8 @@
   let versions = []; // [{draft, angle, feeling, comment, from}] — comment and the 1-based parent version, null for a fresh draft
   let assumptions = null; // {purpose, audience, platform: {value, given}}
   let questions = []; // [{n, text}]
+  let reminders = null; // {title, items} — the notes of the draft
+  let adjustTitle = ''; // the title of each version's adjust block
   let selected = -1;
   let approved = -1;
   let busy = false;
@@ -1103,6 +1106,7 @@
     localStorage.removeItem(LS_APPROVED);
     localStorage.removeItem(LS_ASSUMPTIONS);
     localStorage.removeItem(LS_QUESTIONS);
+    localStorage.removeItem(LS_REMINDERS);
     localStorage.removeItem(LS_LOGO);
     localStorage.removeItem(LS_PHOTOS);
     localStorage.removeItem(LS_IVERSIONS);
@@ -1301,11 +1305,13 @@
     versions = loadVersions();
     assumptions = loadAssumptions();
     questions = loadQuestions();
+    ({ reminders, adjustTitle } = loadReminders());
     approved = loadApproved();
     if (versions.length > 0) {
       selected = versions.length - 1;
       renderVersions();
       renderAssumptions();
+      renderReminders();
       renderQuestions();
       resultBox.hidden = false;
     }
@@ -1464,6 +1470,12 @@
     return a && isGivenValue(a.purpose) && isGivenValue(a.audience) && isGivenValue(a.platform) ? a : null;
   }
 
+  function loadReminders() {
+    const r = loadJson(LS_REMINDERS, null);
+    const ok = r && typeof r === 'object' && r.reminders && typeof r.reminders.title === 'string' && Array.isArray(r.reminders.items);
+    return { reminders: ok ? r.reminders : null, adjustTitle: r && typeof r.adjustTitle === 'string' ? r.adjustTitle : '' };
+  }
+
   function loadQuestions() {
     const qs = loadJson(LS_QUESTIONS, []);
     return Array.isArray(qs) ? qs.filter((q) => q && typeof q.text === 'string') : [];
@@ -1473,12 +1485,15 @@
   const saveMeta = () => {
     localStorage.setItem(LS_ASSUMPTIONS, JSON.stringify(assumptions));
     localStorage.setItem(LS_QUESTIONS, JSON.stringify(questions));
+    localStorage.setItem(LS_REMINDERS, JSON.stringify({ reminders, adjustTitle }));
   };
 
   function resetSession() {
     versions = [];
     assumptions = null;
     questions = [];
+    reminders = null;
+    adjustTitle = '';
     selected = -1;
     approved = -1;
     briefInput.value = '';
@@ -1492,6 +1507,7 @@
     $('questions').replaceChildren();
     $('questions').hidden = true;
     $('questions-intro').hidden = true;
+    renderReminders();
     $('revise-target').textContent = '';
   }
 
@@ -1566,7 +1582,31 @@
       cardApprove.textContent = t('approve');
       cardApprove.addEventListener('click', () => approveVersion(i));
       row.append(copyBtn, cardRevise, cardApprove);
-      card.append(h, sub, body, points, cta, row);
+      card.append(h, sub, body, points, cta);
+      // Plain hints the member may use, and the "you can adjust" lines; both
+      // arrive from the service as member text and withhold nothing.
+      for (const [cls, title, lines] of [
+        ['v-hints', '', v.hints],
+        ['v-adjust', adjustTitle, v.adjust],
+      ]) {
+        if (!Array.isArray(lines) || lines.length === 0) continue;
+        const block = document.createElement('div');
+        block.className = `${cls} hint`;
+        if (title) {
+          const head = document.createElement('p');
+          head.textContent = title;
+          block.append(head);
+        }
+        const ul = document.createElement('ul');
+        for (const line of lines) {
+          const li = document.createElement('li');
+          li.textContent = line;
+          ul.append(li);
+        }
+        block.append(ul);
+        card.append(block);
+      }
+      card.append(row);
       wrap.append(card);
     });
     const base = selected >= 0 ? versions[selected] : null;
@@ -1624,21 +1664,42 @@
     list.replaceChildren();
     for (const q of questions) {
       const li = document.createElement('li');
-      li.textContent = q.text;
+      const options = Array.isArray(q.options) && q.options.length > 0 ? ` (${q.options.join(' / ')})` : '';
+      li.textContent = `${q.text}${options}`;
       list.append(li);
     }
     list.hidden = questions.length === 0;
     $('questions-intro').hidden = questions.length === 0;
   }
 
+  // The situational notes of a draft, under their title from the service.
+  function renderReminders() {
+    const box = $('reminders');
+    const items = reminders && Array.isArray(reminders.items) ? reminders.items : [];
+    box.hidden = items.length === 0;
+    $('reminders-title').textContent = reminders ? reminders.title : '';
+    $('reminders-list').replaceChildren(
+      ...items.map((text) => {
+        const li = document.createElement('li');
+        li.textContent = text;
+        return li;
+      }),
+    );
+  }
+
   // The job result holds {versions, assumptions, questions, prompt_version}.
   // A draft returns three versions, a revision one; each becomes a card whose
   // five copy fields are the draft that approval and image jobs take.
   function addVersions(result, comment, from) {
+    if (typeof result.adjust_title === 'string') adjustTitle = result.adjust_title;
     for (const v of result.versions ?? []) {
-      const { angle = null, feeling = null, ...draft } = v;
-      versions.push({ draft, angle, feeling, comment, from });
+      // hints and adjust are member text, not part of the five copy fields.
+      const { angle = null, feeling = null, hints = [], adjust, ...draft } = v;
+      // A revision keeps the adjust lines of the version it was made from.
+      const kept = adjust ?? (from ? (versions[from - 1]?.adjust ?? []) : []);
+      versions.push({ draft, angle, feeling, hints, adjust: kept, comment, from });
     }
+    if (result.reminders) reminders = result.reminders;
     if (result.assumptions) assumptions = result.assumptions;
     if (Array.isArray(result.questions)) questions = result.questions;
     selected = versions.length - 1;
@@ -1646,6 +1707,7 @@
     saveMeta();
     renderVersions();
     renderAssumptions();
+    renderReminders();
     renderQuestions();
     resultBox.hidden = false;
   }

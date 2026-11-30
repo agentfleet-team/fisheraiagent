@@ -17,6 +17,8 @@ import { z } from 'zod';
 import { FRAME_OF, type FrameId } from './copyprompt.js';
 import { FAB_SOURCES, HOOKS, MAX_FAB, VARIANT_FORMULAS, fieldRuleProblems, isFragmentOf, propositionProblems } from './guide/expert.js';
 import { desireProblems } from './judge.js';
+import { AUDIENCE_OPTIONS, MENU_FOR_QUESTION, claimHits, type ClaimHit } from './guide/checks.js';
+import type { VersionScore } from './score.js';
 import { internalTermPattern } from './vocabulary.js';
 
 // The check node: parse the model output into the agreed JSON object, then
@@ -57,16 +59,21 @@ export interface CheckPass {
   questions: Question[];
   strategies: InternalStrategy[];
   brief?: FrozenBrief;
+  // Versions the claims judge found unsupported, by index. They are withheld
+  // when the repair call does not fix them (guide: delivery rule).
+  unsupported: number[];
 }
 
 // `misaligned` is the S20 hint: the independent judge read a headline as a
 // different desire than the chosen lead. It is a hint, not a gate (port map
 // CP-08: a failed judge row withholds nothing but an unsupported claim), so it
 // carries the candidate that stands when the repair call does not fix it.
+// `unsupported` is the claims judge's verdict (CP-14): the repair call gets
+// one try, then the candidate stands without the withheld versions.
 export type CheckResult =
   | CheckPass
   | { ok: false; kind: 'unreadable' | 'invented'; problems: string[] }
-  | { ok: false; kind: 'misaligned'; problems: string[]; candidate: CheckPass };
+  | { ok: false; kind: 'misaligned' | 'unsupported'; problems: string[]; candidate: CheckPass };
 
 const FENCE = /^```(?:json)?\s*([\s\S]*?)\s*```$/;
 
@@ -342,6 +349,9 @@ export interface DraftSources {
   // The desire the independent judge read in each version's headline (0 =
   // none), in version order. Absent, S20's judged half has not run.
   headlineDesires?: readonly number[] | undefined;
+  // The scorer's verdict per version, in version order. Absent, the rubric and
+  // the claims judge have not run.
+  scores?: readonly VersionScore[] | undefined;
 }
 
 // The angle labels and feeling phrases are member-visible: refuse a label
@@ -372,8 +382,49 @@ function questionProblems(questions: readonly Question[]): string[] {
   for (const q of questions) {
     const bad = memberTextProblem(q.text);
     if (bad) out.push(`a question ${bad}`);
+    for (const o of q.options ?? []) {
+      const badOption = memberTextProblem(o);
+      if (badOption) out.push(`a question option ${badOption}`);
+    }
+    // Reply rule: audience options are proposed for this product, 3 to 4.
+    if (q.field === 'audience' && q.options !== undefined && (q.options.length < AUDIENCE_OPTIONS.min || q.options.length > AUDIENCE_OPTIONS.max)) {
+      out.push(`the audience question needs ${AUDIENCE_OPTIONS.min} to ${AUDIENCE_OPTIONS.max} options, not ${q.options.length}`);
+    }
   }
   return out;
+}
+
+// A decision menu's choices ride on the question of its field as plain
+// options; a model-proposed option list (audience) stays.
+export const withMenuOptions = (questions: readonly Question[]): Question[] =>
+  questions.map((q) => {
+    const menu = MENU_FOR_QUESTION[q.field];
+    return q.options !== undefined || menu === undefined ? q : { ...q, options: [...menu.options] };
+  });
+
+// The prohibited-claim rows (guide: jurisdiction pack) against the member-
+// visible copy of one version. A term the member did not write is an unsupported
+// claim; a term the member wrote that the law still refuses is a plain hint.
+function claimProblems(text: string, memberText: string): { unsupported: string[]; hints: string[] } {
+  const seen = new Set<string>();
+  const unsupported: string[] = [];
+  const hints: string[] = [];
+  for (const h of claimHits(text, memberText)) {
+    if (seen.has(h.term)) continue;
+    seen.add(h.term);
+    if (!h.memberWrote) unsupported.push(`"${h.term}" is a claim the sources do not hold (${h.law})`);
+    else if (!h.sourceAllowed) hints.push(claimHint(h));
+  }
+  return { unsupported, hints };
+}
+
+const claimHint = (h: ClaimHit): string => `"${h.term}" can break advertising rules (${h.law}). You may want to reword it.`;
+
+// The hints of one version: the failed rows of the scorer in plain words (a
+// reason that holds internal vocabulary is dropped), then the code hints.
+function versionHints(score: VersionScore | undefined, code: readonly string[]): string[] {
+  const rows = (score?.failed ?? []).filter((r) => memberTextProblem(r) === undefined);
+  return [...new Set([...rows, ...code])].slice(0, 12);
 }
 
 export function checkDraft(raw: string, sources: DraftSources): CheckResult {
@@ -417,13 +468,21 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   });
   const briefText = [parsed.brief.proposition.value, parsed.brief.offer.value, parsed.brief.period.value].join('\n');
   const memberText = [briefText, ...drafts.map((d) => `${draftText(d)}\n${d.angle}\n${d.feeling ?? ''}`)].join('\n');
-  const facts = factProblems(memberText, `${sources.brief}\n${sources.brandText}`, 'neither the brief nor the brand text');
+  const facts = factProblems(memberText, own, 'neither the brief nor the brand text');
+  const codeHints: string[][] = drafts.map((d, i) => {
+    const c = claimProblems(`${draftText(d)}\n${d.angle}\n${d.feeling ?? ''}`, own);
+    facts.push(...c.unsupported.map((u) => `version ${i + 1}: ${u}`));
+    return c.hints;
+  });
   // A vocabulary or shape problem is a bad output, not a dishonest draft —
   // 'unreadable' names it; the problems still list any fact issue beside it.
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
   const versions: CopyVersion[] = drafts.map(
-    ({ life_forces: _life, considered: _considered, headline_leads: _leads, hook: _hook, formula: _formula, ...v }) => v,
+    ({ life_forces: _life, considered: _considered, headline_leads: _leads, hook: _hook, formula: _formula, ...v }, i) => {
+      const hints = versionHints(sources.scores?.[i], codeHints[i] ?? []);
+      return hints.length === 0 ? v : { ...v, hints };
+    },
   );
   const strategies: InternalStrategy[] = parsed.versions.map((v) => ({
     frame: FRAME_OF[assumptions.purpose.value],
@@ -431,9 +490,12 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     hook: v.hook,
     formula: v.formula,
   }));
-  const pass: CheckPass = { ok: true, versions, assumptions, questions, strategies, brief: parsed.brief };
+  const unsupported = (sources.scores ?? []).flatMap((s, i) => (s.unsupported ? [i] : []));
+  const pass: CheckPass = { ok: true, versions, assumptions, questions: withMenuOptions(questions), strategies, brief: parsed.brief, unsupported };
   const judged = sources.headlineDesires;
   const s20 = judged === undefined ? [] : desireProblems(parsed.versions.map((v) => v.life_forces[0] ?? 0), judged);
+  const claims = unsupported.map((i) => `version ${i + 1}: ${sources.scores?.[i]?.claimsReason ?? 'a claim the sources do not hold'}`);
+  if (claims.length > 0) return { ok: false, kind: 'unsupported', problems: [...claims, ...s20], candidate: pass };
   if (s20.length > 0) return { ok: false, kind: 'misaligned', problems: s20, candidate: pass };
   return pass;
 }
@@ -469,6 +531,8 @@ export interface ReviseSources {
   givenPurpose?: Purpose | undefined;
   // The desire the independent judge read in the revised headline (0 = none).
   headlineDesire?: number | undefined;
+  // The scorer's verdict on the revised version.
+  score?: VersionScore | undefined;
 }
 
 export function checkRevision(raw: string, sources: ReviseSources): CheckResult {
@@ -545,16 +609,25 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   const memberText = [draftText(draft), version.angle, version.feeling].filter((s): s is string => s !== undefined).join('\n');
   const source = `${sources.brief}\n${sources.brandText}\n${sources.comment}\n${previousText}`;
   const facts = factProblems(memberText, source, 'none of the brief, the brand text, the comment or the previous draft');
+  const claimed = claimProblems(`${memberText}`, source);
+  facts.push(...claimed.unsupported);
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
+  const lead = patch.life_forces?.[0];
+  const hints = versionHints(sources.score, claimed.hints);
+  const unsupported = sources.score?.unsupported === true ? [0] : [];
   const pass: CheckPass = {
     ok: true,
-    versions: [version],
+    versions: [hints.length === 0 ? version : { ...version, hints }],
     assumptions,
-    questions,
+    questions: withMenuOptions(questions),
     strategies: [{ frame: FRAME_OF[assumptions.purpose.value], life_forces: patch.life_forces ?? [] }],
+    unsupported,
   };
-  const lead = patch.life_forces?.[0];
+  if (sources.score?.unsupported === true) {
+    const s20 = lead === undefined || sources.headlineDesire === undefined ? [] : desireProblems([lead], [sources.headlineDesire]);
+    return { ok: false, kind: 'unsupported', problems: [sources.score.claimsReason, ...s20], candidate: pass };
+  }
   if (lead !== undefined && sources.headlineDesire !== undefined) {
     const s20 = desireProblems([lead], [sources.headlineDesire]);
     if (s20.length > 0) return { ok: false, kind: 'misaligned', problems: s20, candidate: pass };

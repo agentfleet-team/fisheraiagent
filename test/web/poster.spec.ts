@@ -179,6 +179,50 @@ test('an invited member signs in, stores brand text and a key, and gets a draft'
   await context.close();
 });
 
+// Copy checks (agentfleet-team/fisheraiagent#181): the service result may carry
+// plain hints, the situational notes and an adjust block per version. The page
+// shows them as text and keeps them out of the draft it sends on.
+test('hints, notes and the adjust block show as plain text and stay out of the draft', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.route('**/v1/copy-jobs/*', async (route) => {
+    const res = await route.fetch();
+    const json = await res.json();
+    if (json.result) {
+      json.result.versions[0].hints = ['HINT-LINE the body could say more'];
+      json.result.versions[0].adjust = ['ADJUST-LINE try a shorter action'];
+      json.result.adjust_title = 'ADJUST-TITLE';
+      json.result.reminders = { title: 'REMINDERS-TITLE', items: ['REMINDER-LINE no proof was given'] };
+      json.result.questions = [{ field: 'platform', text: 'Which platform?', options: ['Facebook', 'Instagram'] }];
+    }
+    await route.fulfill({ response: res, json });
+  });
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  await page.click('#settings-btn');
+  await page.fill('#brand-input', BRAND);
+  await page.fill('#key-openai', KEY);
+  await page.click('#save-settings');
+  await page.click('#close-drawer');
+  await page.selectOption('#provider-select', 'openai');
+  await page.fill('#brief-input', 'Poster for the autumn mug launch. Highlight the 350 ml stoneware mug in moss green.');
+  await page.click('#submit-btn');
+  await page.waitForSelector('#result:not([hidden])');
+  const first = page.locator('#versions .version-card').nth(0);
+  assert.match((await first.locator('.v-hints').textContent()) ?? '', /HINT-LINE/);
+  assert.match((await first.locator('.v-adjust').textContent()) ?? '', /ADJUST-TITLE[\s\S]*ADJUST-LINE/);
+  assert.equal(await page.locator('#versions .version-card').nth(1).locator('.v-hints').count(), 0);
+  assert.match((await page.textContent('#reminders')) ?? '', /REMINDERS-TITLE[\s\S]*REMINDER-LINE/);
+  assert.match((await page.textContent('#questions')) ?? '', /Which platform\? \(Facebook \/ Instagram\)/);
+  // Approve: the final copy holds the five copy fields only.
+  await first.locator('.v-approve').click();
+  const finalText = (await page.textContent('#final-text')) ?? '';
+  assert.doesNotMatch(finalText, /HINT-LINE|ADJUST-LINE/);
+  await context.close();
+});
+
 test('a job without the chosen provider key opens Settings and sends nothing', async () => {
   oidc.email = 'alice@example.com';
   const context = await browser.newContext({ locale: 'en-US' });
