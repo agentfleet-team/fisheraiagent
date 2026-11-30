@@ -63,6 +63,11 @@ export interface CheckPass {
   // Versions the claims judge found unsupported, by index. They are withheld
   // when the repair call does not fix them (guide: delivery rule).
   unsupported: number[];
+  // Per withheld index, the claim values its verdict named and the version
+  // carries ("$249", "may 24"). The carry-forward block compares the repair
+  // against them when the repair's own score is unreadable; an index not
+  // listed falls back to the version's own numbers.
+  unsupportedClaims: Record<number, string[]>;
   // The ids of the copy-checklist rows (section 3.1) that applied to this
   // draft's purpose and ran in code or were answered by a judge.
   rows: string[];
@@ -249,8 +254,36 @@ export function copyTextProblem(text: string, memberSource: string): string | un
   return undefined;
 }
 
-function numbers(text: string): string[] {
+export function numbers(text: string): string[] {
   return (norm(text).match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => n.replace(/,/g, ''));
+}
+
+// A claim the verdict names travels as a value, not a bare number: the
+// currency mark, month name or unit word that makes it a price, a date or a
+// quantity stays attached ("$249", "may 24", "holds 12 tea"), normalised as
+// `numbers` normalises. A currency-marked value is complete on its own, so
+// the word after it ("$249 for") is not part of the claim. The carry-forward
+// block compares these, so a count the verdict did not name can neither
+// release nor keep a blocked claim.
+const CLAIM_VALUE = /[\p{Sc}]\s*\d+(?:[.,]\d+)*\s*[\p{Sc}%]?|(?:[\p{L}]+\s)?\d+(?:[.,]\d+)*(?:\s*[\p{Sc}%]|\s[\p{L}%]+)?/gu;
+export function claimValues(text: string): string[] {
+  const t = norm(text).replace(/\s+/g, ' ');
+  return [...t.matchAll(CLAIM_VALUE)].map((m) => m[0].trim().replace(/\s*([\p{Sc}%])\s*/gu, '$1').replace(/,/g, '').toLowerCase());
+}
+
+// The scorer reads the five copy fields plus the angle, the feeling and the
+// note (score.ts `present`); a carry-forward comparison measures a repair
+// against the same text.
+export function versionClaimText(v: CopyDraft & { angle: string; feeling?: string | undefined; note?: string | undefined }): string {
+  return [draftText(v), v.note ?? '', v.angle, v.feeling ?? ''].join('\n');
+}
+
+// The claim values a readable 'unsupported' verdict named that the version
+// itself carries: the verdict's words filtered by the version's own text, so
+// a value the verdict quoted from the sources does not follow the claim.
+function namedClaims(reason: string, versionText: string): string[] {
+  const held = new Set(claimValues(versionText));
+  return [...new Set(claimValues(reason))].filter((v) => held.has(v));
 }
 
 function links(text: string): string[] {
@@ -550,6 +583,14 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     formula: v.formula,
   }));
   const unsupported = (sources.scores ?? []).flatMap((s, i) => (s.unsupported ? [i] : []));
+  const unsupportedClaims: Record<number, string[]> = {};
+  for (const i of unsupported) {
+    const s = sources.scores?.[i];
+    const d = drafts[i];
+    if (s === undefined || d === undefined) continue;
+    const values = namedClaims(s.claimsReason, versionClaimText(d));
+    if (values.length > 0) unsupportedClaims[i] = values;
+  }
   const pass: CheckPass = {
     ok: true,
     versions,
@@ -558,6 +599,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     strategies,
     brief: parsed.brief,
     unsupported,
+    unsupportedClaims,
     rows: ranRows(purpose, sources.scores !== undefined),
   };
   const judged = sources.headlineDesires;
@@ -706,6 +748,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   const lead = patch.life_forces?.[0];
   const hints = versionHints(sources.score, quality, claimed.hints);
   const unsupported = sources.score?.unsupported === true ? [0] : [];
+  const named = sources.score?.unsupported === true ? namedClaims(sources.score.claimsReason, memberText) : [];
   const pass: CheckPass = {
     ok: true,
     versions: [hints.length === 0 ? version : { ...version, hints }],
@@ -713,6 +756,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
     questions: withMenuOptions(questions, purpose),
     strategies: [{ frame: FRAME_OF[purpose], life_forces: patch.life_forces ?? [] }],
     unsupported,
+    unsupportedClaims: named.length === 0 ? {} : { 0: named },
     rows: ranRows(purpose, sources.score !== undefined),
   };
   const s20 = lead === undefined || sources.headlineDesire === undefined ? [] : desireProblems([lead], [sources.headlineDesire]);

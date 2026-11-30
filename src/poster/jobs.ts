@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { checkDraft, checkRevision, parseDraft, parseRevision, sellingPointText, type CheckPass, type CheckResult, type FrozenBrief, type InternalStrategy } from './check.js';
+import { checkDraft, checkRevision, claimValues, numbers, parseDraft, parseRevision, sellingPointText, versionClaimText, type CheckPass, type CheckResult, type FrozenBrief, type InternalStrategy } from './check.js';
 import { judgeHeadlines } from './judge.js';
 import { scoreVersions, type ScoreInput, type VersionScore } from './score.js';
 import { BLOCK_ORDER, FIELD_ORDER, NOTES_TITLE, SUGGESTIONS_TITLE, assumptionsLine, noteBlocks, normalizeQuestions, packFor, scopeLine } from './guide/checks.js';
@@ -264,14 +264,28 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
       logLine(ctx.sink, 'node_end', { ...fields, mismatches: problems.length, ms: ctx.now() - checkStart });
       return { ...(wasUnchecked ? { unchecked: true } : {}), versions: kept.map(({ v }) => v), assumptions: c.assumptions, questions: c.questions, strategies: kept.flatMap(({ i }) => c.strategies[i] ?? []), brief: c.brief };
     };
-    // A readable unsupported verdict sticks to the same copy: when the repair
-    // returns a version word for word as the one already withheld and this
-    // score was unreadable, that version stays withheld.
+    // A readable unsupported verdict sticks to the claim, not the wording. When
+    // this score is unreadable, a withheld version stays withheld if the repair
+    // returns it word for word anywhere, or if a version still asserts a claim
+    // value that verdict named ("$249", "may 24"). An unrelated count plays no
+    // part; a verdict that names no value falls back to the withheld version's
+    // own numbers in the same slot.
     if (unchecked && standing !== undefined && (checked.ok || (checked.kind === 'advisory'))) {
       const pass: CheckPass = checked.ok ? checked : checked.candidate;
       const copyOf = (v: CopyVersion): string => JSON.stringify([v.headline, v.sub, v.body, v.cta]);
-      const blocked = new Set(standing.candidate.unsupported.map((j) => standing?.candidate.versions[j]).filter((v): v is CopyVersion => v !== undefined).map(copyOf));
-      const carried = pass.versions.flatMap((v, i) => (blocked.has(copyOf(v)) ? [i] : []));
+      const withheld = standing.candidate.unsupported.flatMap((j) => { const v = standing?.candidate.versions[j]; return v === undefined ? [] : [{ j, v }]; });
+      const carried = pass.versions.flatMap((v, i) =>
+        withheld.some((w) => {
+          if (copyOf(w.v) === copyOf(v)) return true;
+          const named = standing?.candidate.unsupportedClaims[w.j] ?? [];
+          if (named.length > 0) {
+            const has = new Set(claimValues(versionClaimText(v)));
+            return named.some((c) => has.has(c));
+          }
+          const claim = numbers(versionClaimText(w.v));
+          const has = new Set(numbers(versionClaimText(v)));
+          return w.j === i && claim.length > 0 && claim.every((n) => has.has(n));
+        }) ? [i] : []);
       if (carried.length > 0) return stand({ ...pass, unsupported: [...new Set([...pass.unsupported, ...carried])] }, checked.ok ? [] : checked.problems, true);
     }
     // A shape-valid, grounded draft with only hints ships after one writer call.
@@ -553,7 +567,10 @@ async function resultOf(made: Made, request: CopyJobRequest, model: CopyModel, c
     logLine(ctx.sink, translated === undefined ? 'node_fail' : 'node_end', translated === undefined ? { ...logged, code: 'bad_model_output', ms: ctx.now() - t0 } : { ...logged, ms: ctx.now() - t0 });
     lines = translated === undefined ? undefined : rebuild(guide, translated);
     // The plain unchecked line is required: it stays in English when the translation fails.
-    if (lines === undefined && made.unchecked === true && !revising) base.reminders = { title: NOTES_TITLE, items: [UNCHECKED_LINE_EN] };
+    if (lines === undefined && made.unchecked === true) {
+      if (revising) base.scope_line = guide.scope ?? UNCHECKED_LINE_EN;
+      else base.reminders = { title: NOTES_TITLE, items: [UNCHECKED_LINE_EN] };
+    }
   }
   if (lines === undefined) return base;
   base.assumptions_line = lines.assumptions;
