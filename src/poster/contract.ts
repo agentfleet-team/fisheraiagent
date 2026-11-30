@@ -35,15 +35,14 @@ export type ImageMime = 'image/png' | 'image/jpeg' | 'image/webp';
 export const IMAGE_MIMES: readonly ImageMime[] = ['image/png', 'image/jpeg', 'image/webp'];
 
 export const assetSchema = z
-  .object({
+  .strictObject({
     mime_type: z.enum(['image/png', 'image/jpeg', 'image/webp']),
     // Base64 of the image bytes; the decoded-size cap is checked at validate.
     data: z
       .string()
       .min(1)
       .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'asset data must be base64'),
-  })
-  .strict();
+  });
 export type ImageAsset = z.infer<typeof assetSchema>;
 
 // The structured brand profile (intent rules 29-31, #157): the member's
@@ -66,32 +65,29 @@ export const MAX_PHOTO_DESCRIPTION_CHARS = 300;
 export const brandProfileVersionSchema = z.number().int().min(1).max(1_000_000);
 
 export const brandProductSchema = z
-  .object({
+  .strictObject({
     name: z.string().trim().min(1).max(MAX_NAME_CHARS),
     // What is in or on the product, one line each.
     contents: z.array(z.string().trim().min(1).max(MAX_CONTENT_CHARS)).max(MAX_PRODUCT_CONTENTS),
     // The three-tier visual hierarchy for this product (IM-12): the hero is
     // the front-most item; the values are tenant data in the member's words.
     hierarchy: z
-      .object({
+      .strictObject({
         hero: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
         secondary: z.array(z.string().trim().min(1).max(MAX_NAME_CHARS)).max(8).optional(),
         accent: z.array(z.string().trim().min(1).max(MAX_NAME_CHARS)).max(8).optional(),
       })
-      .strict()
       .optional(),
-  })
-  .strict();
+  });
 export type BrandProduct = z.infer<typeof brandProductSchema>;
 
 export const audienceSegmentSchema = z
-  .object({
+  .strictObject({
     name: z.string().trim().min(1).max(MAX_NAME_CHARS),
     // What they care about, and their pain or fear (owner 08 #26).
     cares: z.string().trim().min(1).max(MAX_AUDIENCE_CHARS).optional(),
     pain: z.string().trim().min(1).max(MAX_AUDIENCE_CHARS).optional(),
-  })
-  .strict();
+  });
 export type AudienceSegment = z.infer<typeof audienceSegmentSchema>;
 
 // One main colour per poster plus tints and one accent (owner 09-10 #59):
@@ -110,11 +106,10 @@ export const brandPhotoSchema = assetSchema
     // but never product identity. Default 'product'.
     role: z.enum(['product', 'style']).optional(),
   })
-  .strict();
 export type BrandPhoto = z.infer<typeof brandPhotoSchema>;
 
 export const brandProfileSchema = z
-  .object({
+  .strictObject({
     story: z.string().max(MAX_BRAND_TEXT_CHARS).optional(),
     // The two words that select a prohibited-claim pack (guide: jurisdiction
     // pack): where the brand advertises and what it sells. No pack applies
@@ -126,8 +121,7 @@ export const brandProfileSchema = z
     colours: z.array(colourSchema).max(MAX_COLOURS).optional(),
     logo: assetSchema.optional(),
     photos: z.array(brandPhotoSchema).max(MAX_PHOTOS).optional(),
-  })
-  .strict();
+  });
 export type BrandProfile = z.infer<typeof brandProfileSchema>;
 
 // The member's reason for the poster picks the writing frame (intent rule
@@ -138,7 +132,7 @@ export type Purpose = (typeof PURPOSES)[number];
 export const purposeSchema = z.enum(PURPOSES);
 
 export const copyRequestSchema = z
-  .object({
+  .strictObject({
     brief: z.string().trim().min(1).max(MAX_BRIEF_CHARS),
     brand_text: z.string().max(MAX_BRAND_TEXT_CHARS),
     provider: z.enum(['gemini', 'openai', 'xai']),
@@ -147,8 +141,7 @@ export const copyRequestSchema = z
     // Optional: the member states the purpose; absent it is assumed from the
     // brief and marked "(assumed)" on the assumptions line.
     purpose: purposeSchema.optional(),
-  })
-  .strict();
+  });
 
 export type CopyRequest = z.infer<typeof copyRequestSchema>;
 
@@ -161,14 +154,13 @@ export interface CopyDraft {
 }
 
 export const draftSchema = z
-  .object({
+  .strictObject({
     headline: z.string().trim().min(1).max(120),
     sub: z.string().trim().min(1).max(240),
     body: z.string().trim().min(1).max(2000),
     selling_points: z.array(z.string().trim().min(1).max(200)).max(6),
     cta: z.string().trim().min(1).max(80),
-  })
-  .strict();
+  });
 
 // The copy an image job carries (#136). The four fields a template may
 // declare optional can be absent or blank here; the job's template decides
@@ -176,14 +168,13 @@ export const draftSchema = z
 // keep the draft's limits.
 export const COPY_OPTIONAL_CAPABLE: readonly ['sub', 'body', 'selling_points', 'cta'] = ['sub', 'body', 'selling_points', 'cta'];
 const jobCopySchema = z
-  .object({
+  .strictObject({
     headline: draftSchema.shape.headline,
     sub: z.string().trim().max(240).default(''),
     body: z.string().trim().max(2000).default(''),
     selling_points: z.array(z.string().trim().min(1).max(200)).max(6).default([]),
     cta: z.string().trim().max(80).default(''),
-  })
-  .strict();
+  });
 
 // A version the member sees (#155): the five copy fields plus `angle`, a
 // plain-language label for the approach ("store visit with friends"), and
@@ -205,7 +196,6 @@ export const versionSchema = draftSchema
     hints: z.array(z.string().trim().min(1).max(400)).max(12).optional(),
     adjust: z.array(z.string().trim().min(1).max(400)).max(12).optional(),
   })
-  .strict();
 export type CopyVersion = z.infer<typeof versionSchema>;
 
 // The assumptions line after a draft: purpose, audience and platform, each
@@ -215,18 +205,15 @@ export const ASSUMPTION_FIELDS: readonly ['purpose', 'audience', 'platform'] = [
 export type AssumptionField = (typeof ASSUMPTION_FIELDS)[number];
 
 export const assumptionValueSchema = z
-  .object({ value: z.string().trim().min(1).max(160), given: z.boolean() })
-  .strict();
+  .strictObject({ value: z.string().trim().min(1).max(160), given: z.boolean() });
 export const purposeAssumptionSchema = z
-  .object({ value: purposeSchema, given: z.boolean() })
-  .strict();
+  .strictObject({ value: purposeSchema, given: z.boolean() });
 export const assumptionsSchema = z
-  .object({
+  .strictObject({
     purpose: purposeAssumptionSchema,
     audience: assumptionValueSchema,
     platform: assumptionValueSchema,
-  })
-  .strict();
+  });
 export type Assumptions = z.infer<typeof assumptionsSchema>;
 
 // Open details the sources lack (guide: consultant duty 2): the action, the
@@ -238,13 +225,12 @@ export type OpenField = (typeof OPEN_FIELDS)[number];
 // One numbered question for a field still assumed, or for an open detail. The
 // member answers by number or free text in the comment box.
 export const questionSchema = z
-  .object({
+  .strictObject({
     field: z.enum([...ASSUMPTION_FIELDS, ...OPEN_FIELDS]),
     text: z.string().trim().min(1).max(240),
     // The choices of a decision menu, as plain options the member can pick.
     options: z.array(z.string().trim().min(1).max(80)).max(8).optional(),
-  })
-  .strict();
+  });
 export type Question = z.infer<typeof questionSchema>;
 
 export const isOpenField = (f: Question['field']): f is OpenField => OPEN_FIELDS.some((o) => o === f);
@@ -314,13 +300,12 @@ export const TEXT_MODES: readonly TextMode[] = ['compose', 'model'];
 export const MAX_FINDINGS = 20;
 const findingTextSchema = z.string().trim().min(1).max(MAX_CONTENT_CHARS);
 export const checkFindingSchema = z
-  .object({
+  .strictObject({
     product: z.string().trim().min(1).max(MAX_NAME_CHARS),
     missing: z.array(findingTextSchema).max(MAX_FINDINGS),
     extra: z.array(findingTextSchema).max(MAX_FINDINGS),
     count_issues: z.array(findingTextSchema).max(MAX_FINDINGS),
-  })
-  .strict();
+  });
 export type CheckFinding = z.infer<typeof checkFindingSchema>;
 
 // The per-run quality rows of the picture check (IM-06, IM-21): each row is
@@ -339,30 +324,27 @@ export const QUALITY_CHECK_IDS = qualityCheckIdSchema.options;
 const qualityStateSchema = z.enum(['PASS', 'FAIL', 'NEEDS_REVIEW', 'NOT_RUN']);
 export const QUALITY_STATES = qualityStateSchema.options;
 export const qualityRowSchema = z
-  .object({ id: qualityCheckIdSchema, state: qualityStateSchema })
-  .strict();
+  .strictObject({ id: qualityCheckIdSchema, state: qualityStateSchema });
 export type QualityRow = z.infer<typeof qualityRowSchema>;
 
 export const pictureCheckSchema = z
-  .object({
+  .strictObject({
     status: z.enum(['clean', 'mismatch', 'unchecked']),
     // True when the picture is the one self-correction's output.
     corrected: z.boolean(),
     findings: z.array(checkFindingSchema).max(MAX_PRODUCTS),
     quality: z.array(qualityRowSchema).max(QUALITY_CHECK_IDS.length).optional(),
-  })
-  .strict();
+  });
 export type PictureCheck = z.infer<typeof pictureCheckSchema>;
 
 // One of the three numbered picture changes the menu offers after a poster
 // is delivered (IM-17): each is a single variable; the member's free-text
 // comment sits beside them.
 export const imageSuggestionSchema = z
-  .object({
+  .strictObject({
     id: z.enum(['composition', 'light', 'mood']),
     comment: z.string().min(1).max(400),
-  })
-  .strict();
+  });
 export type ImageSuggestion = z.infer<typeof imageSuggestionSchema>;
 
 const hashSchema = z.string().regex(/^[0-9a-f]{64}$/, 'a sha256 hex of the approved copy');
@@ -373,12 +355,11 @@ const hashSchema = z.string().regex(/^[0-9a-f]{64}$/, 'a sha256 hex of the appro
 // call can reuse it byte for byte. A revision request sends the previous
 // version whole.
 export const pictureVersionSchema = z
-  .object({ id: z.string().min(1).max(40), date: z.string().min(1).max(10), lessons: z.string().min(1).max(300) })
-  .strict();
+  .strictObject({ id: z.string().min(1).max(40), date: z.string().min(1).max(10), lessons: z.string().min(1).max(300) });
 export type PictureVersionRecord = z.infer<typeof pictureVersionSchema>;
 
 export const imageVersionSchema = z
-  .object({
+  .strictObject({
     picture: assetSchema,
     copy: jobCopySchema,
     approved_hash: hashSchema,
@@ -402,12 +383,11 @@ export const imageVersionSchema = z
     // The change-menu suggestions the delivery carried (IM-17). Recorded so
     // the page can echo the version round-trip untouched.
     suggestions: z.array(imageSuggestionSchema).max(3).optional(),
-  })
-  .strict();
+  });
 export type ImageVersion = z.infer<typeof imageVersionSchema>;
 
 export const imageJobRequestSchema = z
-  .object({
+  .strictObject({
     copy: jobCopySchema,
     approved_hash: hashSchema,
     brief: z.string().trim().max(MAX_BRIEF_CHARS).optional(),
@@ -420,7 +400,7 @@ export const imageJobRequestSchema = z
       .string()
       .min(1)
       .max(40)
-      .refine(isFormatId, { message: 'unknown format' })
+      .refine(isFormatId, { error: 'unknown format' })
       .optional(),
     // A template id from templates/ (active only); a revision inherits the
     // previous version's template when absent. A different template or
@@ -429,7 +409,7 @@ export const imageJobRequestSchema = z
       .string()
       .min(1)
       .max(60)
-      .refine(isActiveTemplateId, { message: 'unknown template' })
+      .refine(isActiveTemplateId, { error: 'unknown template' })
       .optional(),
     logo: assetSchema.optional(),
     // The approved QR image (IM-07): code places its pixels after generation;
@@ -455,23 +435,23 @@ export const imageJobRequestSchema = z
       .max(4)
       .optional(),
   })
-  .strict()
   .refine((r) => r.comment === undefined || r.previous !== undefined, {
-    message: 'a picture revision needs the previous version',
+    error: 'a picture revision needs the previous version',
   })
   .refine((r) => r.fixed_regions === undefined || (r.previous !== undefined && r.comment !== undefined), {
-    message: 'fixed regions need a picture revision',
+    error: 'fixed regions need a picture revision',
   })
-  .superRefine((r, ctx) => {
+  .check((ctx) => {
     // The selected template's field declarations decide which copy fields
     // may stay empty; every other field is still required.
+    const r = ctx.value;
     const { template } = resolveJobLayout(r, DEFAULT_FORMAT_ID);
     const optional = new Set(template.optional_fields);
     const check = (copy: z.infer<typeof jobCopySchema>, path: (string | number)[]): void => {
       for (const f of COPY_OPTIONAL_CAPABLE) {
         const v = copy[f];
         if ((typeof v === 'string' ? v === '' : v.length === 0) && !optional.has(f)) {
-          ctx.addIssue({ code: 'custom', path: [...path, f], message: `${f} is required by the template` });
+          ctx.issues.push({ code: 'custom', path: [...path, f], input: v, message: `${f} is required by the template` });
         }
       }
     };
@@ -513,7 +493,6 @@ export const reviseRequestSchema = copyRequestSchema
     strategy: z.unknown().optional(),
     comment: z.string().trim().min(1).max(MAX_COMMENT_CHARS),
   })
-  .strict();
 
 export type ReviseRequest = z.infer<typeof reviseRequestSchema>;
 export type CopyJobRequest = CopyRequest | ReviseRequest;

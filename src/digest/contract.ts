@@ -23,10 +23,7 @@ const source = z.object({
   slot,
   title: z.string().min(1),
   channel: z.string().min(1),
-  url: z
-    .string()
-    .url()
-    .refine((u) => /^https?:\/\//.test(u)),
+  url: z.url().refine((u) => /^https?:\/\//.test(u)),
   published: isoDate.optional(),
   transcript: z.object({
     video_id: videoId,
