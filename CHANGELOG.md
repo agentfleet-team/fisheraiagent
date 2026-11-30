@@ -9,6 +9,20 @@ git tags on `main`.
 
 ### Added
 
+- Poster brand setup that grows (agentfleet-team/fisheraiagent#160): a member
+  adds products, photos with a product link and a description, audience
+  segments or colours on any day, and every save makes the next numbered
+  brand-profile version; older versions are never edited and stay readable.
+  New photos join the saved ones instead of replacing them. Both job
+  requests take an optional `brand_profile_version`, and the job view echoes
+  it, so every copy and image job records the version it used; a job with an
+  empty profile names none and is never blocked. The Settings drawer opens
+  with "What we know about your brand": counts and items per field, the
+  photo grid with descriptions, the dated version history and at most one
+  next-addition hint (a product named in recent briefs that has no photo).
+  The history stays in the browser, each image stored once, in the shape the
+  server store will use.
+
 - Poster template library, foundation (agentfleet-team/fisheraiagent#136):
   a poster template is one versioned JSON file in `templates/`, shared by
   every tenant and read by both engines; adding one is a data change only.

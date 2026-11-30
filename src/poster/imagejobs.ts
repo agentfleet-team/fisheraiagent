@@ -63,6 +63,8 @@ export interface ImageJobView {
   status: JobStatus;
   stage: Stage;
   provider: Provider;
+  // The brand-profile version the job carried, echoed back (#160).
+  brand_profile_version?: number;
   result?: ImageJobResult;
   error?: PosterErrorView;
 }
@@ -87,6 +89,7 @@ const RESULT_TTL_MS = 60 * 60 * 1000;
 interface ImageJobRecord {
   owner: string;
   provider: Provider;
+  brandProfileVersion?: number;
   status: JobStatus;
   finishedAt?: number;
   result?: ImageJobResult;
@@ -127,7 +130,12 @@ export class ImageJobStore {
     }
     if (running >= MAX_RUNNING_PER_MEMBER) return { kind: 'too_many_jobs' };
     const id = randomUUID();
-    this.records.set(id, { owner, provider: request.provider, status: 'queued' });
+    this.records.set(id, {
+      owner,
+      provider: request.provider,
+      ...(request.brand_profile_version === undefined ? {} : { brandProfileVersion: request.brand_profile_version }),
+      status: 'queued',
+    });
     logLine(this.deps.logSink, 'job_submitted', { job_id: id, provider: request.provider });
     setImmediate(() => void this.run(id, request, apiKey));
     return { kind: 'accepted', jobId: id };
@@ -142,6 +150,7 @@ export class ImageJobStore {
       stage: record.status === 'done' ? 'image' : 'empty',
       provider: record.provider,
     };
+    if (record.brandProfileVersion !== undefined) view.brand_profile_version = record.brandProfileVersion;
     if (record.result !== undefined) view.result = record.result;
     if (record.error !== undefined) view.error = record.error;
     return view;

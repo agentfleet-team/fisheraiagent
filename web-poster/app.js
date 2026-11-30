@@ -1,4 +1,4 @@
-(() => {
+(async () => {
   'use strict';
 
   const STRINGS = {
@@ -14,7 +14,7 @@
       gateSignIn: 'Sign in to use the poster tool.',
       gateNotInvited: 'This account is not invited yet. Ask AgentFleet to add your e-mail address.',
       gateUnavailable: 'The service could not be reached. Reload the page to try again.',
-      storeHint: 'Everything here stays in this browser (localStorage). The service receives it only when you press Generate.',
+      storeHint: 'Everything here stays in this browser (browser storage). The service receives it only when you press Generate.',
       brandTitle: 'Brand text',
       brandLabel: 'Paste your brand story, product notes and facts',
       brandFile: 'Or load a .txt or .md file',
@@ -25,6 +25,7 @@
       logoLabel: 'Logo (PNG, JPEG or WebP)',
       photosLabel: 'Product photos (up to 6)',
       assetsSaved: 'Stored in this browser: ',
+      storeFailed: 'This browser could not save your brand profile, so nothing new was saved. Your previous saved version is unchanged.',
       assetsNone: 'No logo or photos stored.',
       assetsTooBig: 'A file was too large and was not kept.',
       productsTitle: 'Products',
@@ -42,6 +43,27 @@
       photoLinkLabel: 'Which product this photo shows',
       photoNoProduct: 'not linked',
       remove: 'Remove',
+      photoDescription: 'What the photo shows',
+      knowTitle: 'What we know about your brand',
+      knowEmpty: 'Nothing saved yet. Add a product, a photo or a colour any day; every job works without them.',
+      knowVersion: 'Brand profile version {v}, saved {d}',
+      knowStory: 'Story',
+      knowStoryValue: '{n} characters',
+      knowProducts: 'Products',
+      knowAudience: 'Audience',
+      knowColours: 'Colours',
+      knowLogo: 'Logo',
+      knowPhotos: 'Photos',
+      knowNone: 'none yet',
+      knowYes: 'saved',
+      knowPhotoTag: 'for {p}',
+      knowPhotoUnlinked: 'no product linked',
+      knowNoDescription: 'no description',
+      knowNext: 'Next addition: add a photo of {p}. Your recent briefs name it and it has none.',
+      knowHistory: 'Version history',
+      knowChangeStart: 'first save',
+      knowChangeNone: 'no count change',
+      knowField: { story: 'story', products: 'products', audience: 'segments', colours: 'colours', logo: 'logo', photos: 'photos' },
       exportProfile: 'Export profile',
       importProfile: 'Import profile',
       importDone: 'Profile imported.',
@@ -145,7 +167,7 @@
       gateSignIn: '請先登入才能使用海報工具。',
       gateNotInvited: '這個帳號尚未受邀。請請 AgentFleet 加入你的 e-mail。',
       gateUnavailable: '無法連線到服務，請重新整理頁面。',
-      storeHint: '這裡的內容只保存在這個瀏覽器（localStorage）。只有按下產生時才會傳給服務。',
+      storeHint: '這裡的內容只保存在這個瀏覽器（瀏覽器儲存空間）。只有按下產生時才會傳給服務。',
       brandTitle: '品牌文字',
       brandLabel: '貼上品牌故事、產品說明與事實資料',
       brandFile: '或載入 .txt、.md 檔案',
@@ -156,6 +178,7 @@
       logoLabel: 'Logo（PNG、JPEG 或 WebP）',
       photosLabel: '產品照片（至多 6 張）',
       assetsSaved: '已儲存在此瀏覽器：',
+      storeFailed: '此瀏覽器無法儲存品牌設定，這次的內容沒有存下。先前已儲存的版本不受影響。',
       assetsNone: '尚未儲存 Logo 或照片。',
       assetsTooBig: '有檔案太大，未保存。',
       productsTitle: '產品',
@@ -173,6 +196,27 @@
       photoLinkLabel: '這張照片是哪個產品',
       photoNoProduct: '未連結',
       remove: '移除',
+      photoDescription: '照片內容說明',
+      knowTitle: '我們對你的品牌的了解',
+      knowEmpty: '還沒有儲存內容。任何一天都能加產品、照片或顏色；沒有這些也能產生。',
+      knowVersion: '品牌檔第 {v} 版，儲存於 {d}',
+      knowStory: '品牌故事',
+      knowStoryValue: '{n} 字',
+      knowProducts: '產品',
+      knowAudience: '客群',
+      knowColours: '品牌色',
+      knowLogo: '標誌',
+      knowPhotos: '照片',
+      knowNone: '尚無',
+      knowYes: '已儲存',
+      knowPhotoTag: '產品：{p}',
+      knowPhotoUnlinked: '未連結產品',
+      knowNoDescription: '沒有說明',
+      knowNext: '下一步：為「{p}」加一張照片。最近的企劃提到它，但還沒有照片。',
+      knowHistory: '版本紀錄',
+      knowChangeStart: '第一次儲存',
+      knowChangeNone: '數量沒有變化',
+      knowField: { story: '故事', products: '產品', audience: '客群', colours: '顏色', logo: '標誌', photos: '照片' },
       exportProfile: '匯出品牌檔',
       importProfile: '匯入品牌檔',
       importDone: '品牌檔已匯入。',
@@ -309,6 +353,8 @@
   const LS_PRODUCTS = 'poster.products';
   const LS_AUDIENCE = 'poster.audience';
   const LS_COLOURS = 'poster.colours';
+  const LS_BRAND_STORE = 'poster.brandVersions';
+  const LS_JOB_LOG = 'poster.jobLog';
   const lsKey = (id) => `poster.key.${id}`;
   const POLL_MS = 1500;
 
@@ -418,9 +464,68 @@
     }
   };
   const isAsset = (a) => a && IMAGE_MIMES.includes(a.mime_type) && typeof a.data === 'string';
-  let logo = loadJson(LS_LOGO, null);
-  if (!isAsset(logo)) logo = null;
-  let photos = (loadJson(LS_PHOTOS, []) || []).filter(isAsset).slice(0, 6);
+  // The saved brand profile history (#160) holds each image's bytes once;
+  // the working logo and photos below point into it, so a photo kept across
+  // versions costs the browser quota one copy.
+  const BV = globalThis.BrandVersions;
+  // Photo bytes and the profile history live in IndexedDB, which holds far
+  // more than the localStorage quota (about 5 MB). One record holds the
+  // history store and the working logo and photo references, so a save is
+  // all-or-nothing: when it fails the previous saved version stays whole.
+  // localStorage keeps only small settings.
+  const IDB_NAME = 'poster-brand';
+  const IDB_STORE = 'kv';
+  const IDB_KEY = 'profile';
+  const idbOpen = () => new Promise((resolve, reject) => {
+    if (!globalThis.indexedDB) {
+      reject(new Error('indexedDB unavailable'));
+      return;
+    }
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error('indexedDB blocked'));
+  });
+  // Runs work(objectStore) in one transaction; resolves with the request
+  // result it returns once the transaction has committed.
+  const idbTx = (db, mode, work) => new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, mode);
+    const req = work(tx.objectStore(IDB_STORE));
+    tx.oncomplete = () => resolve(req?.result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('transaction aborted'));
+  });
+  let idb = null;
+  let savedRecord;
+  try {
+    idb = await idbOpen();
+    savedRecord = await idbTx(idb, 'readonly', (os) => os.get(IDB_KEY));
+  } catch {
+    idb = null;
+  }
+  const fromIdb = savedRecord !== null && typeof savedRecord === 'object';
+  let brandStore = BV.parseStore(fromIdb ? savedRecord.store : loadJson(LS_BRAND_STORE, null));
+  let jobLog = (loadJson(LS_JOB_LOG, []) || []).filter((e) => e && typeof e.brief === 'string');
+  // A stored asset is a reference into the history store; a full asset from
+  // before the history existed is accepted and moved into IndexedDB below.
+  const hydrateAsset = (e) => {
+    if (!e || typeof e !== 'object') return null;
+    if (isAsset(e)) {
+      return { ...e };
+    }
+    const a = brandStore.assets[e.asset];
+    return a && isAsset(a) ? { mime_type: a.mime_type, data: a.data } : null;
+  };
+  const hydratePhoto = (e) => {
+    const base = hydrateAsset(e);
+    if (!base) return null;
+    if (typeof e.product === 'string' && e.product.trim() !== '') base.product = e.product.trim().slice(0, 120);
+    if (typeof e.description === 'string' && e.description.trim() !== '') base.description = e.description.trim().slice(0, 300);
+    return base;
+  };
+  let logo = hydrateAsset(fromIdb ? savedRecord.logo : loadJson(LS_LOGO, null));
+  let photos = ((fromIdb ? savedRecord.photos : loadJson(LS_PHOTOS, [])) || []).map(hydratePhoto).filter(Boolean).slice(0, 6);
   // The structured brand profile: the member's tenant data the engines read
   // later — products with contents, audience segments, colour codes — kept
   // browser-side like the assets and sent inside brand_profile on each job.
@@ -563,15 +668,67 @@
     }
     return Object.keys(p).length ? p : undefined;
   };
-  const persistAssets = () => {
-    try {
-      if (logo) localStorage.setItem(LS_LOGO, JSON.stringify(logo));
-      else localStorage.removeItem(LS_LOGO);
-      localStorage.setItem(LS_PHOTOS, JSON.stringify(photos));
-    } catch {
-      // Quota exceeded: the assets still work for this session.
-    }
+  const storageFailed = () => {
+    $('assets-state').textContent = t('storeFailed');
+    showStatus(t('storeFailed'), { error: true });
   };
+  // The record a save writes: the history store plus the working logo and
+  // photo references into it. Built and cloned now, written in order.
+  const buildRecord = (store) => {
+    const logoId = logo ? BV.intern(store, logo) : null;
+    const photoRefs = photos.map((p) => ({
+      asset: BV.intern(store, p),
+      ...(p.product === undefined ? {} : { product: p.product }),
+      ...(p.description === undefined ? {} : { description: p.description }),
+    }));
+    BV.prune(store, [...(logoId ? [logoId] : []), ...photoRefs.map((r) => r.asset)]);
+    return structuredClone({ store, logo: logoId ? { asset: logoId } : null, photos: photoRefs });
+  };
+  let writeChain = Promise.resolve();
+  // Writes are queued. Each one works on a copy of the committed store and
+  // replaces brandStore only after the IndexedDB transaction completes, so
+  // brandStore is always what storage holds. `change(copy)` edits the copy
+  // and returns the result; returning `false` from `skip(copy)` writes
+  // nothing. Resolves with the result; rejects when the write fails, and
+  // then brandStore is unchanged.
+  const saveProfile = (change, skip) => {
+    const run = writeChain.then(async () => {
+      const next = structuredClone(brandStore);
+      const result = change ? change(next) : undefined;
+      if (skip && skip(next)) return result;
+      if (!idb) throw new Error('no storage');
+      const record = buildRecord(next);
+      await idbTx(idb, 'readwrite', (os) => os.put(record, IDB_KEY));
+      brandStore = next;
+      return result;
+    });
+    writeChain = run.catch(() => {});
+    return run;
+  };
+  const persistAssets = () => {
+    saveProfile().catch(storageFailed);
+  };
+  // The first load after this change moves a localStorage profile into
+  // IndexedDB once; the old keys go only after the new copy is written.
+  const hasLegacyProfile = [LS_BRAND_STORE, LS_LOGO, LS_PHOTOS].some((k) => localStorage.getItem(k) !== null);
+  const removeLegacyProfile = () => {
+    localStorage.removeItem(LS_BRAND_STORE);
+    localStorage.removeItem(LS_LOGO);
+    localStorage.removeItem(LS_PHOTOS);
+  };
+  if (hasLegacyProfile) {
+    // A page that left after the IndexedDB commit but before the key removal
+    // leaves old keys next to a stored profile: the stored copy is complete,
+    // so only the removal is left.
+    try {
+      if (!fromIdb) await saveProfile();
+      removeLegacyProfile();
+    } catch {
+      storageFailed();
+    }
+  }
+  // Tests and tools wait on this: the legacy move is finished (or not needed).
+  document.documentElement.dataset.profileMigrated = 'true';
   const renderAssets = () => {
     const lp = $('logo-preview');
     const pp = $('photos-preview');
@@ -612,7 +769,23 @@
         else delete p.product;
         persistAssets();
       });
-      cell.append(img, sel);
+      const desc = document.createElement('input');
+      desc.type = 'text';
+      desc.maxLength = 300;
+      desc.value = p.description ?? '';
+      desc.placeholder = t('photoDescription');
+      desc.setAttribute('aria-label', t('photoDescription'));
+      desc.addEventListener('input', () => {
+        const v = desc.value.trim();
+        if (v) p.description = v;
+        else delete p.description;
+        persistAssets();
+      });
+      cell.append(img, sel, desc, removeButton(() => {
+        photos = photos.filter((x) => x !== p);
+        persistAssets();
+        renderAssets();
+      }));
       pp.append(cell);
     }
     const bits = [];
@@ -632,6 +805,112 @@
       r.readAsDataURL(file);
     });
 
+  // Save the working profile as a version when it differs from the latest
+  // one; returns the version number, or null when nothing was ever saved.
+  // The drawer's Save, an import and every job call it, so a job always
+  // names a version that exists in the history.
+  // The commit waits for any pending save and works on the committed store,
+  // so a job never names a version storage does not hold. A failed save
+  // leaves the previous version, shows the error and returns undefined.
+  const commitProfile = async () => {
+    const wire = brandProfile(true);
+    const now = Date.now();
+    let unchanged = false;
+    try {
+      return await saveProfile(
+        (next) => {
+          const count = next.versions.length;
+          const version = BV.commit(next, wire ?? {}, now);
+          unchanged = next.versions.length === count;
+          return version;
+        },
+        () => unchanged,
+      );
+    } catch {
+      storageFailed();
+      return undefined;
+    }
+  };
+  // The profile fields a job carries, the version they were saved as, and a
+  // log line so the suggestion can read recent briefs. An empty profile adds
+  // nothing and never blocks a job.
+  const jobBrand = async (withAssets, kind, brief) => {
+    const profile = brandProfile(withAssets);
+    const version = await commitProfile();
+    if (version === undefined) return null;
+    jobLog = BV.logJob(jobLog, { at: new Date().toISOString(), kind, brief, ...(version ? { brand_profile_version: version } : {}) });
+    try {
+      localStorage.setItem(LS_JOB_LOG, JSON.stringify(jobLog));
+    } catch {
+      // Quota exceeded: the log still works for this session.
+    }
+    return { ...(profile ? { brand_profile: profile } : {}), ...(version ? { brand_profile_version: version } : {}) };
+  };
+  const fmt = (key, vars) => t(key).replace(/\{(\w+)\}/g, (_, k) => String(vars[k]));
+  const dateLabel = (iso) => new Date(iso).toLocaleDateString(lang === 'zh' ? 'zh-TW' : 'en-GB', { year: 'numeric', month: 'short', day: 'numeric' });
+  const knowRow = (label, value) => {
+    const li = document.createElement('li');
+    const b = document.createElement('strong');
+    b.textContent = label;
+    li.append(b, document.createTextNode(`: ${value}`));
+    return li;
+  };
+  const renderKnow = () => {
+    const last = BV.latest(brandStore);
+    const counts = $('know-counts');
+    const grid = $('know-photos');
+    const next = $('know-next');
+    const hist = $('know-history');
+    counts.replaceChildren();
+    grid.replaceChildren();
+    hist.replaceChildren();
+    next.hidden = true;
+    $('know-history-title').hidden = last === null;
+    if (last === null) {
+      $('know-version').textContent = t('knowEmpty');
+      grid.hidden = true;
+      return;
+    }
+    const s = BV.summary(brandStore, last.version);
+    $('know-version').textContent = fmt('knowVersion', { v: s.version, d: dateLabel(s.saved_at) });
+    const none = t('knowNone');
+    counts.append(
+      knowRow(t('knowStory'), s.story_chars ? fmt('knowStoryValue', { n: s.story_chars }) : none),
+      knowRow(`${t('knowProducts')} (${s.products.length})`, s.products.length ? s.products.map((p) => p.name).join(', ') : none),
+      knowRow(`${t('knowAudience')} (${s.audience.length})`, s.audience.length ? s.audience.join(', ') : none),
+      knowRow(`${t('knowColours')} (${s.colours.length})`, s.colours.length ? s.colours.join(', ') : none),
+      knowRow(t('knowLogo'), s.has_logo ? t('knowYes') : none),
+      knowRow(t('knowPhotos'), s.photos.length ? String(s.photos.length) : none),
+    );
+    grid.hidden = s.photos.length === 0;
+    for (const ph of s.photos) {
+      const cell = document.createElement('figure');
+      cell.className = 'know-photo';
+      const img = document.createElement('img');
+      img.src = assetToDataUrl(ph.asset_data);
+      img.alt = ph.description ?? '';
+      const cap = document.createElement('figcaption');
+      cap.textContent = `${ph.product ? fmt('knowPhotoTag', { p: ph.product }) : t('knowPhotoUnlinked')} · ${ph.description ?? t('knowNoDescription')}`;
+      cell.append(img, cap);
+      grid.append(cell);
+    }
+    const hint = BV.suggest(brandStore, jobLog);
+    if (hint) {
+      next.textContent = fmt('knowNext', { p: hint.product });
+      next.hidden = false;
+    }
+    for (const h of BV.history(brandStore)) {
+      const li = document.createElement('li');
+      const what = h.version === 1 && h.changes.length === 0
+        ? t('knowChangeStart')
+        : h.changes.length
+          ? h.changes.map((c) => `${c.delta > 0 ? '+' : ''}${c.delta} ${t('knowField')[c.field]}`).join(', ')
+          : t('knowChangeNone');
+      li.textContent = `v${h.version} · ${dateLabel(h.saved_at)} · ${what}`;
+      hist.append(li);
+    }
+  };
+
   function refreshSettingsState() {
     brandState.textContent = brandText() ? t('brandSaved') : t('brandEmpty');
     const stored = PROVIDER_IDS.filter((id) => keyFor(id) !== '');
@@ -644,6 +923,7 @@
     refreshSettingsState();
     renderAssets();
     renderProfile();
+    renderKnow();
     brandInput.focus();
   }
   function closeDrawer() {
@@ -657,7 +937,7 @@
   $('close-drawer').addEventListener('click', closeDrawer);
   backdrop.addEventListener('click', closeDrawer);
 
-  $('save-settings').addEventListener('click', () => {
+  $('save-settings').addEventListener('click', async () => {
     const text = brandInput.value.trim();
     if (text) localStorage.setItem(LS_BRAND, text);
     else localStorage.removeItem(LS_BRAND);
@@ -667,6 +947,8 @@
       $(`key-${id}`).value = '';
     }
     refreshSettingsState();
+    await commitProfile();
+    renderKnow();
   });
   $('clear-settings').addEventListener('click', () => {
     localStorage.removeItem(LS_BRAND);
@@ -682,6 +964,13 @@
     localStorage.removeItem(LS_PRODUCTS);
     localStorage.removeItem(LS_AUDIENCE);
     localStorage.removeItem(LS_COLOURS);
+    localStorage.removeItem(LS_BRAND_STORE);
+    localStorage.removeItem(LS_JOB_LOG);
+    brandStore = BV.emptyStore();
+    jobLog = [];
+    if (idb) {
+      writeChain = writeChain.then(() => idbTx(idb, 'readwrite', (os) => os.delete(IDB_KEY))).catch(storageFailed);
+    }
     for (const id of PROVIDER_IDS) localStorage.removeItem(lsKey(id));
     logo = null;
     photos = [];
@@ -692,6 +981,7 @@
     refreshSettingsState();
     renderAssets();
     renderProfile();
+    renderKnow();
     resetSession();
   });
 
@@ -734,14 +1024,19 @@
     if (isAsset(data.logo)) logo = data.logo;
     if (Array.isArray(data.photos)) {
       photos = data.photos.filter(isAsset).slice(0, 6)
-        .map((p) => (typeof p.product === 'string' && p.product.trim() !== ''
-          ? { mime_type: p.mime_type, data: p.data, product: p.product.trim().slice(0, 120) }
-          : { mime_type: p.mime_type, data: p.data }));
+        .map((p) => ({
+          mime_type: p.mime_type,
+          data: p.data,
+          ...(typeof p.product === 'string' && p.product.trim() !== '' ? { product: p.product.trim().slice(0, 120) } : {}),
+          ...(typeof p.description === 'string' && p.description.trim() !== '' ? { description: p.description.trim().slice(0, 300) } : {}),
+        }));
     }
     persistAssets();
+    await commitProfile();
     refreshSettingsState();
     renderAssets();
     renderProfile();
+    renderKnow();
     $('profile-state').textContent = t('importDone');
   });
 
@@ -765,9 +1060,14 @@
     if (!files.length) return;
     const maxPhotos = config.limits.max_photos ?? 6;
     const maxBytes = config.limits.max_photo_bytes ?? 4_000_000;
-    const next = [];
+    // New photos join the saved ones, up to the limit; nothing is replaced.
+    const next = [...photos];
     let dropped = false;
-    for (const file of files.slice(0, maxPhotos)) {
+    for (const file of files) {
+      if (next.length >= maxPhotos) {
+        dropped = true;
+        break;
+      }
       const asset = await readFileAsset(file, maxBytes);
       if (asset) next.push(asset);
       else dropped = true;
@@ -1252,10 +1552,14 @@
     const brief = briefInput.value.trim();
     setBusy(true);
     showStatus(t('queued'));
-    const profile = brandProfile(false);
+    const brand = await jobBrand(false, 'copy', brief);
+    if (!brand) {
+      setBusy(false);
+      return;
+    }
     try {
       const job = await submitJob(
-        { brief, brand_text: brandText(), provider: auth.provider, ...(profile ? { brand_profile: profile } : {}) },
+        { brief, brand_text: brandText(), provider: auth.provider, ...brand },
         auth,
       );
       if (job.status === 'done' && job.result) {
@@ -1287,7 +1591,8 @@
     const brief = briefInput.value.trim();
     const v = versions[selected];
     const from = selected + 1;
-    const profile = brandProfile(false);
+    const brand = await jobBrand(false, 'copy', brief);
+    if (!brand) return;
     setBusy(true);
     showStatus(t('queued'));
     try {
@@ -1302,7 +1607,7 @@
           ...(assumptions ? { assumptions } : {}),
           ...(questions.length ? { questions } : {}),
           comment,
-          ...(profile ? { brand_profile: profile } : {}),
+          ...brand,
         },
         auth,
       );
@@ -1578,7 +1883,8 @@
       showStatus(t('errInternal'), { error: true });
       return;
     }
-    const profile = brandProfile(true);
+    const brand = await jobBrand(true, 'image', briefInput.value.trim());
+    if (!brand) return;
     const payload = {
       copy: draft,
       approved_hash,
@@ -1587,8 +1893,8 @@
       provider: auth.provider,
       text_mode: textModeSelect.value,
       format: formatSelect.value,
+      ...brand,
       ...(selectedTemplate ? { template: selectedTemplate } : {}),
-      ...(profile ? { brand_profile: profile } : {}),
     };
     setBusy(true);
     setImageBusy(true);
@@ -1633,7 +1939,8 @@
       showStatus(t('errInternal'), { error: true });
       return;
     }
-    const profile = brandProfile(true);
+    const brand = await jobBrand(true, 'image', briefInput.value.trim());
+    if (!brand) return;
     const payload = {
       copy,
       approved_hash,
@@ -1643,7 +1950,7 @@
       format: eFormat.value,
       template: eTemplate.value,
       previous: versionForWire(v),
-      ...(profile ? { brand_profile: profile } : {}),
+      ...brand,
     };
     // A new template or format draws a new picture, so it needs the key.
     const switching = eFormat.value !== v.format || eTemplate.value !== (v.template || 'full-bleed-bottom-band');
@@ -1683,7 +1990,8 @@
     const auth = providerAuth();
     if (!auth) return;
     const v = imageVersions[iselected];
-    const profile = brandProfile(true);
+    const brand = await jobBrand(true, 'image', briefInput.value.trim());
+    if (!brand) return;
     const payload = {
       copy: v.copy,
       approved_hash: v.approved_hash,
@@ -1693,7 +2001,7 @@
       format: v.format,
       previous: versionForWire(v),
       comment,
-      ...(profile ? { brand_profile: profile } : {}),
+      ...brand,
     };
     const parent = iselected + 1;
     setBusy(true);
