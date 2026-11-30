@@ -853,19 +853,15 @@ test('reply rules: the assumptions line comes after a draft and the scope line a
 
 // --- quality checks are hints (CP-08) ------------------------------------------------
 
-test('advisory: a body of three sentences ships with a plain hint after one repair; a withheld claim and a bad shape still stop', async () => {
+test('advisory: a body of three sentences ships with a plain hint after one writer call; a withheld claim and a bad shape still stop', async () => {
   const longBody = JSON.parse(JSON.stringify(GOLDEN.model_output));
   longBody.versions[0].body = 'A warm cup. A reusable tin. A quiet evening.';
   const raw = JSON.stringify(longBody);
   const r = await run([raw, raw], { brief: GOLDEN.brief, brandText: GOLDEN.brand_text, localize: (l) => l });
   assert.equal(r.view?.status, 'done', JSON.stringify(r.view?.error));
-  assert.equal(r.calls.length, 2, 'one repair call names the check');
-  assert.match(r.calls[1]?.body ?? '', /body has more than 2 sentences/);
+  assert.equal(r.calls.length, 1, 'a hint costs no repair call');
   assert.deepEqual(r.view?.result?.versions[0]?.hints, ['The body has more than 2 sentences.']);
   assert.equal(r.view?.result?.versions.length, 3);
-  // A repair that fixes it ships clean.
-  const fixed = await run([raw, JSON.stringify(GOLDEN.model_output)], { brief: GOLDEN.brief, brandText: GOLDEN.brand_text, localize: (l) => l });
-  assert.equal(fixed.view?.result?.versions[0]?.hints, undefined);
   // The persistent unsupported claim still withholds the affected version.
   const unsupported = await run([raw, raw], { brief: GOLDEN.brief, brandText: GOLDEN.brand_text, localize: (l) => l, score: (count) => Array.from({ length: count }, (_, i) => passingScore({ unsupported: i === 0 })) });
   assert.equal(unsupported.view?.result?.versions.length, 2);

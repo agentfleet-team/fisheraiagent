@@ -101,7 +101,10 @@ test('speed: a running job reports what it is doing, in the order of the work, a
   const repaired = JSON.parse(RAW);
   repaired.versions[0].body = 'A warm cup. A reusable tin. A quiet evening.';
   const again = await run({ delay: DELAY, texts: [JSON.stringify(repaired), RAW] });
-  assert.deepEqual(again.steps, ['writing', 'checking', 'improving', 'checking', 'translating']);
+  assert.equal(again.calls.length, 1, 'quality-only draft skips repair');
+  assert.deepEqual(again.steps, ['writing', 'checking', 'translating']);
+  const bad = await run({ delay: DELAY, texts: ['not json', RAW] });
+  assert.deepEqual(bad.steps, ['writing', 'improving', 'checking', 'translating']);
 });
 
 test('speed: failed scorer rows are hints and cost no repair call; an unsupported claim still does and is still withheld', async () => {

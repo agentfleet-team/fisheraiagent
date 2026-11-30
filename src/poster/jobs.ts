@@ -246,7 +246,9 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
       logLine(ctx.sink, 'node_end', { ...fields, mismatches: problems.length, ms: ctx.now() - checkStart });
       return { versions: kept.map(({ v }) => v), assumptions: c.assumptions, questions: c.questions, strategies: kept.flatMap(({ i }) => c.strategies[i] ?? []), brief: c.brief };
     };
-    if (!checked.ok && (checked.kind === 'advisory' || checked.kind === 'unsupported')) {
+    // A shape-valid, grounded draft with only hints ships after one writer call.
+    if (!checked.ok && checked.kind === 'advisory') return stand(checked.candidate, checked.problems);
+    if (!checked.ok && checked.kind === 'unsupported') {
       if (attempt >= MAX_REPAIR_CALLS) return stand(checked.candidate, checked.problems);
       standing = { candidate: checked.candidate, problems: checked.problems };
     }
