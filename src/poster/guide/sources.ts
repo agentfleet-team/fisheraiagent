@@ -7,7 +7,7 @@
 
 import type { Confidence } from './lf8.js';
 
-export const SOURCES_VERSION = 'sources-v2';
+export const SOURCES_VERSION = 'sources-v3';
 export const SOURCES_READ_ON = '2026-10-12';
 
 export interface Source {
@@ -149,9 +149,9 @@ export const SOURCES: readonly Source[] = [
   {
     id: 'src-reviews',
     topic: 'Reviews and customer photos',
-    ref: 'no page opened',
-    confidence: 'UNVERIFIED',
-    note: 'Treat the rule as a standing safety rule. UNVERIFIED: the platform review-solicitation rules and customer-photo consent rules.',
+    ref: 'https://support.google.com/business/answer/6103862?hl=en',
+    confidence: 'HIGH',
+    note: 'HIGH only for this: customer photos can appear on the Business Profile, and the owner can request removal (the same page as the profile photo specification). UNVERIFIED: a Google policy on asking for reviews was not opened, and customer-photo consent rules. Treat the rule as a standing safety rule.',
   },
   {
     id: 'src-festival-dates',

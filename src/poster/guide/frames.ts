@@ -7,7 +7,7 @@
 
 import type { Confidence } from './lf8.js';
 
-export const FRAMES_VERSION = 'frames-v2';
+export const FRAMES_VERSION = 'frames-v3';
 
 export interface Frame {
   id: string;
@@ -19,6 +19,9 @@ export interface Frame {
   // The source's own qualification of the label, when one part of the row
   // differs from the rest (rendered into the prompt as it stands).
   confidence_note?: string;
+  // Words that name this frame (or its author) in plain text. A member-visible
+  // string never holds one; the leak check is built from these rows.
+  hidden: readonly string[];
 }
 
 export const FRAME_LIBRARY: readonly Frame[] = [
@@ -29,6 +32,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'do not state the origin or the inventor as fact',
     source: 'src-frames-aida',
     confidence: 'LOW',
+    hidden: ['aida'],
   },
   {
     id: 'AIDCA',
@@ -37,6 +41,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'conviction is a proof line the member supplied (a real price, a real review), not an adjective',
     source: 'src-frames-aida',
     confidence: 'LOW',
+    hidden: ['aidca'],
   },
   {
     id: 'AIDMA',
@@ -45,6 +50,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'one memory line, not five slogans',
     source: 'src-frames-aida',
     confidence: 'LOW',
+    hidden: ['aidma'],
   },
   {
     id: 'AISAS',
@@ -54,6 +60,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     source: 'src-frames-aida',
     confidence: 'LOW',
     confidence_note: 'AISAS and DECAX are both LOW: secondary notes, pages not opened',
+    hidden: ['aisas', 'decax'],
   },
   {
     id: 'PAS',
@@ -62,6 +69,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'do not invent a pain; do not agitate health',
     source: 'src-frames-pas',
     confidence: 'LOW',
+    hidden: ['pas'],
   },
   {
     id: 'BAB',
@@ -70,6 +78,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'the bridge names the brand and a searchable place',
     source: 'src-frames-pas',
     confidence: 'LOW',
+    hidden: ['bab'],
   },
   {
     id: '4U',
@@ -79,6 +88,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     source: 'src-frames-pas',
     confidence: 'UNVERIFIED',
     confidence_note: 'the expansion of the letters is unverified',
+    hidden: ['4u'],
   },
   {
     id: 'FAB',
@@ -87,6 +97,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'the benefit is the desire the poster leads with, and only if true',
     source: 'src-frames-pas',
     confidence: 'LOW',
+    hidden: ['fab'],
   },
   {
     id: 'StoryBrand',
@@ -95,6 +106,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'the customer is the hero, the brand is the guide',
     source: 'src-frames-storybrand',
     confidence: 'LOW',
+    hidden: ['storybrand'],
   },
   {
     id: 'JTBD',
@@ -104,6 +116,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     source: 'src-frames-jtbd',
     confidence: 'HIGH',
     confidence_note: 'HIGH for the abstract only',
+    hidden: ['jtbd', 'jobs to be done'],
   },
   {
     id: 'VPC',
@@ -112,6 +125,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'force one job, one pain and one gain before copy',
     source: 'src-frames-vpc',
     confidence: 'LOW',
+    hidden: ['vpc', 'value proposition canvas'],
   },
   {
     id: 'Unity',
@@ -122,6 +136,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     source: 'src-frames-unity',
     confidence: 'HIGH',
     confidence_note: 'HIGH for unity only; reciprocity, commitment, social proof, authority, liking and scarcity are LOW (search snippets)',
+    hidden: ['cialdini'],
   },
   {
     id: 'Awareness',
@@ -130,6 +145,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'a bare "best" claim is a late-stage sophistication error and also a legal risk',
     source: 'src-frames-awareness',
     confidence: 'LOW',
+    hidden: ['schwartz', 'awareness level', 'market sophistication', 'sophistication level'],
   },
   {
     id: 'Funnel',
@@ -138,6 +154,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'do not tell the member that people move down a funnel in order',
     source: 'src-frames-funnel',
     confidence: 'LOW',
+    hidden: ['funnel', 'tofu', 'mofu', 'bofu'],
   },
   {
     id: 'Flywheel',
@@ -147,6 +164,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     source: 'src-frames-flywheel',
     confidence: 'HIGH',
     confidence_note: 'HIGH for the flywheel; the consent rule is unverified',
+    hidden: ['flywheel'],
   },
   {
     id: 'MessyMiddle',
@@ -155,6 +173,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'use the biases only with true claims; give a true reason to stop the loop',
     source: 'src-frames-messy-middle',
     confidence: 'HIGH',
+    hidden: ['messy middle'],
   },
   {
     id: 'Ladders',
@@ -163,6 +182,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'do not merge them; a brand poster names a value, not a discount stack',
     source: 'src-frames-ladders',
     confidence: 'LOW',
+    hidden: ['brand ladder', 'value ladder'],
   },
   {
     id: 'Temperature',
@@ -171,6 +191,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'do not invent a 7-day or 30-day window as a platform fact',
     source: 'src-frames-temperature',
     confidence: 'LOW',
+    hidden: ['audience temperature'],
   },
   {
     id: 'RFM',
@@ -179,6 +200,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'the poster for a loyal customer is not the poster for a lapsed one; state no retention percentage',
     source: 'src-frames-rfm',
     confidence: 'LOW',
+    hidden: ['rfm'],
   },
   {
     id: 'ValueEquation',
@@ -187,5 +209,6 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     guardrail: 'raise the dream and the likelihood with true proof; cut delay and effort in the CTA; each piece must be true',
     source: 'src-frames-hormozi',
     confidence: 'LOW',
+    hidden: ['hormozi', 'value equation'],
   },
 ];

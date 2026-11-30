@@ -410,7 +410,7 @@ test('numbered answer: an answer marks the field given and the question leaves t
       questions: [{ field: 'platform', text: 'Where will it run?' }],
       comment: '1: Instagram',
     },
-    [JSON.stringify({ changes: { cta: 'Tag a tea-loving friend' }, life_forces: [8] })],
+    [JSON.stringify({ changes: { cta: 'Tag a tea-loving friend' }, life_forces: [8], considered: [8, 2, 7], headline_leads: 8 })],
     calls,
   );
   assert.equal(view.status, 'done', JSON.stringify(view.error));
@@ -468,7 +468,7 @@ test('revision job: one version comes back with the merged draft and the prompt 
       feeling: PREV_FEELING as string,
       comment: 'Punch up the headline.',
     },
-    [JSON.stringify({ changes: { headline: 'A warmer cup for winter' }, life_forces: [5] })],
+    [JSON.stringify({ changes: { headline: 'A warmer cup for winter' }, life_forces: [5], considered: [5, 2, 7], headline_leads: 5 })],
     calls,
   );
   assert.equal(view.status, 'done', JSON.stringify(view.error));

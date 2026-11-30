@@ -46,7 +46,7 @@ export function buildRepairPrompt(
     '</previous_draft>',
     'The previous output failed these checks:',
     ...problems.map((p) => `- ${p}`),
-    'Rewrite the output as the JSON object. Remove every fact the sources do not hold and every internal term from the labels.',
+    'Rewrite the output as the JSON object. Fix each listed check. Remove every fact the sources do not hold and every internal term from the labels, the copy and the assumptions.',
   ].join('\n');
 }
 
@@ -105,6 +105,6 @@ export function buildReviseRepairPrompt(
     '</previous_output>',
     'The previous output failed these checks:',
     ...problems.map((p) => `- ${p}`),
-    'Write the revision again as the {"changes": {...}} object. Remove every fact the sources do not hold and every internal term from the labels.',
+    'Write the revision again as the {"changes": {...}} object. Fix each listed check. Remove every fact the sources do not hold and every internal term from the labels, the copy and the assumptions.',
   ].join('\n');
 }

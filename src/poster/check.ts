@@ -14,6 +14,8 @@ import {
 } from './contract.js';
 import { z } from 'zod';
 import { FRAME_OF, type FrameId } from './copyprompt.js';
+import { desireProblems } from './judge.js';
+import { internalTermPattern } from './vocabulary.js';
 
 // The check node: parse the model output into the agreed JSON object, then
 // look for facts the brief and the brand text do not hold. The fact check is
@@ -34,15 +36,22 @@ export interface InternalStrategy {
   life_forces: number[];
 }
 
+export interface CheckPass {
+  ok: true;
+  versions: CopyVersion[];
+  assumptions: Assumptions;
+  questions: Question[];
+  strategies: InternalStrategy[];
+}
+
+// `misaligned` is the S20 hint: the independent judge read a headline as a
+// different desire than the chosen lead. It is a hint, not a gate (port map
+// CP-08: a failed judge row withholds nothing but an unsupported claim), so it
+// carries the candidate that stands when the repair call does not fix it.
 export type CheckResult =
-  | {
-      ok: true;
-      versions: CopyVersion[];
-      assumptions: Assumptions;
-      questions: Question[];
-      strategies: InternalStrategy[];
-    }
-  | { ok: false; kind: 'unreadable' | 'invented'; problems: string[] };
+  | CheckPass
+  | { ok: false; kind: 'unreadable' | 'invented'; problems: string[] }
+  | { ok: false; kind: 'misaligned'; problems: string[]; candidate: CheckPass };
 
 const FENCE = /^```(?:json)?\s*([\s\S]*?)\s*```$/;
 
@@ -61,8 +70,10 @@ const consideredSchema = z
   .refine((ids) => new Set(ids).size === ids.length, { message: 'considered drivers must be distinct' });
 const driverSchema = z.number().int().min(1).max(8);
 
-// S20 (internal): the drivers named in "life_forces" come from the three the
-// engine considered, and the headline leads with the first one.
+// S20 (internal), the claims half: the drivers named in "life_forces" come
+// from the three the engine considered, and the writer says the headline leads
+// with the first one. Both inputs are required. The writer's word is not the
+// evidence: the independent judge (judge.ts) reads the headline itself.
 export function driverProblems(v: {
   life_forces: readonly number[];
   considered?: readonly number[] | undefined;
@@ -70,13 +81,10 @@ export function driverProblems(v: {
 }): string[] {
   const out: string[] = [];
   const lead = v.life_forces[0];
-  if (v.considered !== undefined) {
-    const outside = v.life_forces.filter((d) => !v.considered?.includes(d));
-    if (outside.length > 0) out.push('a driver is not one of the three considered');
-  }
-  if (v.headline_leads !== undefined && v.headline_leads !== lead) {
-    out.push('the headline leads with a driver other than the first one named');
-  }
+  if (v.considered === undefined) out.push('"considered" is required with "life_forces"');
+  else if (v.life_forces.some((d) => !v.considered?.includes(d))) out.push('a driver is not one of the three considered');
+  if (v.headline_leads === undefined) out.push('"headline_leads" is required with "life_forces"');
+  else if (v.headline_leads !== lead) out.push('the headline leads with a driver other than the first one named');
   return out;
 }
 
@@ -158,23 +166,21 @@ export function parseRevision(raw: string): ModelRevision | undefined {
 
 const norm = (s: string): string => s.normalize('NFKC');
 
-// Words a member never sees: framework names, Life Force codes and rubric
-// terms. A member-visible string that holds one is refused.
-const FORBIDDEN_MEMBER_TERMS =
-  /\b(aida|aidca|aidma|aisas|bab|4p'?s|4u|pas|vpc|fab|rfm|decax|storybrand|jtbd|tofu|mofu|bofu|hormozi|cialdini|schwartz|messy\s+middle|learned\s+wants?|blind\s*spots?|life\s*force\s*-?\s*(?:8|eight)?|lf\s*-?\s*\d|cashvertising|rubric|framework)\b/iu;
-
+// Words a member never sees: framework names, Life Force names and codes and
+// rubric terms. The list is built from the guide data (vocabulary.ts). A
+// member-visible string that holds one is refused.
 export function memberTextProblem(text: string): string | undefined {
-  const match = FORBIDDEN_MEMBER_TERMS.exec(norm(text));
+  const match = internalTermPattern().exec(norm(text));
   return match === null ? undefined : `"${match[0]}" is internal vocabulary — use plain words`;
 }
 
-// Generated copy (headline, sub, body, points, cta) must not carry internal
-// vocabulary either. A term the member wrote in the brief, the brand text, the
-// comment or a literal replacement is the member's own word and stays.
+// Generated text (headline, sub, body, points, cta, the assumptions the page
+// shows) must not carry internal vocabulary either. A term the member wrote in
+// the brief, the brand text, the comment or a literal replacement is the
+// member's own word and stays.
 export function copyTextProblem(text: string, memberSource: string): string | undefined {
-  const re = new RegExp(FORBIDDEN_MEMBER_TERMS.source, 'giu');
   const own = norm(memberSource).toLowerCase();
-  for (const m of norm(text).matchAll(re)) {
+  for (const m of norm(text).matchAll(internalTermPattern('giu'))) {
     if (!own.includes(m[0].toLowerCase())) return `"${m[0]}" is internal vocabulary — use plain words`;
   }
   return undefined;
@@ -237,6 +243,9 @@ export interface DraftSources {
   // The purpose the member gave with the request; absent, the model's
   // inferred value stands (marked assumed).
   givenPurpose?: Purpose | undefined;
+  // The desire the independent judge read in each version's headline (0 =
+  // none), in version order. Absent, S20's judged half has not run.
+  headlineDesires?: readonly number[] | undefined;
 }
 
 // The angle labels and feeling phrases are member-visible: refuse a label
@@ -288,8 +297,17 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   };
   const questions = normalizeQuestions(parsed.questions, assumptions);
   const problems = [...labelProblems(parsed.versions), ...questionProblems(questions)];
+  const own = `${sources.brief}\n${sources.brandText}`;
+  const shown: [string, string][] = [
+    ['audience', assumptions.audience.value],
+    ['platform', assumptions.platform.value],
+  ];
+  for (const [name, value] of shown) {
+    const bad = copyTextProblem(value, own);
+    if (bad) problems.push(`the ${name} assumption ${bad}`);
+  }
   parsed.versions.forEach((v, i) => {
-    const bad = copyTextProblem(draftText(v), `${sources.brief}\n${sources.brandText}`);
+    const bad = copyTextProblem(draftText(v), own);
     if (bad) problems.push(`version ${i + 1}: the copy ${bad}`);
     for (const d of driverProblems(v)) problems.push(`version ${i + 1}: ${d}`);
   });
@@ -304,7 +322,11 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     frame: FRAME_OF[assumptions.purpose.value],
     life_forces: v.life_forces,
   }));
-  return { ok: true, versions, assumptions, questions, strategies };
+  const pass: CheckPass = { ok: true, versions, assumptions, questions, strategies };
+  const judged = sources.headlineDesires;
+  const s20 = judged === undefined ? [] : desireProblems(parsed.versions.map((v) => v.life_forces[0] ?? 0), judged);
+  if (s20.length > 0) return { ok: false, kind: 'misaligned', problems: s20, candidate: pass };
+  return pass;
 }
 
 export interface ReviseSources {
@@ -326,6 +348,8 @@ export interface ReviseSources {
   // verbatim after the model's changes; the member's text wins.
   replacements: Readonly<Partial<CopyDraft>>;
   givenPurpose?: Purpose | undefined;
+  // The desire the independent judge read in the revised headline (0 = none).
+  headlineDesire?: number | undefined;
 }
 
 export function checkRevision(raw: string, sources: ReviseSources): CheckResult {
@@ -364,6 +388,14 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
     .join('\n');
   const badCopy = copyTextProblem(draftText(draft), own);
   if (badCopy) problems.push(`the copy ${badCopy}`);
+  const patchedShown: [string, string | undefined][] = [
+    ['audience', patched.audience?.value],
+    ['platform', patched.platform?.value],
+  ];
+  for (const [name, value] of patchedShown) {
+    const bad = value === undefined ? undefined : copyTextProblem(value, own);
+    if (bad) problems.push(`the ${name} assumption ${bad}`);
+  }
   if (patch.life_forces !== undefined) {
     for (const d of driverProblems({
       life_forces: patch.life_forces,
@@ -384,11 +416,17 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   const facts = factProblems(memberText, source, 'none of the brief, the brand text, the comment or the previous draft');
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
-  return {
+  const pass: CheckPass = {
     ok: true,
     versions: [version],
     assumptions,
     questions,
     strategies: [{ frame: FRAME_OF[assumptions.purpose.value], life_forces: patch.life_forces ?? [] }],
   };
+  const lead = patch.life_forces?.[0];
+  if (lead !== undefined && sources.headlineDesire !== undefined) {
+    const s20 = desireProblems([lead], [sources.headlineDesire]);
+    if (s20.length > 0) return { ok: false, kind: 'misaligned', problems: s20, candidate: pass };
+  }
+  return pass;
 }

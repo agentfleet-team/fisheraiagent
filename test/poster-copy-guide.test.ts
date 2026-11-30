@@ -4,6 +4,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { checkDraft, checkRevision, driverProblems, memberTextProblem } from '../src/poster/check.js';
+import { createCopyModel } from '../src/poster/models.js';
+import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
+import { parseJudgment, JUDGE_SYSTEM_PROMPT } from '../src/poster/judge.js';
+import { INTERNAL_TERMS } from '../src/poster/vocabulary.js';
+import { fakeProviderFetch, type FakeCall } from './fakes-poster.js';
 import { COPY_GUIDE_BLOCK, COPY_PROMPT_VERSION, GUIDE_DATA_VERSIONS } from '../src/poster/copyprompt.js';
 import { BLIND_SPOTS } from '../src/poster/guide/blindspots.js';
 import { FRAME_LIBRARY } from '../src/poster/guide/frames.js';
@@ -308,4 +313,204 @@ test('member output: internal terms in generated copy are refused, the member\'s
   assert.equal(revise({ headline: 'A warm tin for winter' }), true);
   assert.equal(revise({ headline: 'Aida for everyone' }), false);
   assert.equal(revise({ headline: 'A warm tin for winter' }, { cta: 'Aida night out' }), true, 'literal member edit');
+});
+
+// --- S20 independent judge (round 3) ------------------------------------------
+// The writer's tags are claims. A separate judge call reads only the headline,
+// and code compares its answer with the chosen lead.
+
+const HONEST = [5, 7, 1];
+const COMFORT_ROMANCE = { life_forces: [4, 5], considered: [4, 5, 7], headline_leads: 4 };
+
+test('S20 judged: self-consistent romance tags on the comfort headline fail; aligned tags pass', () => {
+  const run = (patch: Record<string, unknown>, headlineDesires: number[]) =>
+    checkDraft(draftWith(patch), { ...DRAFT_SOURCES, headlineDesires });
+  assert.equal(run({}, HONEST).ok, true, 'aligned control');
+  const lie = run(COMFORT_ROMANCE, HONEST);
+  assert.equal(lie.ok, false, 'the tags agree with each other; the judge reads comfort');
+  if (!lie.ok) {
+    assert.equal(lie.kind, 'misaligned');
+    assert.equal(lie.candidate.ok, true, 'S20 is a hint: the candidate rides along');
+  }
+  assert.equal(run({}, [0, 7, 1]).ok, false, 'a headline that fits none of the eight is not the chosen lead');
+  assert.equal(run({}, [2, 7, 1]).ok, false, 'the judge reads the second desire');
+  // The pure check without a judge answer does not claim to have run S20.
+  assert.equal(checkDraft(draftWith({}), DRAFT_SOURCES).ok, true);
+});
+
+test('S20 judged: a revision that declares drivers supplies both claims and passes the judge', () => {
+  const { angle, feeling, life_forces: _l, considered: _c, headline_leads: _h, ...previous } = ORIGINAL;
+  const revise = (patch: Record<string, unknown>, headlineDesire?: number) =>
+    checkRevision(JSON.stringify(patch), {
+      ...DRAFT_SOURCES,
+      previous,
+      angle,
+      feeling,
+      assumptions: ['purpose', 'audience', 'platform'].reduce((a, k) => ({ ...a, [k]: GOLDEN.model_output[k] }), {} as never),
+      comment: 'Write a shorter headline',
+      questions: GOLDEN.model_output.questions,
+      lockedFields: new Set(),
+      replacements: {},
+      headlineDesire,
+    });
+  const changes = { headline: 'Warm up with tea' };
+  assert.equal(revise({ changes }).ok, true, 'ordinary revision');
+  assert.equal(revise({ changes, life_forces: [4] }).ok, false, 'drivers without considered and headline_leads');
+  assert.equal(revise({ changes, life_forces: [4], considered: [4, 5, 7] }).ok, false, 'headline_leads missing');
+  assert.equal(revise({ changes, life_forces: [4], headline_leads: 4 }).ok, false, 'considered missing');
+  assert.equal(revise({ changes, life_forces: [5], considered: [5, 2, 7], headline_leads: 5 }, 5).ok, true);
+  const lie = revise({ changes, life_forces: [4], considered: [4, 5, 7], headline_leads: 4 }, 5);
+  assert.equal(lie.ok, false);
+  if (!lie.ok) assert.equal(lie.kind, 'misaligned');
+});
+
+test('judge reply: only the typed object for exactly these headlines parses', () => {
+  const good = JSON.stringify({ judgments: [{ index: 1, desire: 5 }, { index: 2, desire: 0 }] });
+  assert.deepEqual(parseJudgment(good, 2), [5, 0]);
+  assert.deepEqual(parseJudgment('```json\n' + good + '\n```', 2), [5, 0]);
+  for (const bad of [
+    'five',
+    JSON.stringify({ judgments: [{ index: 1, desire: 5 }] }),
+    JSON.stringify({ judgments: [{ index: 1, desire: 5 }, { index: 1, desire: 2 }] }),
+    JSON.stringify({ judgments: [{ index: 1, desire: 9 }, { index: 2, desire: 2 }] }),
+    JSON.stringify({ judgments: [{ index: 1, desire: 5 }, { index: 3, desire: 2 }] }),
+    JSON.stringify({ judgments: [{ index: 1, desire: 5, why: 'x' }, { index: 2, desire: 2 }] }),
+    JSON.stringify({ verdict: [5, 2] }),
+  ]) {
+    assert.equal(parseJudgment(bad, 2), undefined, bad);
+  }
+  assert.ok(!/life_forces|headline_leads|considered/.test(JUDGE_SYSTEM_PROMPT), 'the judge never sees the writer tags');
+});
+
+const KEY = 'SEED-GEMINI-KEY-s20r3';
+async function runJob(texts: string[], judge: (h: string[]) => number[]) {
+  const calls: FakeCall[] = [];
+  const judgeCalls: FakeCall[] = [];
+  const lines: string[] = [];
+  const store = new CopyJobStore({
+    logSink: (l) => lines.push(l),
+    modelFactory: (provider, apiKey) =>
+      createCopyModel({
+        provider,
+        apiKey,
+        model: 'gem-model',
+        fetchImpl: fakeProviderFetch({ provider: 'gemini', apiKey: KEY, texts, calls, judge, judgeCalls }, 'gem-model'),
+      }),
+  });
+  const out = store.submit('m', { brief: GOLDEN.brief, brand_text: GOLDEN.brand_text, provider: 'gemini', purpose: GOLDEN.purpose }, KEY);
+  assert.equal(out.kind, 'accepted');
+  if (out.kind !== 'accepted') throw new Error('not accepted');
+  let view: CopyJobView | undefined;
+  for (let i = 0; i < 400 && view?.status !== 'done' && view?.status !== 'failed'; i += 1) {
+    await new Promise((r) => setTimeout(r, 5));
+    view = store.get('m', out.jobId);
+  }
+  return { view, calls, judgeCalls, lines };
+}
+
+test('S20 job: a lying writer is caught by the judge, repaired once, and the repair prompt names the check', async () => {
+  const lying = draftWith(COMFORT_ROMANCE);
+  const fixed = draftWith({});
+  const r = await runJob([lying, fixed], () => HONEST);
+  assert.equal(r.view?.status, 'done');
+  assert.equal(r.calls.length, 2, 'one repair call');
+  assert.equal(r.judgeCalls.length, 2, 'the judge ran on each attempt');
+  assert.match(r.calls[1]?.body ?? '', /expresses a different desire/);
+  for (const c of r.judgeCalls) assert.doesNotMatch(c.body, /life_forces|headline_leads/, 'the judge saw no writer tag');
+  assert.ok(r.lines.some((l) => l.includes('"node":"judge"')));
+});
+
+test('S20 job: a hint, not a gate: a repair that still misreads ships the candidate and logs the count', async () => {
+  const lying = draftWith(COMFORT_ROMANCE);
+  const r = await runJob([lying, lying], () => HONEST);
+  assert.equal(r.view?.status, 'done');
+  assert.equal(r.calls.length, 2);
+  assert.ok(r.lines.some((l) => l.includes('"mismatches":1')), r.lines.join('\n'));
+});
+
+test('S20 job: an unreadable judge reply fails the job closed, it never falls back to the writer claim', async () => {
+  const store = new CopyJobStore({
+    logSink: () => undefined,
+    modelFactory: () => async (req) => (req.system === JUDGE_SYSTEM_PROMPT ? 'not json' : draftWith({})),
+  });
+  const out = store.submit('m', { brief: GOLDEN.brief, brand_text: GOLDEN.brand_text, provider: 'gemini', purpose: GOLDEN.purpose }, KEY);
+  assert.equal(out.kind, 'accepted');
+  if (out.kind !== 'accepted') throw new Error('not accepted');
+  let view: CopyJobView | undefined;
+  for (let i = 0; i < 400 && view?.status !== 'done' && view?.status !== 'failed'; i += 1) {
+    await new Promise((r) => setTimeout(r, 5));
+    view = store.get('m', out.jobId);
+  }
+  assert.equal(view?.status, 'failed');
+  assert.equal(view?.error?.code, 'bad_model_output');
+});
+
+// --- leak list from the guide data ---------------------------------------------
+
+test('leak list: built from the guide data, every frame name, alias and Life Force name is refused', () => {
+  for (const f of FRAME_LIBRARY) {
+    assert.ok(f.hidden.length > 0, `${f.id} has no hidden term`);
+    for (const t of f.hidden) {
+      assert.ok(INTERNAL_TERMS.includes(t), t);
+      assert.ok(memberTextProblem(`Use the ${t} approach`) !== undefined, t);
+    }
+  }
+  for (const f of LIFE_FORCE_8) assert.ok(memberTextProblem(`About ${f.name} today`) !== undefined, f.name);
+  for (const t of ['4Ps', 'Life Force 8', 'LF-3', 'rubric']) assert.ok(memberTextProblem(`A ${t} line`) !== undefined, t);
+  for (const ok of ['A warm cup for the cold months', 'Pass the tea', 'Fabric of the evening', 'Wheel of tea']) {
+    assert.equal(memberTextProblem(ok), undefined, ok);
+  }
+});
+
+test('member output: framework names in copy and in assumptions are refused; ordinary and literal text pass', () => {
+  const ok = (patch: Record<string, unknown>, top: Record<string, unknown> = {}) =>
+    checkDraft(JSON.stringify({ ...GOLDEN.model_output, ...top, versions: [{ ...ORIGINAL, ...patch }, ...GOLDEN.model_output.versions.slice(1)] }), DRAFT_SOURCES).ok;
+  assert.equal(ok({}), true);
+  assert.equal(ok({ headline: 'Use the flywheel approach' }), false);
+  assert.equal(ok({ body: 'Apply the brand ladder technique' }), false);
+  assert.equal(ok({}, { audience: { value: 'AIDA evaluation', given: false } }), false);
+  assert.equal(ok({}, { platform: { value: 'a funnel page', given: false } }), false);
+  assert.equal(
+    checkDraft(JSON.stringify({ ...GOLDEN.model_output, audience: { value: 'AIDA evaluation', given: true } }), {
+      ...DRAFT_SOURCES,
+      brief: `${GOLDEN.brief} The audience is the AIDA evaluation club.`,
+    }).ok,
+    true,
+    'a term the member wrote stays',
+  );
+  const { angle, feeling, life_forces: _l, considered: _c, headline_leads: _h, ...previous } = ORIGINAL;
+  const revise = (changes: Record<string, string>, extra: Record<string, unknown> = {}, patch: Record<string, unknown> = {}) =>
+    checkRevision(JSON.stringify({ changes, ...patch }), {
+      ...DRAFT_SOURCES,
+      previous,
+      angle,
+      feeling,
+      assumptions: ['purpose', 'audience', 'platform'].reduce((a, k) => ({ ...a, [k]: GOLDEN.model_output[k] }), {} as never),
+      comment: 'Write a shorter headline',
+      questions: GOLDEN.model_output.questions,
+      lockedFields: new Set(),
+      replacements: {},
+      ...extra,
+    }).ok;
+  assert.equal(revise({ headline: 'Use the flywheel approach' }), false);
+  assert.equal(revise({ headline: 'Warm up with tea' }, {}, { assumptions: { audience: { value: 'AIDA evaluation', given: false } } }), false);
+  assert.equal(revise({ headline: 'Warm up with tea' }), true);
+  assert.equal(
+    revise({ headline: 'Aida for everyone' }, { replacements: { headline: 'Aida for everyone' }, lockedFields: new Set(['headline']) }),
+    true,
+  );
+});
+
+test('CP-06 B3: the linked source states what the opened page supports and keeps the rest UNVERIFIED', () => {
+  const entry = SOURCES.find((s) => s.id === 'src-reviews');
+  const photo = SOURCES.find((s) => s.id === 'src-gbp-photo');
+  assert.ok(entry && photo);
+  assert.equal(entry.ref, photo.ref, 'the same opened Google Business Profile page');
+  assert.equal(entry.confidence, 'HIGH');
+  assert.match(entry.note, /HIGH only for this: customer photos can appear on the Business Profile, and the owner can request removal/);
+  assert.match(entry.note, /UNVERIFIED: a Google policy on asking for reviews was not opened/);
+  assert.match(entry.note, /customer-photo consent/);
+  const b3 = BLIND_SPOTS.find((b) => b.id === 'B3');
+  assert.equal(b3?.source, 'src-reviews');
+  assert.match(b3?.rule ?? '', /only when the member pastes the real one and confirms the rights/);
 });
