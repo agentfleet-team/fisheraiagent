@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { checkDraft, checkRevision } from './check.js';
-import { isReviseRequest, type CopyDraft, type CopyJobRequest, type CopyRequest, type Provider, type ReviseRequest, type Stage } from './contract.js';
+import { COPY_PROMPT_VERSION } from './copyprompt.js';
+import { isReviseRequest, type CopyDraft, type CopyResult, type Strategy, type CopyJobRequest, type CopyRequest, type Provider, type ReviseRequest, type Stage } from './contract.js';
 import { errorView, PosterError, posterCodeOf, type PosterErrorCode, type PosterErrorView } from './errors.js';
 import { logLine, type PosterLogFields, type PosterLogSink, type PosterNode } from './log.js';
 import type { CopyModel } from './models.js';
@@ -13,7 +14,7 @@ export interface CopyJobView {
   status: JobStatus;
   stage: Stage;
   provider: Provider;
-  result?: CopyDraft;
+  result?: CopyResult;
   error?: PosterErrorView;
 }
 
@@ -38,7 +39,7 @@ interface JobRecord {
   provider: Provider;
   status: JobStatus;
   finishedAt?: number;
-  result?: CopyDraft;
+  result?: CopyResult;
   error?: PosterErrorView;
 }
 
@@ -89,9 +90,10 @@ export class CopyJobStore {
     try {
       const model = this.deps.modelFactory(request.provider, apiKey);
       const ctx = { job_id: id, provider: request.provider, sink: this.deps.logSink };
-      record.result = isReviseRequest(request)
+      const made = isReviseRequest(request)
         ? await reviseAndCheck(model, request, ctx)
         : await draftAndCheck(model, request, ctx);
+      record.result = { ...made.draft, strategy: made.strategy, prompt_version: COPY_PROMPT_VERSION };
       record.status = 'done';
       logLine(this.deps.logSink, 'job_done', { job_id: id, provider: request.provider });
     } catch (err) {
@@ -128,7 +130,7 @@ interface Pipeline {
   system: string;
   firstPrompt: string;
   repairPrompt: (output: string, problems: string[]) => string;
-  check: (output: string) => { ok: true; draft: CopyDraft } | { ok: false; kind: 'unreadable' | 'invented'; problems: string[] };
+  check: (output: string) => { ok: true; draft: CopyDraft; strategy: Strategy } | { ok: false; kind: 'unreadable' | 'invented'; problems: string[] };
 }
 
 // The model node and the check node: one model call, then up to
@@ -136,7 +138,9 @@ interface Pipeline {
 // call is an attempt of its node and every check run a check attempt; each
 // logs node_start then node_end, or node_fail with the fixed code that
 // ends the job.
-async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogContext): Promise<CopyDraft> {
+type Made = { draft: CopyDraft; strategy: Strategy };
+
+async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogContext): Promise<Made> {
   const call = async (attempt: number, prompt: string): Promise<string> => {
     const fields: PosterLogFields = { node: pipeline.node, job_id: ctx.job_id, provider: ctx.provider, attempt };
     logLine(ctx.sink, 'node_start', fields);
@@ -156,7 +160,7 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     const checked = pipeline.check(output);
     if (checked.ok) {
       logLine(ctx.sink, 'node_end', fields);
-      return checked.draft;
+      return { draft: checked.draft, strategy: checked.strategy };
     }
     if (attempt >= MAX_REPAIR_CALLS) {
       const code: PosterErrorCode = checked.kind === 'invented' ? 'invented_fact' : 'bad_model_output';
@@ -169,7 +173,7 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
   }
 }
 
-function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogContext): Promise<CopyDraft> {
+function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogContext): Promise<Made> {
   return runPipeline(
     model,
     {
@@ -183,7 +187,7 @@ function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogConte
   );
 }
 
-function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: NodeLogContext): Promise<CopyDraft> {
+function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: NodeLogContext): Promise<Made> {
   return runPipeline(
     model,
     {
@@ -197,6 +201,7 @@ function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: NodeLogCo
           brandText: request.brand_text,
           comment: request.comment,
           previous: request.previous,
+          previousStrategy: request.strategy,
         }),
     },
     ctx,

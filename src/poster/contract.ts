@@ -53,6 +53,31 @@ export const draftSchema = z
   })
   .strict();
 
+// The copy strategy (stage 3, #150): the framework a draft is built on and the
+// one or two Life Force 8 drivers (Whitman, Cashvertising) the brief and the
+// brand text support. It travels beside the five copy fields, never inside
+// them: the approval hash and the image job see the copy fields only.
+export const strategySchema = z
+  .object({
+    framework: z.literal('AIDA'),
+    life_forces: z
+      .array(z.number().int().min(1).max(8))
+      .min(1)
+      .max(2)
+      .refine((ids) => new Set(ids).size === ids.length, { message: 'life forces must be distinct' }),
+    rationale: z.string().trim().min(1).max(300),
+  })
+  .strict();
+export type Strategy = z.infer<typeof strategySchema>;
+
+// What a copy job returns: the five copy fields, the strategy and the id of
+// the prompt version that wrote them. The page splits it before it sends the
+// copy fields on to an image job.
+export interface CopyResult extends CopyDraft {
+  strategy: Strategy;
+  prompt_version: string;
+}
+
 // The approved copy is the version the member picked. Its canonical form is
 // the Markdown the page shows as the final copy and downloads as .md; the
 // approval hash is the sha256 of those bytes. The image job refuses a copy
@@ -178,6 +203,8 @@ export function sniffMime(data: Buffer): ImageMime | undefined {
 export const reviseRequestSchema = copyRequestSchema
   .extend({
     previous: draftSchema,
+    // The strategy of `previous`; absent for a version made before stage 3.
+    strategy: strategySchema.optional(),
     comment: z.string().trim().min(1).max(MAX_COMMENT_CHARS),
   })
   .strict();
@@ -204,6 +231,8 @@ export const revisionPatchSchema = z
     changes: draftSchema.partial().refine((c) => Object.keys(c).length > 0, {
       message: 'changes must name at least one field',
     }),
+    // Present only when the comment asks to change the strategy.
+    strategy: strategySchema.optional(),
   })
   .strict();
 

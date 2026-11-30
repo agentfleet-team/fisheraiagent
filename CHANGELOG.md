@@ -9,6 +9,16 @@ git tags on `main`.
 
 ### Added
 
+- Poster copy strategy (agentfleet-team/fisheraiagent#150): each draft and
+  revision is written on AIDA and one or two Life Force 8 drivers, and the
+  job result gains `strategy` (`framework`, `life_forces`, `rationale`) and
+  `prompt_version`. The framework text is one versioned prompt block shared
+  by every tenant. The fact check also scans the rationale, so a driver
+  never adds a fact. A revision request may carry the previous `strategy`
+  (additive); the page shows the strategy in one muted line under the
+  version tabs. A golden-brief suite of three fictional brands guards the
+  copy against the fake provider.
+
 - Poster tool, stage 2b (agentfleet-team/fisheraiagent#131): a poster
   version can be revised any number of times and the member adopts any
   version as the final PNG. An image job's result gains `picture` (the raw

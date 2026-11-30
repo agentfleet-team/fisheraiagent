@@ -1,4 +1,4 @@
-import { draftSchema, revisionPatchSchema, type CopyDraft, type RevisionPatch } from './contract.js';
+import { draftSchema, revisionPatchSchema, strategySchema, type CopyDraft, type RevisionPatch, type Strategy } from './contract.js';
 
 // The check node: parse the model output into a CopyDraft, then look for facts
 // the brief and the brand text do not hold. The fact check is a deterministic
@@ -7,12 +7,15 @@ import { draftSchema, revisionPatchSchema, type CopyDraft, type RevisionPatch } 
 // invented plain-word claim.
 
 export type CheckResult =
-  | { ok: true; draft: CopyDraft }
+  | { ok: true; draft: CopyDraft; strategy: Strategy }
   | { ok: false; kind: 'unreadable' | 'invented'; problems: string[] };
 
 const FENCE = /^```(?:json)?\s*([\s\S]*?)\s*```$/;
 
-export function parseDraft(raw: string): CopyDraft | undefined {
+// The model's draft answer: the five copy fields plus the strategy.
+const modelDraftSchema = draftSchema.extend({ strategy: strategySchema }).strict();
+
+export function parseDraft(raw: string): { draft: CopyDraft; strategy: Strategy } | undefined {
   const trimmed = raw.trim();
   const text = FENCE.exec(trimmed)?.[1] ?? trimmed;
   let json: unknown;
@@ -21,8 +24,10 @@ export function parseDraft(raw: string): CopyDraft | undefined {
   } catch {
     return undefined;
   }
-  const parsed = draftSchema.safeParse(json);
-  return parsed.success ? parsed.data : undefined;
+  const parsed = modelDraftSchema.safeParse(json);
+  if (!parsed.success) return undefined;
+  const { strategy, ...draft } = parsed.data;
+  return { draft, strategy };
 }
 
 const norm = (s: string): string => s.normalize('NFKC');
@@ -59,12 +64,18 @@ function draftText(d: CopyDraft): string {
   return [d.headline, d.sub, d.body, ...d.selling_points, d.cta].join('\n');
 }
 
-function factProblems(draft: CopyDraft, sourceRaw: string, sourcePhrase: string): string[] {
+// The rationale is member-facing text, so it gets the same fact scan as the
+// copy: a life-force claim cannot carry a fact the sources lack. The names of
+// the framework and the drive set are not facts; they are removed first.
+const FRAMEWORK_TERMS = /\bAIDA\b|\bLife Force 8\b|\bLF8\b|\bCashvertising\b/g;
+const rationaleText = (s: Strategy): string => s.rationale.replace(FRAMEWORK_TERMS, '');
+
+function factProblems(draft: CopyDraft, strategy: Strategy | undefined, sourceRaw: string, sourcePhrase: string): string[] {
   const source = norm(sourceRaw);
   const sourceLower = source.toLowerCase();
   const sourceNumbers = new Set(numbers(source));
   const sourceLinks = new Set(links(source));
-  const text = draftText(draft);
+  const text = strategy === undefined ? draftText(draft) : `${draftText(draft)}\n${rationaleText(strategy)}`;
   const problems: string[] = [];
   for (const n of new Set(numbers(text))) {
     if (!sourceNumbers.has(n)) problems.push(`the number ${n} is in ${sourcePhrase}`);
@@ -79,12 +90,13 @@ function factProblems(draft: CopyDraft, sourceRaw: string, sourcePhrase: string)
 }
 
 export function checkDraft(raw: string, sources: { brief: string; brandText: string }): CheckResult {
-  const draft = parseDraft(raw);
-  if (draft === undefined) {
+  const parsed = parseDraft(raw);
+  if (parsed === undefined) {
     return { ok: false, kind: 'unreadable', problems: ['the output is not the required JSON object'] };
   }
-  const problems = factProblems(draft, `${sources.brief}\n${sources.brandText}`, 'neither the brief nor the brand text');
-  return problems.length === 0 ? { ok: true, draft } : { ok: false, kind: 'invented', problems };
+  const { draft, strategy } = parsed;
+  const problems = factProblems(draft, strategy, `${sources.brief}\n${sources.brandText}`, 'neither the brief nor the brand text');
+  return problems.length === 0 ? { ok: true, draft, strategy } : { ok: false, kind: 'invented', problems };
 }
 
 export interface ReviseSources {
@@ -92,6 +104,8 @@ export interface ReviseSources {
   brandText: string;
   comment: string;
   previous: CopyDraft;
+  // The strategy of `previous`; absent for a version made before stage 3.
+  previousStrategy?: Strategy | undefined;
 }
 
 // The revision patch: a {"changes": {...}} object. Fields it does not name are
@@ -122,8 +136,21 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
       problems: ['the output is not a {"changes": {...}} object that names at least one field to change'],
     };
   }
+  // The strategy carries over unless the patch replaces it. A version without
+  // one must get one from the patch.
+  const strategy = patch.strategy ?? sources.previousStrategy;
+  if (strategy === undefined) {
+    return { ok: false, kind: 'unreadable', problems: ['the output has no "strategy" object and the previous version has none'] };
+  }
   const draft: CopyDraft = { ...sources.previous, ...patch.changes };
-  const source = `${sources.brief}\n${sources.brandText}\n${sources.comment}\n${draftText(sources.previous)}`;
-  const problems = factProblems(draft, source, 'none of the brief, the brand text, the comment or the previous draft');
-  return problems.length === 0 ? { ok: true, draft } : { ok: false, kind: 'invented', problems };
+  const previousRationale = sources.previousStrategy === undefined ? '' : `\n${rationaleText(sources.previousStrategy)}`;
+  const source = `${sources.brief}\n${sources.brandText}\n${sources.comment}\n${draftText(sources.previous)}${previousRationale}`;
+  // A kept strategy already passed its check; only a new one is scanned.
+  const problems = factProblems(
+    draft,
+    patch.strategy,
+    source,
+    'none of the brief, the brand text, the comment or the previous draft',
+  );
+  return problems.length === 0 ? { ok: true, draft, strategy } : { ok: false, kind: 'invented', problems };
 }

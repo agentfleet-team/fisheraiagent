@@ -2,6 +2,18 @@
   "headline": "A mug made slowly",
   "sub": "Hand-thrown stoneware in moss green",
   "body": "Mossback Ceramics throws each 350 ml mug by hand and fires it once in its own kiln. Every piece is signed on the base.",
-  "selling_points": ["Hand-thrown stoneware", "Moss green and oatmeal glazes", "Dishwasher safe"],
-  "cta": "Order the autumn mug"
+  "selling_points": [
+    "Hand-thrown stoneware",
+    "Moss green and oatmeal glazes",
+    "Dishwasher safe"
+  ],
+  "cta": "Order the autumn mug",
+  "strategy": {
+    "framework": "AIDA",
+    "life_forces": [
+      5,
+      8
+    ],
+    "rationale": "The brief asks for a warm, quiet tone, which fits comfortable living, and a hand-made mug that others notice at the table fits social approval."
+  }
 }
