@@ -1,22 +1,58 @@
 {
-  "brief": "Poster for Northgate Bike Repair. Same-day repairs for commuters. Tone: confident and friendly.",
+  "brief": "Post for Northgate Bike Repair on the feed. Same-day repairs for commuters. Tone: confident and friendly.",
   "brand_text": "Northgate Bike Repair fixes commuter bikes the same day when they arrive before noon. The shop checks brakes, chain and tires on every bike. Riders can wait in the shop or leave the bike and collect it later.",
   "model_output": {
-    "headline": "Back on the road today",
-    "sub": "Same-day repairs for commuter bikes",
-    "body": "Bring your bike to Northgate Bike Repair before noon and ride home the same day. We check the brakes, the chain and the tires on every bike.",
-    "selling_points": [
-      "Same-day repair when you arrive before noon",
-      "Brakes, chain and tires checked on every bike",
-      "Wait in the shop or collect it later"
+    "purpose": { "value": "social", "given": false },
+    "audience": { "value": "commuters who ride to work", "given": true },
+    "platform": { "value": "the shop's social feed", "given": false },
+    "questions": [
+      { "field": "purpose", "text": "Should this post sell, get shared or tell the brand story?" },
+      { "field": "platform", "text": "Which feed is this post for?" }
     ],
-    "cta": "Bring your bike in today",
-    "strategy": {
-      "framework": "AIDA",
-      "life_forces": [
-        5
-      ],
-      "rationale": "A commuter wants an easy day, so a fast repair with no fuss fits comfortable living."
-    }
+    "versions": [
+      {
+        "headline": "Broken this morning, rolling by tonight",
+        "sub": "Same-day repairs for commuter bikes",
+        "body": "Bring your bike to Northgate Bike Repair before noon and ride home the same day. We check the brakes, the chain and the tires on every bike.",
+        "selling_points": [
+          "Same-day repair when you arrive before noon",
+          "Brakes, chain and tires checked on every bike",
+          "Wait in the shop or collect it later"
+        ],
+        "cta": "Share this with a commuter",
+        "angle": "the commute saved",
+        "feeling": "relief on a busy day",
+        "life_forces": [5]
+      },
+      {
+        "headline": "Every bike gets the full check",
+        "sub": "Brakes, chain and tires, every time",
+        "body": "At Northgate Bike Repair the check never changes: brakes, chain and tires on every bike. Arrive before noon and the repair is done the same day.",
+        "selling_points": [
+          "Brakes checked",
+          "Chain checked",
+          "Tires checked",
+          "Same day when you arrive before noon"
+        ],
+        "cta": "Save this for your next repair",
+        "angle": "the thorough check",
+        "feeling": "trust in steady work",
+        "life_forces": [3]
+      },
+      {
+        "headline": "Know a rider with a squeaky chain?",
+        "sub": "Point them to same-day repairs",
+        "body": "A friend on a commuter bike can bring it to Northgate Bike Repair before noon and ride home the same day. They can wait in the shop or collect the bike later.",
+        "selling_points": [
+          "Same-day repair before noon",
+          "Wait or collect it later",
+          "Every bike checked"
+        ],
+        "cta": "Tag the rider who needs us",
+        "angle": "help a friend out",
+        "feeling": "looking out for someone",
+        "life_forces": [8, 7]
+      }
+    ]
   }
 }

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { checkDraft, checkRevision } from './check.js';
-import { COPY_PROMPT_VERSION } from './copyprompt.js';
-import { isReviseRequest, type CopyDraft, type CopyResult, type Strategy, type CopyJobRequest, type CopyRequest, type Provider, type ReviseRequest, type Stage } from './contract.js';
+import { checkDraft, checkRevision, type InternalStrategy } from './check.js';
+import { applyAnswers, applyReplacements, parseComment } from './comment.js';
+import { COPY_PROMPT_VERSION, FRAME_OF } from './copyprompt.js';
+import { isReviseRequest, normalizeQuestions, type Assumptions, type CopyResult, type CopyVersion, type CopyJobRequest, type CopyRequest, type Provider, type Purpose, type Question, type ReviseRequest, type Stage } from './contract.js';
 import { errorView, PosterError, posterCodeOf, type PosterErrorCode, type PosterErrorView } from './errors.js';
 import { logLine, type PosterLogFields, type PosterLogSink, type PosterNode } from './log.js';
 import type { CopyModel } from './models.js';
@@ -93,9 +94,21 @@ export class CopyJobStore {
       const made = isReviseRequest(request)
         ? await reviseAndCheck(model, request, ctx)
         : await draftAndCheck(model, request, ctx);
-      record.result = { ...made.draft, strategy: made.strategy, prompt_version: COPY_PROMPT_VERSION };
+      record.result = {
+        versions: made.versions,
+        assumptions: made.assumptions,
+        questions: made.questions,
+        prompt_version: COPY_PROMPT_VERSION,
+      };
       record.status = 'done';
-      logLine(this.deps.logSink, 'job_done', { job_id: id, provider: request.provider });
+      // The frame and the drivers stay in the record and the logs; the
+      // member-facing result above holds none of them.
+      logLine(this.deps.logSink, 'job_done', {
+        job_id: id,
+        provider: request.provider,
+        purpose: made.assumptions.purpose.value,
+        frames: made.strategies.map((s) => `${s.frame.toLowerCase()}:${s.life_forces.join(',')}`).join('|'),
+      });
     } catch (err) {
       const code = posterCodeOf(err);
       record.error = errorView(code);
@@ -130,7 +143,9 @@ interface Pipeline {
   system: string;
   firstPrompt: string;
   repairPrompt: (output: string, problems: string[]) => string;
-  check: (output: string) => { ok: true; draft: CopyDraft; strategy: Strategy } | { ok: false; kind: 'unreadable' | 'invented'; problems: string[] };
+  check: (output: string) =>
+    | { ok: true; versions: CopyVersion[]; assumptions: Assumptions; questions: Question[]; strategies: InternalStrategy[] }
+    | { ok: false; kind: 'unreadable' | 'invented'; problems: string[] };
 }
 
 // The model node and the check node: one model call, then up to
@@ -138,7 +153,7 @@ interface Pipeline {
 // call is an attempt of its node and every check run a check attempt; each
 // logs node_start then node_end, or node_fail with the fixed code that
 // ends the job.
-type Made = { draft: CopyDraft; strategy: Strategy };
+type Made = { versions: CopyVersion[]; assumptions: Assumptions; questions: Question[]; strategies: InternalStrategy[] };
 
 async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogContext): Promise<Made> {
   const call = async (attempt: number, prompt: string): Promise<string> => {
@@ -160,7 +175,7 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     const checked = pipeline.check(output);
     if (checked.ok) {
       logLine(ctx.sink, 'node_end', fields);
-      return { draft: checked.draft, strategy: checked.strategy };
+      return { versions: checked.versions, assumptions: checked.assumptions, questions: checked.questions, strategies: checked.strategies };
     }
     if (attempt >= MAX_REPAIR_CALLS) {
       const code: PosterErrorCode = checked.kind === 'invented' ? 'invented_fact' : 'bad_model_output';
@@ -181,27 +196,71 @@ function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogConte
       system: SYSTEM_PROMPT,
       firstPrompt: buildDraftPrompt(request),
       repairPrompt: (output, problems) => buildRepairPrompt(request, output, problems),
-      check: (output) => checkDraft(output, { brief: request.brief, brandText: request.brand_text }),
+      check: (output) => checkDraft(output, { brief: request.brief, brandText: request.brand_text, givenPurpose: request.purpose }),
     },
     ctx,
   );
 }
 
-function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: NodeLogContext): Promise<Made> {
+// A version stored before the assumptions line existed carries none; the
+// revision stands in with explicit assumed values, never silent defaults.
+function defaultAssumptions(purpose: Purpose | undefined): Assumptions {
+  return {
+    purpose: { value: purpose ?? 'conversion', given: purpose !== undefined },
+    audience: { value: 'not specified yet', given: false },
+    platform: { value: 'not specified yet', given: false },
+  };
+}
+
+const FALLBACK_ANGLE = 'updated draft';
+
+async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: NodeLogContext): Promise<Made> {
+  const prior = request.assumptions ?? defaultAssumptions(request.purpose);
+  const pending = request.questions ?? [];
+  const parsed = parseComment(request.comment, pending);
+  // A numbered answer marks its field given before the model sees the job.
+  let assumptions = applyAnswers(prior, parsed.answers);
+  if (request.purpose !== undefined) assumptions = { ...assumptions, purpose: { value: request.purpose, given: true } };
+  const questions = normalizeQuestions(pending, assumptions);
+
+  // Only literal replacements ("headline: X"): the member's text is applied
+  // verbatim and the job makes no model call at all.
+  if (parsed.direction === '' && parsed.answers.size === 0 && Object.keys(parsed.replacements).length > 0) {
+    const draft = applyReplacements(request.previous, parsed.replacements);
+    if (draft === undefined) throw new PosterError('invalid_request');
+    const version: CopyVersion = {
+      ...draft,
+      angle: request.angle ?? FALLBACK_ANGLE,
+      ...(request.feeling === undefined ? {} : { feeling: request.feeling }),
+    };
+    return {
+      versions: [version],
+      assumptions,
+      questions,
+      strategies: [{ frame: FRAME_OF[assumptions.purpose.value], life_forces: [] }],
+    };
+  }
+
   return runPipeline(
     model,
     {
       node: 'revise',
       system: SYSTEM_PROMPT_REVISE,
-      firstPrompt: buildRevisePrompt(request),
-      repairPrompt: (output, problems) => buildReviseRepairPrompt(request, output, problems),
+      firstPrompt: buildRevisePrompt(request, assumptions),
+      repairPrompt: (output, problems) => buildReviseRepairPrompt(request, assumptions, output, problems),
       check: (output) =>
         checkRevision(output, {
           brief: request.brief,
           brandText: request.brand_text,
           comment: request.comment,
           previous: request.previous,
-          previousStrategy: request.strategy,
+          angle: request.angle,
+          feeling: request.feeling,
+          assumptions,
+          questions,
+          lockedFields: new Set(parsed.answers.keys()),
+          replacements: parsed.replacements,
+          givenPurpose: request.purpose,
         }),
     },
     ctx,

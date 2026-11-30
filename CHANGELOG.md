@@ -36,6 +36,7 @@ git tags on `main`.
   `GET /v1/config` lists the formats; `comment` without `previous`, a
   `text_mode` switch on a revision and a changed copy on a `model`-mode
   recompose are `invalid_request`.
+
 - Poster tool, stage 2a (agentfleet-team/fisheraiagent#130): from the
   approved copy, `POST /v1/image-jobs` draws the poster and returns the PNG.
   The member uploads the logo and product photos in Settings (held in the
@@ -76,6 +77,24 @@ git tags on `main`.
   shell now paints with the HTML — the brief input is visible before
   `/v1/config` resolves — and every input (text, password, textarea,
   select, file) shares one control style.
+- Poster copy engine (agentfleet-team/fisheraiagent#155): the engine acts
+  as a marketing master and social-media expert. A copy request may carry
+  `purpose` (`conversion` → 4Ps, `social` → BAB, `brand` → AIDA); absent,
+  it is assumed. A job result is now `{versions, assumptions, questions,
+  prompt_version}`: three strategy-differentiated versions for a fresh
+  draft (one for a revision), each version carrying `angle` — a
+  plain-language label for the approach — and `feeling`, one phrase for
+  the want it leans on. Framework names, Life Force codes and rubric terms
+  never reach a member-visible string (the check refuses them); the frame
+  and drivers stay in the record and the `job_done` log line. The
+  `assumptions` line marks purpose, audience and platform given or
+  assumed, and at most three numbered questions ask only about assumed
+  fields. A revision comment of numbered answers or literal
+  "field: text" replacements is applied verbatim by code — replacements
+  alone make no model call — and a legacy `strategy` field on the request
+  is accepted and ignored. The page renders each version as a card with
+  its label and Copy/Revise/Approve actions. The #150 `strategy` field in
+  the result is superseded.
 
 ## [0.2.0] - 2026-11-30
 
