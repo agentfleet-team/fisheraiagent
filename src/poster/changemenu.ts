@@ -1,5 +1,5 @@
 import type { ImageJobRequest, ImageSuggestion } from './contract.js';
-import { EXPERT_GUIDE, MOOD_FOR_PURPOSE, fillInstruction } from './expertguide.js';
+import { EXPERT_GUIDE, MOOD_FOR_PURPOSE, articleless, fillInstruction } from './expertguide.js';
 import type { PhotoRole } from './imagecheck.js';
 import { PICTURE_GUIDE } from './pictureguide.js';
 import { pictureFor, type Template } from './templates.js';
@@ -19,21 +19,21 @@ function menuFills(request: ImageJobRequest, roles: readonly PhotoRole[]): Recor
   const hero = hier?.hero ?? product;
   const secondary = hier?.secondary?.join(' and ') ?? 'the supporting items';
   return {
-    product,
+    product: articleless(product),
     hero,
     'the hero': hero,
     "the hero's": `${hero}'s`,
     item: 'the item',
-    items: 'the items the photos show',
-    'supporting items': secondary,
-    'secondary items': secondary,
-    secondary,
+    items: 'items the photos show',
+    'supporting items': articleless(secondary),
+    'secondary items': articleless(secondary),
+    secondary: articleless(secondary),
     'context object': 'the context objects the photos name',
     material: "the product's material",
     detail: 'fine surface detail',
-    'hand or utensil': 'a hand',
+    'hand or utensil': 'hand',
     'at the product': 'at the product',
-    set: 'the set the photos show',
+    set: 'set the photos show',
     setting: 'the setting the brief names',
     category: 'product',
     gathering: 'gathering',

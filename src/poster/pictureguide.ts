@@ -115,6 +115,9 @@ const guideSchema = z
         paired_tail: prose,
         preserve_openai: prose,
         preserve_gemini: prose,
+        // The missing-product fact for the positive-only renderer (xAI); the
+        // other providers keep the reference rule's own negative wording.
+        no_product_positive: prose,
       })
       .strict(),
     edit: z

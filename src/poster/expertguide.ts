@@ -385,6 +385,10 @@ export function fillInstruction(instruction: string, fills: Readonly<Record<stri
   return instruction.replace(/\[([^\]]+)\]/g, (whole, key: string) => fills[key.trim().toLowerCase()] ?? whole);
 }
 
+// A fill that slots after a determiner the preset wording already carries
+// ("the full [product]"): a name that begins with an article would double it.
+export const articleless = (name: string): string => name.replace(/^(?:a|an|the)\s+/i, '');
+
 // The one consumer of the loaded hierarchy question (IM-12): the picture
 // prompt states it and the judge asks it, both through this fill.
 export function hierarchyQuestion(guide: ExpertGuide, hero: string, secondary: readonly string[]): string {
