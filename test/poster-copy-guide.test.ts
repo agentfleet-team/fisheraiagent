@@ -7,7 +7,7 @@ import { checkDraft, checkRevision, driverProblems, memberTextProblem } from '..
 import { createCopyModel } from '../src/poster/models.js';
 import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
 import { parseJudgment, JUDGE_SYSTEM_PROMPT } from '../src/poster/judge.js';
-import { INTERNAL_TERMS } from '../src/poster/vocabulary.js';
+import { INTERNAL_TERMS, frameNames } from '../src/poster/vocabulary.js';
 import { fakeProviderFetch, type FakeCall } from './fakes-poster.js';
 import { COPY_GUIDE_BLOCK, COPY_PROMPT_VERSION, GUIDE_DATA_VERSIONS } from '../src/poster/copyprompt.js';
 import { BLIND_SPOTS } from '../src/poster/guide/blindspots.js';
@@ -449,12 +449,13 @@ test('S20 job: an unreadable judge reply fails the job closed, it never falls ba
 
 test('leak list: built from the guide data, every frame name, alias and Life Force name is refused', () => {
   for (const f of FRAME_LIBRARY) {
-    assert.ok(f.hidden.length > 0, `${f.id} has no hidden term`);
-    for (const t of f.hidden) {
+    for (const t of [...frameNames(f.id), ...f.hidden]) {
       assert.ok(INTERNAL_TERMS.includes(t), t);
       assert.ok(memberTextProblem(`Use the ${t} approach`) !== undefined, t);
     }
   }
+  for (const f of FRAME_LIBRARY) assert.ok(memberTextProblem(`Use the ${f.id} approach`) !== undefined, f.id);
+  assert.ok(memberTextProblem('Use the unity principle approach') !== undefined);
   for (const f of LIFE_FORCE_8) assert.ok(memberTextProblem(`About ${f.name} today`) !== undefined, f.name);
   for (const t of ['4Ps', 'Life Force 8', 'LF-3', 'rubric']) assert.ok(memberTextProblem(`A ${t} line`) !== undefined, t);
   for (const ok of ['A warm cup for the cold months', 'Pass the tea', 'Fabric of the evening', 'Wheel of tea']) {

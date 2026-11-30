@@ -1,4 +1,5 @@
 import { FRAME_IDS } from './copyprompt.js';
+import { BLIND_SPOTS } from './guide/blindspots.js';
 import { FRAME_LIBRARY } from './guide/frames.js';
 import { LIFE_FORCE_8 } from './guide/lf8.js';
 
@@ -21,11 +22,19 @@ const RUBRIC_TERMS: readonly string[] = [
   'life force eight',
 ];
 
+// The name the guide prints for a row is its `id`; a CamelCase id also reads as
+// words ("MessyMiddle" -> "messy middle"), and "4Ps" also as "4p's".
+export const frameNames = (id: string): string[] => {
+  const words = id.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase();
+  return [...new Set([id.toLowerCase(), words, ...(id === '4Ps' ? ['4ps', "4p's"] : [])])];
+};
+
 export const INTERNAL_TERMS: readonly string[] = [
   ...new Set(
     [
-      ...FRAME_IDS.flatMap((id) => (id === '4Ps' ? ['4ps', "4p's"] : [id.toLowerCase()])),
-      ...FRAME_LIBRARY.flatMap((f) => f.hidden),
+      ...FRAME_IDS.flatMap(frameNames),
+      ...FRAME_LIBRARY.flatMap((f) => [...frameNames(f.id), ...f.hidden]),
+      ...BLIND_SPOTS.map((b) => b.id.toLowerCase()),
       ...LIFE_FORCE_8.map((f) => f.name.toLowerCase()),
       ...RUBRIC_TERMS,
     ].map((t) => t.trim()),
