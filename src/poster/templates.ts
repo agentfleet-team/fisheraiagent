@@ -22,14 +22,14 @@ const EPS = 1e-6;
 const fraction = z.number().min(0).max(1);
 const boxSchema = z
   .tuple([fraction, fraction, fraction, fraction])
-  .refine(([x, y, w, h]) => w > 0 && h > 0 && x + w <= 1 + EPS && y + h <= 1 + EPS, { message: 'box leaves the canvas' });
+  .refine(([x, y, w, h]) => w > 0 && h > 0 && x + w <= 1 + EPS && y + h <= 1 + EPS, { error: 'box leaves the canvas' });
 export type Box = z.infer<typeof boxSchema>;
 
 const zoneId = z.string().regex(SLUG).max(40);
 const varName = z.string().regex(/^[a-z][a-z0-9_]*$/).max(40);
 
 const textZoneSchema = z
-  .object({
+  .strictObject({
     id: zoneId,
     kind: z.literal('text'),
     box: boxSchema,
@@ -46,12 +46,11 @@ const textZoneSchema = z
     style: z.enum(['plain', 'chip']).default('plain'),
     // The named backing of the format this text sits on, or null.
     backing: z.string().regex(SLUG).max(40).nullable().default(null),
-  })
-  .strict();
+  });
 
-const pictureZoneSchema = z.object({ id: zoneId, kind: z.literal('picture'), box: boxSchema }).strict();
-const logoZoneSchema = z.object({ id: zoneId, kind: z.literal('logo'), box: boxSchema, var: varName }).strict();
-const imageZoneSchema = z.object({ id: zoneId, kind: z.literal('image'), box: boxSchema, var: varName }).strict();
+const pictureZoneSchema = z.strictObject({ id: zoneId, kind: z.literal('picture'), box: boxSchema });
+const logoZoneSchema = z.strictObject({ id: zoneId, kind: z.literal('logo'), box: boxSchema, var: varName });
+const imageZoneSchema = z.strictObject({ id: zoneId, kind: z.literal('image'), box: boxSchema, var: varName });
 
 const zoneSchema = z.discriminatedUnion('kind', [pictureZoneSchema, logoZoneSchema, imageZoneSchema, textZoneSchema]);
 export type Zone = z.infer<typeof zoneSchema>;
@@ -62,21 +61,19 @@ export type TextZone = z.infer<typeof textZoneSchema>;
 // the fraction of the canvas height over which the panel fades out on the
 // edge that does not touch the canvas edge.
 const backingSchema = z
-  .object({ box: boxSchema, opacity: z.number().min(0.6).max(1), feather: z.number().min(0).max(0.2) })
-  .strict();
+  .strictObject({ box: boxSchema, opacity: z.number().min(0.6).max(1), feather: z.number().min(0).max(0.2) });
 export type Backing = z.infer<typeof backingSchema>;
 
 const cornerId = z.enum(['top-left', 'top-right', 'bottom-left', 'bottom-right']);
 
 const formatZonesSchema = z
-  .object({
+  .strictObject({
     zones: z.array(zoneSchema).min(1).max(24),
     backings: z.record(z.string().regex(SLUG).max(40), backingSchema).default({}),
     // Corners the logo may take (#183, IM-18): compose picks the lowest-detail
     // one among the allowed corners; absent, the logo zone's box is used.
     logo_corners: z.array(cornerId).min(1).max(4).optional(),
-  })
-  .strict();
+  });
 export type FormatZones = z.infer<typeof formatZonesSchema>;
 export type LogoCorner = z.infer<typeof cornerId>;
 
@@ -84,18 +81,17 @@ export type LogoCorner = z.infer<typeof cornerId>;
 const compositionId = z.string().min(1).max(40).refine((v) => COMPOSITION_IDS.includes(v), 'unknown composition preset');
 
 const variableSchema = z
-  .object({
+  .strictObject({
     name: varName,
     // copy: a field of the approved copy; tenant: member data (the logo, or
     // a value the member supplies).
     source: z.enum(['copy', 'tenant']),
     // Rows: the variable is a list; at most `max` rows are drawn.
-    repeat: z.object({ max: z.number().int().min(1).max(12) }).strict().optional(),
-  })
-  .strict();
+    repeat: z.strictObject({ max: z.number().int().min(1).max(12) }).optional(),
+  });
 
 const pictureSchema = z
-  .object({
+  .strictObject({
     // The subject in role words, from the brief or the brand profile. Never a
     // sample product name.
     subject: z.string().min(1).max(300),
@@ -104,7 +100,7 @@ const pictureSchema = z
     // Where in the frame the subject sits.
     position: z.enum(['upper', 'lower']),
     // The part of the frame left empty for type, and how much of it.
-    empty_area: z.object({ position: z.enum(['upper', 'lower']), share: z.number().gt(0).lt(1) }).strict(),
+    empty_area: z.strictObject({ position: z.enum(['upper', 'lower']), share: z.number().gt(0).lt(1) }),
     light: z.string().min(1).max(300).optional(),
     text_in_picture: z.literal(false),
     // The default composition preset (guides/expert/section-2-20.md, IM-03);
@@ -119,18 +115,16 @@ const pictureSchema = z
       .record(
         z.string().regex(SLUG).max(40),
         z
-          .object({
+          .strictObject({
             frame_share: z.number().gt(0).lte(1).optional(),
             position: z.enum(['upper', 'lower']).optional(),
-            empty_area: z.object({ position: z.enum(['upper', 'lower']), share: z.number().gt(0).lt(1) }).strict().optional(),
+            empty_area: z.strictObject({ position: z.enum(['upper', 'lower']), share: z.number().gt(0).lt(1) }).optional(),
             light: z.string().min(1).max(300).optional(),
             composition: compositionId.optional(),
-          })
-          .strict(),
+          }),
       )
       .optional(),
-  })
-  .strict();
+  });
 export type TemplatePicture = z.infer<typeof pictureSchema>;
 
 // The picture spec for one format: the format's overrides win.
@@ -147,10 +141,10 @@ export function pictureFor(t: Template, formatId: string): TemplatePicture {
   };
 }
 
-const localName = z.object({ 'zh-TW': z.string().min(1).max(60), en: z.string().min(1).max(80) }).strict();
+const localName = z.strictObject({ 'zh-TW': z.string().min(1).max(60), en: z.string().min(1).max(80) });
 
 const templateSchema = z
-  .object({
+  .strictObject({
     id: z.string().regex(SLUG).max(60),
     name: localName,
     category: z.string().regex(SLUG).max(40),
@@ -167,10 +161,8 @@ const templateSchema = z
     optional_fields: z.array(varName).max(24),
     // Hints for the copy engine: what the copy must carry and what it omits.
     copy_shape: z
-      .object({ include: z.array(z.string().min(1).max(40)).max(12), omit: z.array(z.string().min(1).max(40)).max(12), note: z.string().max(300).optional() })
-      .strict(),
-  })
-  .strict();
+      .strictObject({ include: z.array(z.string().min(1).max(40)).max(12), omit: z.array(z.string().min(1).max(40)).max(12), note: z.string().max(300).optional() }),
+  });
 
 export type Template = z.infer<typeof templateSchema>;
 

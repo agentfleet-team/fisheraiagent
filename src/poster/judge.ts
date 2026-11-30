@@ -30,10 +30,9 @@ export function buildJudgePrompt(headlines: readonly string[]): string {
 const FENCE = /^```(?:json)?\s*([\s\S]*?)\s*```$/;
 
 const judgmentSchema = z
-  .object({
-    judgments: z.array(z.object({ index: z.number().int().min(1), desire: z.number().int().min(0).max(8) }).strict()),
-  })
-  .strict();
+  .strictObject({
+    judgments: z.array(z.strictObject({ index: z.number().int().min(1), desire: z.number().int().min(0).max(8) })),
+  });
 
 // The judged desire per headline, in order; undefined when the reply is not
 // the typed object for exactly these headlines.

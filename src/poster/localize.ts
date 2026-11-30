@@ -30,7 +30,7 @@ export function parseLines(raw: string, source: readonly string[]): string[] | u
   } catch {
     return undefined;
   }
-  const parsed = z.object({ lines: z.array(z.string().trim().min(1).max(400)).length(source.length) }).strict().safeParse(json);
+  const parsed = z.strictObject({ lines: z.array(z.string().trim().min(1).max(400)).length(source.length) }).safeParse(json);
   if (!parsed.success) return undefined;
   // A line that had {{cta}} keeps it; no line gains internal vocabulary.
   const ok = parsed.data.lines.every((l, i) => l.includes('{{cta}}') === (source[i] ?? '').includes('{{cta}}') && memberTextProblem(l) === undefined);
