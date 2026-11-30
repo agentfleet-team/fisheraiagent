@@ -22,7 +22,7 @@ const GOOD = readFileSync(new URL('../fixtures/poster/draft-good.json', import.m
 const BRAND = readFileSync(new URL('../fixtures/poster/brand.txt', import.meta.url), 'utf8');
 const KEY = 'WEB-POSTER-KEY-OPENAI-q1w2';
 const MODELS = { gemini: 'gem-model', openai: 'oai-model', xai: 'xai-model' } as const;
-const SHOTS = fileURLToPath(new URL('./screenshots/', import.meta.url));
+const SHOTS = fileURLToPath(new URL('./out/', import.meta.url));
 const READY = '#job-form[data-ready]';
 
 let server: Server;
@@ -615,13 +615,21 @@ test('a cleared browser starts empty with no error', async () => {
 
 // The visible children of #workspace, top to bottom — the order the stage
 // layout produces, independent of the DOM order.
-const visualOrder = (page: Page) =>
-  page.evaluate(() =>
+// Stage changes animate (FLIP glide, section-in) and getBoundingClientRect
+// reports the animated position. Measure only once the page has no running
+// animation, the state the page itself exposes.
+const settled = (page: Page) =>
+  page.waitForFunction(() => document.getAnimations().length === 0, null, { timeout: 5000 });
+
+const visualOrder = async (page: Page) => {
+  await settled(page);
+  return page.evaluate(() =>
     [...document.querySelectorAll('#workspace > *')]
       .filter((el) => !el.hasAttribute('hidden'))
       .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
       .map((el) => el.id || el.tagName.toLowerCase()),
   );
+};
 
 const noHorizScroll = async (page: Page, stage: string) => {
   const [scrollWidth, innerWidth] = await page.evaluate(() => [
@@ -704,23 +712,21 @@ test('every input shares the one control style', async () => {
 
 // Stage-driven layout (intent rule 5, #151): walk every stage and assert
 // the element order, the centred empty input and no horizontal scroll.
-// Leaves one screenshot per stage and width in test/web/screenshots/.
+// Leaves one screenshot per stage and width in test/web/out/ (git-ignored).
 async function checkStages(page: Page, tag: string) {
   oidc.email = 'alice@example.com';
   await page.goto(base);
   await page.click('#signin-link');
   await page.waitForSelector(READY);
   const shot = async (stage: string) => {
-    // Stage changes animate; a screenshot waits for the motion to finish.
-    await page
-      .waitForFunction(() => document.getAnimations().length === 0, null, { timeout: 3000 })
-      .catch(() => {});
+    await settled(page);
     await page.screenshot({ path: join(SHOTS, `poster-${stage}-${tag}.png`), fullPage: true });
   };
 
   // empty: the input box is centred, Google-home style.
   assert.equal(await page.getAttribute('#stage', 'data-stage'), 'empty');
   assert.deepEqual(await visualOrder(page), ['h1', 'p', 'job-form']);
+  await settled(page);
   const form = (await page.locator('#job-form').boundingBox())!;
   const vh = page.viewportSize()!.height;
   const centre = form.y + form.height / 2;
@@ -786,6 +792,12 @@ test('the layout follows the stage; no horizontal scroll at phone or desktop wid
       viewport: { width, height },
     });
     const page = await context.newPage();
+    // POSTER_CPU_SLOWDOWN=4 runs the walk under a 4x CPU slowdown.
+    const slowdown = Number(process.env.POSTER_CPU_SLOWDOWN ?? '1');
+    if (slowdown > 1) {
+      const cdp = await context.newCDPSession(page);
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: slowdown });
+    }
     try {
       await checkStages(page, String(width));
     } finally {

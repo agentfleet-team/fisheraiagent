@@ -156,6 +156,30 @@ test('parseJudgement keeps the typed result per asked product and refuses other 
   assert.match(comment, /previous picture added lemon slice and left out mint leaf; fix only that/);
 });
 
+test('the picture prompt names the no-marks risk in both text modes (#168)', () => {
+  const format = FORMATS[DEFAULT_FORMAT_ID];
+  for (const textMode of ['compose', 'model'] as const) {
+    const prompt = buildImagePrompt({ request: baseRequest(), format, textMode, hasPrevious: false, photoCount: 0 });
+    assert.match(prompt, /letters, numbers, stamps, embossing, engraving, labels or brand marks on any object, including food and packaging/i, textMode);
+  }
+  // Negative control: a prompt without the sentence fails the same match.
+  assert.doesNotMatch('No text, letters, numbers, logos or watermarks.', /stamps, embossing/);
+});
+
+test('the judge asks for visible text or marks on any object and the correction removes them (#168)', () => {
+  const targets = [{ product: TART.name, contents: TART.contents }];
+  const prompt = buildJudgePrompt(targets);
+  assert.ok(prompt.includes('stamps, embossing') && prompt.includes('visible text or mark: <what and where>'));
+  const found = parseJudgement(verdict(TART.name, { extra: ['visible text or mark: stamp on the cream'] }), targets);
+  assert.equal(mismatchCount(found ?? []), 1, 'a mark counts as a mismatch');
+  const comment = correctionComment(found ?? []);
+  assert.match(comment, /previous picture showed text or a brand mark that must be removed, every surface plain \(stamp on the cream\); fix only that/);
+  assert.ok(!comment.includes('added visible text'));
+  // Marks and ordinary extras mix.
+  const mixed = correctionComment([{ product: TART.name, missing: [], extra: ['lemon slice', 'visible text or mark: logo on the box'], count_issues: [] }]);
+  assert.match(mixed, /added lemon slice and showed text or a brand mark .*\(logo on the box\)/);
+});
+
 // --- the vision adapter ----------------------------------------------------
 
 test('the vision adapter sends the picture to each provider in the shape its API takes', async () => {
@@ -401,6 +425,27 @@ test('an extra item triggers exactly one regeneration whose prompt names the mis
     } finally {
       await rig.close();
     }
+  }
+});
+
+test('a visible mark triggers the one regeneration and its prompt asks to remove it (#168)', async () => {
+  const MARK = verdict(TART.name, { extra: ['visible text or mark: embossed brand stamp on the cream'] });
+  const rig = await startRig({ judge: [MARK, CLEAN] });
+  try {
+    const job = await runJob(rig);
+    assert.equal(job.status, 'done', JSON.stringify(job));
+    assert.equal(rig.imageCalls.length, 2);
+    const first = imageCallOf(rig.imageCalls[0] as FakeImageCall);
+    const second = imageCallOf(rig.imageCalls[1] as FakeImageCall);
+    assert.ok(first.prompt.includes('stamps, embossing'));
+    assert.ok(!first.prompt.includes('embossed brand stamp'));
+    assert.ok(second.prompt.includes('showed text or a brand mark that must be removed'));
+    assert.ok(second.prompt.includes('embossed brand stamp on the cream'));
+    assert.deepEqual(job.result.check, { status: 'clean', corrected: true, findings: [] });
+    assert.equal(rig.visionCalls.length, 2);
+    assert.ok(String(rig.visionCalls[0]?.body).includes('visible text or mark'));
+  } finally {
+    await rig.close();
   }
 });
 

@@ -23,6 +23,14 @@ git tags on `main`.
   The history stays in the browser, each image stored once, in the shape the
   server store will use.
 
+- Poster picture: no text or marks on objects (agentfleet-team/fisheraiagent#168):
+  the picture prompt now names the risk (no letters, numbers, stamps,
+  embossing, engraving, labels or brand marks on any object, food and
+  packaging included; picture prompt version `photo-2`), and the #159
+  check also reports any visible text or mark as a mismatch, so the one
+  self-correction asks the model to remove it. Text and logo still come
+  from code only.
+
 - Poster brand profile (agentfleet-team/fisheraiagent#157): both job
   contracts gain an optional, strict `brand_profile` — the member's tenant
   data as structured fields (`story`, `products` with `contents`,
@@ -101,6 +109,17 @@ git tags on `main`.
   the version record gain an optional `check`; the page shows a remaining
   mismatch as one line under the poster. Check log events carry node,
   attempt and a mismatch count only.
+
+### Fixed
+
+- Poster page test (agentfleet-team/fisheraiagent#163): the stage-layout test
+  read element positions while the stage glide (FLIP, 320 ms) and the
+  section-in animation were still running, so the order check could see the
+  poster between `result` and `final`. Every layout measurement now waits
+  until `document.getAnimations()` is empty. The web tests write screenshots to
+  the git-ignored `test/web/out/`; the eleven tracked `poster-*` and two
+  `page-*` screenshots are removed, so `npm run test:web` leaves `git status`
+  clean.
 
 ### Changed
 
