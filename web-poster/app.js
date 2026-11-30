@@ -858,6 +858,7 @@
     text_mode: v.text_mode,
     comment: v.comment,
     parent: v.parent,
+    ...(v.picture_prompt_version ? { picture_prompt_version: v.picture_prompt_version } : {}),
   });
 
   const EDIT_FIELDS = ['e-headline', 'e-sub', 'e-points', 'e-body', 'e-cta'];
@@ -938,6 +939,7 @@
       approved_hash: meta.approved_hash,
       format: result.format,
       layout: result.layout,
+      picture_prompt_version: result.picture_prompt_version,
       text_mode: meta.text_mode,
       comment: meta.comment,
       parent: meta.parent,

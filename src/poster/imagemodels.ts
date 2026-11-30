@@ -21,9 +21,23 @@ export interface PictureRequest {
   // The model draws the picture only: the prompt never carries key material
   // and the text layer is code's job (or the model's, in text_mode 'model').
   prompt: string;
-  // Reference images the model may draw from (product photos, the logo).
+  // Reference images the model may draw from (the previous picture, product photos; never the logo).
   references: { mime_type: ImageMime; data: Buffer }[];
+  // The poster format's ratio. Each adapter maps it to the provider's own
+  // size or aspect parameter.
+  aspect: PosterAspect;
 }
+
+export type PosterAspect = '4:5' | '9:16';
+
+// Provider parameters per ratio. Gemini takes both ratios by name. OpenAI
+// takes only a pixel size (custom WIDTHxHEIGHT: multiples of 16, ratio
+// within 1:3..3:1). xAI has no 4:5, so it gets its nearest portrait, 3:4;
+// the prompt still states 4:5 and the compose crop fits the canvas.
+//   https://developers.openai.com/api/docs/guides/image-generation
+//   https://docs.x.ai/developers/model-capabilities/images/generation
+export const OPENAI_SIZE: Record<PosterAspect, string> = { '4:5': '1024x1280', '9:16': '1152x2048' };
+export const XAI_ASPECT: Record<PosterAspect, string> = { '4:5': '3:4', '9:16': '9:16' };
 
 export interface Picture {
   data: Buffer;
@@ -67,7 +81,7 @@ function geminiCall(options: ImageModelOptions, request: PictureRequest): Call {
     body: {
       model: options.model,
       input,
-      response_format: { type: 'image', mime_type: 'image/jpeg', aspect_ratio: '2:3', image_size: '1K' },
+      response_format: { type: 'image', mime_type: 'image/jpeg', aspect_ratio: request.aspect, image_size: '1K' },
     },
     read: (body) => {
       const steps = field(body, 'steps');
@@ -90,7 +104,7 @@ function openaiCall(options: ImageModelOptions, request: PictureRequest): Call {
   const body: Record<string, unknown> = {
     model: options.model,
     prompt: request.prompt,
-    size: '1024x1536',
+    size: OPENAI_SIZE[request.aspect],
     quality: 'medium',
     output_format: 'png',
     n: 1,
@@ -111,7 +125,7 @@ function xaiCall(options: ImageModelOptions, request: PictureRequest): Call {
     model: options.model,
     prompt: request.prompt,
     n: 1,
-    aspect_ratio: '2:3',
+    aspect_ratio: XAI_ASPECT[request.aspect],
     resolution: '1k',
     quality: 'medium',
     response_format: 'b64_json',

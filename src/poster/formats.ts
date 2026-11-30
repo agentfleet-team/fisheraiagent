@@ -24,6 +24,9 @@ const formatEntrySchema = z
     bottom: nonNegative,
     // The text block may take at most this fraction of the canvas height.
     text_zone: z.number().gt(0).lt(1),
+    // What the picture prompt and the provider request need: the ratio to
+    // ask for (must match the canvas) and where the text zone sits.
+    picture: z.object({ aspect: z.enum(['4:5', '9:16']), text_area: z.enum(['lower']) }).strict(),
     sizes: z.object({ headline: positive, sub: positive, body: positive, cta: positive }).strict(),
     gaps: z
       .object({ sub: nonNegative, points_first: nonNegative, points: nonNegative, body: nonNegative, cta: nonNegative })
@@ -48,7 +51,13 @@ function loadFormats(): { formats: Record<string, PosterFormat>; defaultId: stri
     throw new Error(`formats/poster.json: default "${parsed.default}" has no entry`);
   }
   const formats: Record<string, PosterFormat> = {};
-  for (const [id, entry] of Object.entries(parsed.formats)) formats[id] = { id, ...entry };
+  for (const [id, entry] of Object.entries(parsed.formats)) {
+    const [w, h] = entry.picture.aspect === '4:5' ? [4, 5] : [9, 16];
+    if (entry.canvas.width * h !== entry.canvas.height * w) {
+      throw new Error(`formats/poster.json: "${id}" canvas does not match picture.aspect ${entry.picture.aspect}`);
+    }
+    formats[id] = { id, ...entry };
+  }
   return { formats, defaultId: parsed.default };
 }
 

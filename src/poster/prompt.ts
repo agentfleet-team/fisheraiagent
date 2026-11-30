@@ -1,4 +1,4 @@
-import type { CopyDraft, CopyRequest, ImageJobRequest, ReviseRequest } from './contract.js';
+import type { CopyRequest, ReviseRequest } from './contract.js';
 
 export const SYSTEM_PROMPT = [
   'You write marketing copy for one brand.',
@@ -81,97 +81,5 @@ export function buildReviseRepairPrompt(request: ReviseRequest, previous: string
     'The previous output failed these checks:',
     ...problems.map((p) => `- ${p}`),
     'Write the revision again as the {"changes": {...}} object. Remove every fact the sources do not hold.',
-  ].join('\n');
-}
-
-// --- picture prompts (stage 2a) ----------------------------------------------
-// Compose mode asks for a text-free picture; the logo, the photos and the
-// approved copy are context. Model mode asks the model to render the copy
-// itself, never the logo (code places it). Both keep the picture facts inside the member's own sources.
-
-const copyBlock = (copy: CopyDraft): string[] => [
-  '<approved_copy>',
-  `headline: ${copy.headline}`,
-  `sub: ${copy.sub}`,
-  `body: ${copy.body}`,
-  `selling_points: ${copy.selling_points.join(' | ')}`,
-  `cta: ${copy.cta}`,
-  '</approved_copy>',
-];
-
-export function buildPicturePrompt(request: ImageJobRequest): string {
-  return [
-    'Generate a text-free 2:3 poster background picture.',
-    'Absolutely NO text, letters, numbers, logos or watermarks anywhere in the image.',
-    'Leave the lower third visually calm for a later overlay and keep the top-left corner clean.',
-    'The picture belongs to this brand and approved poster copy (context only — do not render it):',
-    ...copyBlock(request.copy),
-    '<brief>',
-    (request.brief ?? '') === '' ? '(none given)' : (request.brief ?? ''),
-    '</brief>',
-    '<brand_text>',
-    request.brand_text === '' ? '(none given)' : request.brand_text,
-    '</brand_text>',
-    'Style: minimal flat-design marketing poster, the product featured prominently.',
-  ].join('\n');
-}
-
-export function buildModelTextPrompt(request: ImageJobRequest): string {
-  return [
-    'Design a 2:3 marketing poster for this brand. Render EXACTLY this text, glyph-correct and legible:',
-    ...copyBlock(request.copy),
-    'Draw only the text and the picture. Keep the top-left corner clean; attached photos are the product to feature.',
-    '<brief>',
-    (request.brief ?? '') === '' ? '(none given)' : (request.brief ?? ''),
-    '</brief>',
-    '<brand_text>',
-    request.brand_text === '' ? '(none given)' : request.brand_text,
-    '</brand_text>',
-    'Style: minimal flat-design marketing poster, the product featured prominently.',
-  ].join('\n');
-}
-
-// --- picture revision prompts (stage 2b) -----------------------------------
-// A picture revision sends the previous picture to the provider's edit route
-// with the member's comment. Copy, logo and layout are reused unchanged and
-// code recomposes on the new picture, so the prompt asks to keep the
-// composition: in compose mode the picture stays text-free; in model mode
-// the same copy text must come out rendered again.
-
-export function buildPictureRevisePrompt(request: ImageJobRequest & { comment: string }): string {
-  return [
-    'Edit the attached poster background picture as the comment asks.',
-    'Keep the same composition and product; leave the lower third visually calm and keep the top-left corner clean.',
-    'Absolutely NO text, letters, numbers, logos or watermarks anywhere in the image.',
-    'The picture belongs to this brand and approved poster copy (context only — do not render it):',
-    ...copyBlock(request.copy),
-    '<brief>',
-    (request.brief ?? '') === '' ? '(none given)' : (request.brief ?? ''),
-    '</brief>',
-    '<brand_text>',
-    request.brand_text === '' ? '(none given)' : request.brand_text,
-    '</brand_text>',
-    '<comment>',
-    request.comment,
-    '</comment>',
-    'Style: minimal flat-design marketing poster, the product featured prominently.',
-  ].join('\n');
-}
-
-export function buildModelTextRevisePrompt(request: ImageJobRequest & { comment: string }): string {
-  return [
-    'Edit the attached marketing poster as the comment asks. Keep EXACTLY this text rendered, glyph-correct and legible:',
-    ...copyBlock(request.copy),
-    'Draw only the text and the picture. Keep the top-left corner clean; attached photos are the product to feature.',
-    '<brief>',
-    (request.brief ?? '') === '' ? '(none given)' : (request.brief ?? ''),
-    '</brief>',
-    '<brand_text>',
-    request.brand_text === '' ? '(none given)' : request.brand_text,
-    '</brand_text>',
-    '<comment>',
-    request.comment,
-    '</comment>',
-    'Style: minimal flat-design marketing poster, the product featured prominently.',
   ].join('\n');
 }

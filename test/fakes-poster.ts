@@ -181,6 +181,20 @@ export interface FakeImageProviderOptions {
 
 const GEMINI_IMAGE_SIZES = ['1K', '2K', '4K'];
 const OPENAI_IMAGE_SIZES = ['1024x1024', '1536x1024', '1024x1536'];
+// Gemini names the ratio; the real list includes 4:5 and 9:16.
+const GEMINI_ASPECTS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
+// xAI documents these ratios; 4:5 is not among them.
+const XAI_ASPECTS = ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '2:1', '1:2', '19.5:9', '9:19.5', '20:9', '9:20', '21:9', '5:2', 'auto'];
+// OpenAI custom sizes: multiples of 16, ratio within 1:3..3:1, edge <= 3840,
+// 655360..8294400 pixels.
+function openaiSizeOk(size: string): boolean {
+  if (OPENAI_IMAGE_SIZES.includes(size)) return true;
+  const m = /^(\d+)x(\d+)$/.exec(size);
+  if (!m) return false;
+  const w = Number(m[1]);
+  const h = Number(m[2]);
+  return w % 16 === 0 && h % 16 === 0 && w <= 3840 && h <= 3840 && w * h >= 655360 && w * h <= 8294400 && w <= 3 * h && h <= 3 * w;
+}
 const OPENAI_IMAGE_QUALITIES = ['low', 'medium', 'high', 'auto'];
 const XAI_RESOLUTIONS = ['1k', '2k'];
 const XAI_QUALITIES = ['low', 'medium', 'high'];
@@ -209,7 +223,7 @@ function geminiImageProblem(url: URL, body: unknown, model: string): string | un
   if (fmt.type !== 'image') return 'response_format.type must be image';
   // The live endpoint answers image/png requests with HTTP 400.
   if (fmt.mime_type !== 'image/jpeg') return 'output mime_type must be image/jpeg';
-  if (fmt.aspect_ratio !== '2:3' && fmt.aspect_ratio !== '3:4') return 'bad aspect_ratio';
+  if (!GEMINI_ASPECTS.includes(String(fmt.aspect_ratio))) return 'bad or missing aspect_ratio';
   if (!GEMINI_IMAGE_SIZES.includes(String(fmt.image_size))) return 'bad image_size';
   return undefined;
 }
@@ -223,7 +237,7 @@ function openaiImageProblem(url: URL, body: unknown, model: string): string | un
   if (extra) return extra;
   if (body.model !== model) return 'unknown model';
   if (typeof body.prompt !== 'string' || body.prompt === '') return 'prompt is required';
-  if (!OPENAI_IMAGE_SIZES.includes(String(body.size))) return 'bad size';
+  if (!openaiSizeOk(String(body.size))) return 'bad or missing size';
   if (!OPENAI_IMAGE_QUALITIES.includes(String(body.quality))) return 'bad quality';
   if (body.output_format !== undefined && !['png', 'jpeg', 'webp'].includes(String(body.output_format))) return 'bad output_format';
   if (body.n !== undefined && (!Number.isInteger(body.n) || (body.n as number) < 1 || (body.n as number) > 10)) return 'bad n';
@@ -248,7 +262,7 @@ function xaiImageProblem(url: URL, body: unknown, model: string): string | undef
   if (body.model !== model) return 'unknown model';
   if (typeof body.prompt !== 'string' || body.prompt === '') return 'prompt is required';
   if (body.n !== undefined && (!Number.isInteger(body.n) || (body.n as number) < 1 || (body.n as number) > 10)) return 'bad n';
-  if (body.aspect_ratio !== undefined && body.aspect_ratio !== '2:3' && body.aspect_ratio !== '3:4') return 'bad aspect_ratio';
+  if (!XAI_ASPECTS.includes(String(body.aspect_ratio))) return 'bad or missing aspect_ratio';
   if (!XAI_RESOLUTIONS.includes(String(body.resolution))) return 'bad resolution';
   if (!XAI_QUALITIES.includes(String(body.quality))) return 'bad quality';
   if (body.response_format !== 'b64_json' && body.response_format !== 'url') return 'bad response_format';
