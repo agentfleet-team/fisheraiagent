@@ -406,7 +406,7 @@ test('template: a job names its template; the result and the version record carr
     const wire = JSON.parse(h.calls[0]?.body ?? '{}');
     const prompt: string = wire.input.find((i: any) => i.type === 'text').text;
     assert.ok(prompt.includes(TEMPLATES['hero-top-band']?.picture.subject ?? 'missing'));
-    assert.ok(prompt.includes('The upper 40 percent of the frame is an empty'));
+    assert.match(prompt, /The upper 40 percent of the frame is an? (vast, )?empty/);
     // A job with no template uses the legacy full-bleed layout.
     const d = await pollImage(h, (await postImage(h, jobBody())).body.job_id);
     assert.equal(d.result.template, 'full-bleed-bottom-band');

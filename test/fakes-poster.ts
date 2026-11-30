@@ -259,17 +259,31 @@ function openaiSizeOk(size: string): boolean {
 }
 const OPENAI_IMAGE_QUALITIES = ['low', 'medium', 'high', 'auto'];
 const XAI_RESOLUTIONS = ['1k', '2k'];
-const XAI_QUALITIES = ['low', 'medium', 'high'];
+const XAI_QUALITIES = ['low', 'medium', 'auto'];
+const OPENAI_IMAGE_COMPLEXITIES = ['low', 'medium', 'high'];
 const IMAGE_DATA_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 
-function geminiImageProblem(url: URL, body: unknown, model: string): string | undefined {
+function geminiImageProblem(url: URL, body: unknown, model: string, issued: ReadonlySet<string>): string | undefined {
   if (url.origin !== 'https://generativelanguage.googleapis.com') return 'wrong host';
   if (url.pathname !== '/v1beta/interactions') return 'wrong path';
   if (!isObject(body)) return 'body is not an object';
-  const extra = onlyKeys(body, ['model', 'input', 'response_format']);
+  const extra = onlyKeys(body, ['model', 'input', 'response_format', 'generation_config', 'previous_interaction_id']);
   if (extra) return extra;
   if (body.model !== model) return 'unknown model';
   if (!Array.isArray(body.input) || body.input.length === 0) return 'input is required';
+  // Up to 14 reference images in total, of which at most 10 are objects. The
+  // wire has no character marker, so every image here is an object reference.
+  const images = body.input.filter((i) => isObject(i) && i.type === 'image').length;
+  if (images > 10) return 'too many object reference images (10 at most)';
+  if (body.previous_interaction_id !== undefined && (typeof body.previous_interaction_id !== 'string' || !issued.has(body.previous_interaction_id))) {
+    return 'unknown previous_interaction_id';
+  }
+  if (body.generation_config !== undefined) {
+    const g = body.generation_config;
+    if (!isObject(g) || onlyKeys(g, ['thinking_level']) || !['minimal', 'medium', 'high'].includes(String(g.thinking_level))) {
+      return 'bad generation_config';
+    }
+  }
   for (const item of body.input) {
     if (!isObject(item)) return 'bad input item';
     if (item.type === 'text') {
@@ -295,16 +309,18 @@ function openaiImageProblem(url: URL, body: unknown, model: string): string | un
   const edits = url.pathname === '/v1/images/edits';
   if (url.pathname !== '/v1/images/generations' && !edits) return 'wrong path';
   if (!isObject(body)) return 'body is not an object';
-  const extra = onlyKeys(body, ['model', 'prompt', 'size', 'quality', 'output_format', 'n', 'images', 'background', 'moderation', 'partial_images', 'output_compression']);
+  const extra = onlyKeys(body, ['model', 'prompt', 'size', 'quality', 'output_format', 'n', 'images', 'complexity', 'background', 'moderation', 'partial_images', 'output_compression']);
   if (extra) return extra;
   if (body.model !== model) return 'unknown model';
   if (typeof body.prompt !== 'string' || body.prompt === '') return 'prompt is required';
   if (!openaiSizeOk(String(body.size))) return 'bad or missing size';
   if (!OPENAI_IMAGE_QUALITIES.includes(String(body.quality))) return 'bad quality';
+  if (body.complexity !== undefined && !OPENAI_IMAGE_COMPLEXITIES.includes(String(body.complexity))) return 'bad complexity';
   if (body.output_format !== undefined && !['png', 'jpeg', 'webp'].includes(String(body.output_format))) return 'bad output_format';
   if (body.n !== undefined && (!Number.isInteger(body.n) || (body.n as number) < 1 || (body.n as number) > 10)) return 'bad n';
   if (edits) {
     if (!Array.isArray(body.images) || body.images.length === 0) return 'edits needs images';
+    if (body.images.length > 16) return 'too many images (16 at most)';
     for (const img of body.images) {
       if (!isObject(img) || onlyKeys(img, ['image_url']) || typeof img.image_url !== 'string' || !IMAGE_DATA_URL.test(img.image_url)) {
         return 'bad images entry';
@@ -330,6 +346,7 @@ function xaiImageProblem(url: URL, body: unknown, model: string): string | undef
   if (body.response_format !== 'b64_json' && body.response_format !== 'url') return 'bad response_format';
   if (edits) {
     if (!Array.isArray(body.images) || body.images.length === 0) return 'edits needs images';
+    if (body.images.length > 5) return 'too many images (5 at most)';
     for (const img of body.images) {
       if (!isObject(img) || onlyKeys(img, ['url']) || typeof img.url !== 'string' || !IMAGE_DATA_URL.test(img.url)) return 'bad images entry';
     }
@@ -339,6 +356,8 @@ function xaiImageProblem(url: URL, body: unknown, model: string): string | undef
 
 export function fakeImageProviderFetch(options: FakeImageProviderOptions, model: string): typeof fetch {
   let n = 0;
+  // Interaction ids this fake has handed out (Gemini server-side state).
+  const issued = new Set<string>();
   return async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     const headers: Record<string, string> = {};
@@ -374,7 +393,7 @@ export function fakeImageProviderFetch(options: FakeImageProviderOptions, model:
     }
     const problem =
       options.provider === 'gemini'
-        ? geminiImageProblem(url, body, model)
+        ? geminiImageProblem(url, body, model, issued)
         : options.provider === 'openai'
           ? openaiImageProblem(url, body, model)
           : xaiImageProblem(url, body, model);
@@ -382,14 +401,22 @@ export function fakeImageProviderFetch(options: FakeImageProviderOptions, model:
     const payload = options.images[Math.min(n, options.images.length - 1)] ?? '';
     n += 1;
     if (options.provider === 'gemini') {
+      const id = `interaction-${issued.size + 1}`;
+      issued.add(id);
       return reply(200, {
+        id,
         steps: [{ type: 'model_output', content: [{ type: 'image', data: payload, mime_type: 'image/jpeg' }] }],
       });
     }
-    if (options.provider === 'xai' && payload.startsWith('url:')) {
-      return reply(200, { data: [{ url: payload.slice(4) }] });
+    // n outputs for n requested (OpenAI and xAI).
+    const count = isObject(body) && typeof body.n === 'number' ? body.n : 1;
+    const item = (p: string): Record<string, string> => (options.provider === 'xai' && p.startsWith('url:') ? { url: p.slice(4) } : { b64_json: p });
+    const data = [item(payload)];
+    for (let i = 1; i < count; i += 1) {
+      data.push(item(options.images[Math.min(n, options.images.length - 1)] ?? ''));
+      n += 1;
     }
-    return reply(200, { data: [{ b64_json: payload }] });
+    return reply(200, { data });
   };
 }
 

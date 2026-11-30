@@ -375,10 +375,21 @@ export const imageJobRequestSchema = z
     // sends the previous picture to the provider's edit route.
     previous: imageVersionSchema.optional(),
     comment: z.string().trim().min(1).max(MAX_COMMENT_CHARS).optional(),
+    // Regions of the previous picture that must stay pixel-identical, as
+    // fractions of the frame [x, y, width, height]. Code composites them from
+    // the previous picture after the edit; the model is never trusted with it.
+    fixed_regions: z
+      .array(z.tuple([z.number().min(0).max(1), z.number().min(0).max(1), z.number().gt(0).max(1), z.number().gt(0).max(1)]))
+      .min(1)
+      .max(4)
+      .optional(),
   })
   .strict()
   .refine((r) => r.comment === undefined || r.previous !== undefined, {
     message: 'a picture revision needs the previous version',
+  })
+  .refine((r) => r.fixed_regions === undefined || (r.previous !== undefined && r.comment !== undefined), {
+    message: 'fixed regions need a picture revision',
   })
   .superRefine((r, ctx) => {
     // The selected template's field declarations decide which copy fields

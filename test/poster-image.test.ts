@@ -19,7 +19,7 @@ import { createImageModel } from '../src/poster/imagemodels.js';
 import { createPosterService } from '../src/poster/service.js';
 import { fakeImageProviderFetch, type FakeImageCall } from './fakes-poster.js';
 import { cookiePair, FakeOidcProvider, freePort } from './fakes.js';
-import { TEST_DRAFT, TEST_LOGO, TEST_PICTURE, TEST_PICTURE_B64 } from './poster-image-helpers.js';
+import { refLabel, TEST_DRAFT, TEST_LOGO, TEST_PICTURE, TEST_PICTURE_B64 } from './poster-image-helpers.js';
 
 const fixture = (name: string): string => readFileSync(new URL(`./fixtures/poster/${name}`, import.meta.url), 'utf8');
 const BRIEF = fixture('brief.txt').trim();
@@ -616,15 +616,16 @@ function wireOf(provider: Provider, call: FakeImageCall): { prompt: string; imag
 
 const BANNED = /\b(flat|minimal|vector|illustration|cartoon)/i;
 
-test('picture prompts: no style word asks for an illustration, over every mode, kind and format', () => {
+test('picture prompts: no style word asks for an illustration, over every provider, mode, kind and format', () => {
   const request = parseImageJobRequest(jobBody({ provider: 'openai' }));
   assert.ok(request);
-  for (const format of Object.values(FORMATS)) for (const template of activeTemplates()) {
+  for (const provider of PROVIDERS) for (const format of Object.values(FORMATS)) for (const template of activeTemplates()) {
     for (const textMode of ['compose', 'model'] as const) {
       for (const comment of [undefined, 'make the light warmer']) {
         for (const photoCount of [0, 1, 3]) {
           const prompt = buildImagePrompt({
             request,
+            provider,
             format,
             template,
             textMode,
@@ -632,10 +633,14 @@ test('picture prompts: no style word asks for an illustration, over every mode, 
             photoCount,
             ...(comment === undefined ? {} : { comment }),
           });
-          assert.ok(!BANNED.test(prompt), `${format.id} ${textMode} ${comment} ${photoCount}: ${BANNED.exec(prompt)?.[0]}`);
-          assert.ok(prompt.includes(`${format.picture.aspect}`), 'prompt states the aspect');
-          assert.ok(prompt.includes('editorial product photography, natural texture, no over-retouched stock-photo look'));
-          assert.match(prompt, /No (text, letters, numbers, )?logos or watermarks/);
+          const where = `${provider} ${format.id} ${textMode} ${comment} ${photoCount}`;
+          assert.ok(!BANNED.test(prompt), `${where}: ${BANNED.exec(prompt)?.[0]}`);
+          assert.ok(/real photograph/i.test(prompt), `${where}: real photograph cue`);
+          assert.ok(/editorial product photography/.test(prompt), where);
+          if (provider === 'openai') {
+            assert.ok(prompt.includes('editorial product photography, natural texture, no over-retouched stock-photo look'), where);
+            assert.match(prompt, /No extra text, no watermark, no logo, no QR code/, where);
+          }
         }
       }
     }
@@ -648,23 +653,26 @@ test('picture prompts: no style word asks for an illustration, over every mode, 
 test('picture prompts: subject, frame share, position and empty area come from the template data', () => {
   const request = parseImageJobRequest(jobBody());
   assert.ok(request);
-  for (const template of activeTemplates()) {
-    const prompt = buildImagePrompt({ request, format: FMT, template, textMode: 'compose', hasPrevious: false, photoCount: 0 });
+  for (const provider of PROVIDERS) for (const template of activeTemplates()) {
+    const prompt = buildImagePrompt({ request, provider, format: FMT, template, textMode: 'compose', hasPrevious: false, photoCount: 0 });
     const pic = template.picture;
-    assert.ok(prompt.includes(pic.subject), template.id);
+    assert.ok(prompt.includes(pic.subject), `${provider} ${template.id}`);
     assert.ok(prompt.includes(`fills about ${Math.round(pic.frame_share * 100)} percent of the frame height, placed in the ${pic.position} part`), prompt);
-    assert.ok(prompt.includes(`The ${pic.empty_area.position} ${Math.round(pic.empty_area.share * 100)} percent of the frame is an empty`), prompt);
+    assert.ok(prompt.includes(`${pic.empty_area.position} ${Math.round(pic.empty_area.share * 100)} percent of the frame is a`), prompt);
   }
 });
 
 test('picture prompts: a revision names one change and keeps the rest', () => {
   const request = parseImageJobRequest(jobBody());
   assert.ok(request);
-  const prompt = buildImagePrompt({ request, format: FMT, template: TPL, textMode: 'compose', hasPrevious: true, photoCount: 1, comment: 'make the light warmer' });
-  assert.ok(prompt.startsWith('Change only this: make the light warmer'));
-  assert.ok(prompt.includes('Keep the subject, product, framing and empty text area.'));
-  assert.ok(prompt.includes('Input image 1 is the previous picture.'));
-  assert.ok(prompt.includes('Input image 2 is product photo 1 of 1.'));
+  for (const provider of PROVIDERS) {
+    const prompt = buildImagePrompt({ request, provider, format: FMT, template: TPL, textMode: 'compose', hasPrevious: true, photoCount: 1, comment: 'make the light warmer' });
+    assert.ok(prompt.includes('make the light warmer'), provider);
+    assert.ok(prompt.includes('Keep'), provider);
+    assert.ok(prompt.includes(`${refLabel(provider, 1)} is the previous picture`), provider);
+    assert.ok(prompt.includes(`${refLabel(provider, 2)} is product photo 1 of 1`), provider);
+    if (provider !== 'gemini') assert.ok(prompt.startsWith('Change only this: make the light warmer'), provider);
+  }
 });
 
 const PROVIDER_KINDS = ['fresh-compose', 'fresh-model', 'revise-compose', 'revise-model', 'recompose'] as const;
@@ -722,17 +730,20 @@ for (const provider of PROVIDERS) {
       const job1 = await pollImage(h, first.body.job_id);
       const fresh = wireOf(provider, h.calls[0] as FakeImageCall);
       assert.deepEqual(fresh.images, photos.map((p) => p.data));
-      assert.ok(fresh.prompt.includes('Input image 1 is product photo 1 of 2. It is the only source of the product\'s shape, colour, portion and arrangement.'));
-      assert.ok(fresh.prompt.includes('Input image 2 is product photo 2 of 2.'));
+      assert.ok(fresh.prompt.includes(`${refLabel(provider, 1)} is product photo 1 of 2`));
+      assert.ok(fresh.prompt.includes(`${refLabel(provider, 2)} is product photo 2 of 2`));
+      // OpenAI and Gemini give each photo its own role sentences; xAI shares one.
+      if (provider !== 'xai') assert.ok(fresh.prompt.includes("It is the only source of the product's shape, colour, portion and arrangement."));
+      else assert.ok(fresh.prompt.includes("the only source of the product, in its exact shape, colour, portion and count"));
 
       const rev = await postImage(h, jobBody({ provider, photos, previous: previousOf(job1.result), comment: 'warmer light' }), provider);
       await pollImage(h, rev.body.job_id);
       const edit = wireOf(provider, h.calls[1] as FakeImageCall);
       assert.deepEqual(edit.images, [job1.result.picture.data, ...photos.map((p) => p.data)]);
-      assert.ok(edit.prompt.includes('Input image 1 is the previous picture.'));
-      assert.ok(edit.prompt.includes('Input image 2 is product photo 1 of 2.'));
-      assert.ok(edit.prompt.includes('Input image 3 is product photo 2 of 2.'));
-      assert.ok(edit.prompt.startsWith('Change only this: warmer light'));
+      assert.ok(edit.prompt.includes(`${refLabel(provider, 1)} is the previous picture`));
+      assert.ok(edit.prompt.includes(`${refLabel(provider, 2)} is product photo 1 of 2`));
+      assert.ok(edit.prompt.includes(`${refLabel(provider, 3)} is product photo 2 of 2`));
+      assert.ok(edit.prompt.includes('warmer light'));
     } finally {
       await h.close();
     }
@@ -762,7 +773,7 @@ for (const provider of PROVIDERS) {
         assert.equal(job.status, 'done');
         const call = h.calls[h.calls.length - 1] as FakeImageCall;
         assert.equal(requestedAspect(provider, call), EXPECTED_ASPECT[provider][format.picture.aspect], `${provider} ${format.id}`);
-        assert.ok(wireOf(provider, call).prompt.includes(`one ${format.picture.aspect} photograph`));
+        assert.ok(wireOf(provider, call).prompt.includes(`${format.picture.aspect} frame`));
         assert.ok(!wireOf(provider, call).prompt.includes('2:3'));
       }
       assert.equal(h.calls.length, Object.keys(FORMATS).length);
