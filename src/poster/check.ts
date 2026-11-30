@@ -258,7 +258,7 @@ export function copyTextProblem(text: string, memberSource: string): string | un
   return undefined;
 }
 
-function numbers(text: string): string[] {
+export function numbers(text: string): string[] {
   return (norm(text).match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => n.replace(/,/g, ''));
 }
 

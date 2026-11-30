@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { parseScoresOrFault } from '../src/poster/score.js';
-import { fakeProviderFetch, passingScore, type FakeCall } from './fakes-poster.js';
+import { fakeProviderFetch, passingScore, pointsOf, type FakeCall } from './fakes-poster.js';
 
 const GOLDEN = JSON.parse(readFileSync('test/fixtures/poster/golden/tea.json', 'utf8'));
 const KEY = 'SEED-GEMINI-KEY-scorer197';
@@ -112,4 +112,56 @@ test('an empty scorer reply is retried once and logged with a parse class', asyn
   assert.equal(r.view?.result?.versions.length, 3);
   assert.equal(r.view?.result?.reminders?.items.filter((i) => i === LINE).length, 1);
   assert.deepEqual(r.lines.filter((l) => l.event === 'node_fail' && l.node === 'score').map((l) => l.reason), ['not_json', 'not_json']);
+});
+
+test('a repair that rewords the body but keeps the same price claim stays withheld when its score is unreadable', async () => {
+  const reworded = JSON.parse(RAW);
+  const first = reworded.versions[0];
+  assert.ok(first.body.includes('12'), 'the fixture version carries a number');
+  first.body = `A tin with 12 tea bags: ${first.body}`;
+  first.sub = `${first.sub}, nicely`;
+  const r = await run((n) => (n === 0 ? undefined : 'not json at all'), (count) => Array.from({ length: count }, (_, i) => passingScore({ unsupported: i === 0 })), { texts: [RAW, JSON.stringify(reworded)] });
+  assert.equal(r.calls.length, 2);
+  assert.equal(r.view?.status, 'done', JSON.stringify(r.view?.error));
+  const heads = r.view?.result?.versions.map((v) => v.headline) ?? [];
+  assert.equal(heads.includes(first.headline), false, 'the reworded version is withheld');
+  assert.equal(r.view?.result?.versions.length, 2);
+  assert.equal(r.view?.result?.reminders?.items.filter((i) => i === LINE).length, 1);
+});
+
+test('a revision with unchecked facts keeps the notice when the translation fails', async () => {
+  const v = GOLDEN.model_output.versions[0];
+  const { life_forces: _a, considered: _b, headline_leads: _c, hook: _d, formula: _e, selling_points: sp, angle, feeling, ...rest } = v;
+  const o = GOLDEN.model_output;
+  const calls: FakeCall[] = [];
+  const store = new CopyJobStore({
+    logSink: () => undefined,
+    modelFactory: (provider, apiKey) =>
+      createCopyModel({
+        provider,
+        apiKey,
+        model: 'gem-model',
+        fetchImpl: fakeProviderFetch({ provider: 'gemini', apiKey: KEY, texts: [JSON.stringify({ changes: { headline: 'A warm tin for winter' } })], calls, scoreText: () => 'not json at all', localize: () => [] }, 'gem-model'),
+      }),
+  });
+  const out = store.submit('m', {
+    brief: GOLDEN.brief,
+    brand_text: GOLDEN.brand_text,
+    provider: 'gemini',
+    previous: { ...rest, selling_points: pointsOf(v) },
+    angle,
+    feeling,
+    assumptions: { purpose: o.purpose, audience: o.audience, platform: o.platform },
+    questions: o.questions,
+    comment: 'Punch up only the headline.',
+  } as never, KEY);
+  if (out.kind !== 'accepted') throw new Error('not accepted');
+  let view: CopyJobView | undefined;
+  while (view?.status !== 'done' && view?.status !== 'failed') {
+    await new Promise((r) => setTimeout(r, 5));
+    view = store.get('m', out.jobId);
+  }
+  assert.equal(view?.status, 'done', JSON.stringify(view?.error));
+  assert.ok(view?.result?.scope_line?.includes(LINE), `scope line: ${view?.result?.scope_line}`);
+  void sp;
 });
