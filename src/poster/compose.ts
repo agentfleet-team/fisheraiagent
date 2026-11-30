@@ -226,6 +226,11 @@ export interface ComposeInput {
   text_mode: TextMode;
   format: PosterFormat;
   template: Template;
+  // Regions that must stay pixel-identical to an earlier picture (the edit
+  // rule: code composites them, the model is never trusted with them). Each
+  // region is [x, y, width, height] as fractions of the canvas; its pixels are
+  // drawn from `original` with the same placement as the main picture.
+  fixed?: { original: { data: Buffer; mime_type: ImageMime }; regions: readonly (readonly [number, number, number, number])[] };
 }
 
 export interface ComposedPoster {
@@ -351,6 +356,19 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
     `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`,
     `<image href="data:${input.picture.mime_type};base64,${input.picture.data.toString('base64')}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/>`,
   ];
+  input.fixed?.regions.forEach(([rx, ry, rw, rh], i) => {
+    // Whole canvas pixels, so the clip edge never blends the two pictures.
+    const x = Math.round(rx * W);
+    const y = Math.round(ry * H);
+    const w = Math.round(rw * W);
+    const h = Math.round(rh * H);
+    const original = input.fixed?.original;
+    if (original === undefined || w < 1 || h < 1) return;
+    parts.push(
+      `<clipPath id="fixed${i}"><rect x="${x}" y="${y}" width="${w}" height="${h}"/></clipPath>`,
+      `<image href="data:${original.mime_type};base64,${original.data.toString('base64')}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice" clip-path="url(#fixed${i})"/>`,
+    );
+  });
   const composing = input.text_mode === 'compose';
   const missing = (name: string): void => {
     if (!gaps.includes(name)) gaps.push(name);

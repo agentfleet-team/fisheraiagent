@@ -172,13 +172,13 @@ test('picture prompt: each template states its subject, frame share, position an
   const prompts = new Set<string>();
   for (const t of Object.values(withFixture())) {
     for (const formatId of Object.keys(t.formats)) {
-      const prompt = buildImagePrompt({ request, format: FORMATS[formatId] as never, template: t, textMode: 'compose', hasPrevious: false, photoCount: 0 });
+      const prompt = buildImagePrompt({ request, provider: 'openai', format: FORMATS[formatId] as never, template: t, textMode: 'compose', hasPrevious: false, photoCount: 0 });
       const p = t.picture;
       assert.ok(prompt.includes(p.subject));
       assert.ok(prompt.includes(`${Math.round(p.frame_share * 100)} percent of the frame height, placed in the ${p.position} part`));
       assert.ok(prompt.includes(`The ${p.empty_area.position} ${Math.round(p.empty_area.share * 100)} percent of the frame is an empty`));
-      assert.ok(prompt.includes('No text, letters, numbers, logos or watermarks'));
-      prompts.add(prompt.split('\n').filter((l) => l.startsWith('Composition') || l.startsWith('The ')).join('|'));
+      assert.ok(prompt.includes('No extra text, no watermark, no logo, no QR code'));
+      prompts.add(prompt.split('\n').filter((l) => l.startsWith('Composition') || l.startsWith('Text area')).join('|'));
     }
   }
   assert.ok(prompts.size >= 3, 'templates give different composition wording');

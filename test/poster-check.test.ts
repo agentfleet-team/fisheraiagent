@@ -25,7 +25,7 @@ import { createPosterService } from '../src/poster/service.js';
 import { createVisionModel } from '../src/poster/visionmodels.js';
 import { fakeImageProviderFetch, fakeVisionProviderFetch, type FakeCall, type FakeImageCall } from './fakes-poster.js';
 import { cookiePair, FakeOidcProvider, freePort } from './fakes.js';
-import { TEST_DRAFT, TEST_PICTURE, TEST_PICTURE_B64 } from './poster-image-helpers.js';
+import { pairedRole, refLabel, TEST_DRAFT, TEST_PICTURE, TEST_PICTURE_B64 } from './poster-image-helpers.js';
 
 const BRIEF = readFileSync(new URL('./fixtures/poster/brief.txt', import.meta.url), 'utf8').trim();
 const BRAND = readFileSync(new URL('./fixtures/poster/brand.txt', import.meta.url), 'utf8');
@@ -101,35 +101,40 @@ test('photoRoles pairs a linked photo with its contents; unlinked or undescribed
 
 test('the picture prompt gives each paired photo the fixed contents role line', () => {
   const format = FORMATS[DEFAULT_FORMAT_ID];
-  const prompt = buildImagePrompt({
-    request: baseRequest(),
-    format,
-    template: TEMPLATES[LEGACY_TEMPLATE_ID],
-    textMode: 'compose',
-    hasPrevious: false,
-    photoCount: 2,
-    photoRoles: [{ product: TART.name, contents: TART.contents }, {}],
-  });
-  assert.ok(
-    prompt.includes(
-      `Reference 1 is ${TART.name}. It contains exactly: ${TART.contents.join('; ')}. Show only these items, in these proportions; add nothing else.`,
-    ),
-  );
-  // The unpaired photo keeps the generic line.
-  assert.ok(prompt.includes('Input image 2 is product photo 2 of 2.'));
-  // With a previous picture the numbering shifts.
-  const revised = buildImagePrompt({
-    request: baseRequest(),
-    format,
-    template: TEMPLATES[LEGACY_TEMPLATE_ID],
-    textMode: 'compose',
-    hasPrevious: true,
-    photoCount: 1,
-    photoRoles: [{ product: TART.name, contents: TART.contents }],
-    comment: 'x',
-  });
-  assert.ok(revised.includes('Input image 1 is the previous picture.'));
-  assert.ok(revised.includes(`Reference 2 is ${TART.name}.`));
+  for (const provider of ['gemini', 'openai', 'xai'] as const) {
+    const prompt = buildImagePrompt({
+      request: baseRequest(),
+      provider,
+      format,
+      template: TEMPLATES[LEGACY_TEMPLATE_ID],
+      textMode: 'compose',
+      hasPrevious: false,
+      photoCount: 2,
+      photoRoles: [{ product: TART.name, contents: TART.contents }, {}],
+    });
+    assert.ok(
+      prompt.includes(
+        pairedRole(provider, 1, TART.name, TART.contents),
+      ),
+      provider,
+    );
+    // The unpaired photo keeps the generic line.
+    assert.ok(prompt.includes(`${refLabel(provider, 2)} is product photo 2 of 2`), provider);
+    // With a previous picture the numbering shifts.
+    const revised = buildImagePrompt({
+      request: baseRequest(),
+      provider,
+      format,
+      template: TEMPLATES[LEGACY_TEMPLATE_ID],
+      textMode: 'compose',
+      hasPrevious: true,
+      photoCount: 1,
+      photoRoles: [{ product: TART.name, contents: TART.contents }],
+      comment: 'x',
+    });
+    assert.ok(revised.includes(`${refLabel(provider, 1)} is the previous picture`), provider);
+    assert.ok(revised.includes(`${refLabel(provider, 2)} is ${TART.name}`), provider);
+  }
 });
 
 test('parseJudgement keeps the typed result per asked product and refuses other shapes', () => {
@@ -163,8 +168,17 @@ test('the picture prompt names the no-marks risk in both text modes (#168)', () 
   const format = FORMATS[DEFAULT_FORMAT_ID];
   for (const template of activeTemplates()) {
     for (const textMode of ['compose', 'model'] as const) {
-      const prompt = buildImagePrompt({ request: baseRequest(), format, template, textMode, hasPrevious: false, photoCount: 0 });
-      assert.match(prompt, /letters, numbers, stamps, embossing, engraving, labels or brand marks on any object, including food and packaging/i, `${template.id} ${textMode}`);
+      for (const provider of ['gemini', 'openai', 'xai'] as const) {
+        const prompt = buildImagePrompt({ request: baseRequest(), provider, format, template, textMode, hasPrevious: false, photoCount: 0 });
+        // OpenAI names the risk as a negative; Gemini and xAI say the same in positive words.
+        const named =
+          provider === 'openai'
+            ? /letters, numbers, stamps, embossing, engraving, labels or brand marks on any object, including food and packaging/i
+            : provider === 'gemini'
+              ? /plain, unmarked surfaces, with no lettering, stamp or engraving anywhere/i
+              : /plain, unmarked surfaces/i;
+        assert.match(prompt, named, `${template.id} ${textMode} ${provider}`);
+      }
     }
   }
   // Negative control: a prompt without the sentence fails the same match.
@@ -381,7 +395,7 @@ test('each photo reaches the model with its contents role line, on every provide
       assert.equal(refs, 1);
       assert.ok(
         prompt.includes(
-          `Reference 1 is ${TART.name}. It contains exactly: ${TART.contents.join('; ')}. Show only these items, in these proportions; add nothing else.`,
+          pairedRole(provider, 1, TART.name, TART.contents),
         ),
         provider,
       );
@@ -422,8 +436,8 @@ test('an extra item triggers exactly one regeneration whose prompt names the mis
       assert.ok(second.prompt.includes('fix only that'));
       // The first picture goes back in as the first input, then the photo.
       assert.equal(second.refs, 2);
-      assert.ok(second.prompt.includes('Input image 1 is the previous picture.'));
-      assert.ok(second.prompt.includes(`Reference 2 is ${TART.name}.`));
+      assert.ok(second.prompt.includes(`${refLabel(provider, 1)} is the previous picture`));
+      assert.ok(second.prompt.includes(`${refLabel(provider, 2)} is ${TART.name}`));
       // The result is the corrected picture; the check says so.
       assert.equal(job.result.picture.data, PICTURE_2_B64);
       assert.deepEqual(job.result.check, { status: 'clean', corrected: true, findings: [] });
@@ -442,7 +456,7 @@ test('a visible mark triggers the one regeneration and its prompt asks to remove
     assert.equal(rig.imageCalls.length, 2);
     const first = imageCallOf(rig.imageCalls[0] as FakeImageCall);
     const second = imageCallOf(rig.imageCalls[1] as FakeImageCall);
-    assert.ok(first.prompt.includes('stamps, embossing'));
+    assert.ok(first.prompt.includes('stamp'));
     assert.ok(!first.prompt.includes('embossed brand stamp'));
     assert.ok(second.prompt.includes('showed text or a brand mark that must be removed'));
     assert.ok(second.prompt.includes('embossed brand stamp on the cream'));
