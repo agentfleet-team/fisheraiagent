@@ -23,7 +23,9 @@
         "cta": "Order your winter tin",
         "angle": "a cozy winter evening",
         "feeling": "comfort and quiet",
-        "life_forces": [5, 2]
+        "life_forces": [5, 2],
+        "considered": [5, 2, 7],
+        "headline_leads": 5
       },
       {
         "headline": "The tin they will refill",
@@ -37,7 +39,9 @@
         "cta": "Give a winter tin",
         "angle": "a gift that keeps giving",
         "feeling": "care for someone close",
-        "life_forces": [7]
+        "life_forces": [7],
+        "considered": [7, 2, 5],
+        "headline_leads": 7
       },
       {
         "headline": "Twelve evenings in one tin",
@@ -51,7 +55,9 @@
         "cta": "Pick up your tin",
         "angle": "the nightly tea ritual",
         "feeling": "a small pleasure every evening",
-        "life_forces": [1, 2]
+        "life_forces": [1, 2],
+        "considered": [1, 2, 5],
+        "headline_leads": 1
       }
     ]
   }

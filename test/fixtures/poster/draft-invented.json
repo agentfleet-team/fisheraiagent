@@ -20,7 +20,9 @@
       "cta": "Order the autumn mug",
       "angle": "a quiet morning cup",
       "feeling": "the comfort of something made by hand",
-      "life_forces": [5]
+      "life_forces": [5],
+      "considered": [5, 2, 7],
+      "headline_leads": 5
     },
     {
       "headline": "Signed on the base",
@@ -34,7 +36,9 @@
       "cta": "Reserve your autumn mug",
       "angle": "the hands behind the mug",
       "feeling": "a thing made by people you can name",
-      "life_forces": [7]
+      "life_forces": [7],
+      "considered": [7, 2, 5],
+      "headline_leads": 7
     },
     {
       "headline": "350 ml of moss green",
@@ -48,7 +52,9 @@
       "cta": "Bring one to the table",
       "angle": "the mug friends notice",
       "feeling": "a table that feels like yours",
-      "life_forces": [8]
+      "life_forces": [8],
+      "considered": [8, 2, 5],
+      "headline_leads": 8
     }
   ]
 }

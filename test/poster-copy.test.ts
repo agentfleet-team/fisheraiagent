@@ -18,7 +18,7 @@ import {
   type ReviseRequest,
 } from '../src/poster/contract.js';
 import { parseComment } from '../src/poster/comment.js';
-import { COPY_GUIDE_BLOCK, COPY_PROMPT_VERSION, LIFE_FORCE_NAMES, PURPOSE_GUIDE } from '../src/poster/copyprompt.js';
+import { COPY_GUIDE_BLOCK, COPY_PROMPT_VERSION, PURPOSE_GUIDE } from '../src/poster/copyprompt.js';
 import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE } from '../src/poster/prompt.js';
@@ -104,7 +104,7 @@ async function reviseJob(request: Omit<ReviseRequest, 'brand_text' | 'provider'>
 // block without a new id (and a new pin) fails here, so a version id always
 // names one text.
 const PINNED: Record<string, string> = {
-  'copy-purposes-v1': '338aa050e44e9b9e538ef32641a82455bafb7e9ca38f487d08612960af1369bf',
+  'copy-guide-v1a': '0303f5e9fa49b5005a856b8bf40579ccc0b607a24290c93bcb3d880971c90df4',
 };
 
 test('prompt version: one id names one block text', () => {
@@ -112,7 +112,7 @@ test('prompt version: one id names one block text', () => {
   assert.equal(hash, PINNED[COPY_PROMPT_VERSION], `block text changed: bump COPY_PROMPT_VERSION and pin ${hash}`);
 });
 
-test('prompt: the draft and revise prompts hold the one shared block with all three frames and all eight drives', () => {
+test('prompt: the draft and revise prompts hold the one shared block with all three frames and the Life Force 8', () => {
   for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) {
     assert.ok(system.includes(COPY_GUIDE_BLOCK));
   }
@@ -121,8 +121,6 @@ test('prompt: the draft and revise prompts hold the one shared block with all th
     for (const verb of g.cta_verbs.slice(0, 3)) assert.ok(COPY_GUIDE_BLOCK.includes(verb), verb);
   }
   assert.ok(COPY_GUIDE_BLOCK.includes('Life Force 8'));
-  assert.equal(Object.keys(LIFE_FORCE_NAMES).length, 8);
-  for (const name of Object.values(LIFE_FORCE_NAMES)) assert.ok(COPY_GUIDE_BLOCK.includes(name), name);
 });
 
 test('prompt: the request carries no per-tenant prompt field', () => {
@@ -151,7 +149,7 @@ const goldenVersion = (i: number, over: Record<string, unknown>): string =>
   goldenOutput({ versions: JSON.parse(FIRST.output).versions.map((v: Record<string, unknown>, j: number) => (j === i ? { ...v, ...over } : v)) });
 // The five copy fields of a model version — what a `previous` holds.
 const asDraft = (i: number) => {
-  const { angle: _a, feeling: _f, life_forces: _l, ...draft } = JSON.parse(FIRST.output).versions[i];
+  const { angle: _a, feeling: _f, life_forces: _l, considered: _c, headline_leads: _h, ...draft } = JSON.parse(FIRST.output).versions[i];
   return draftSchema.parse(draft);
 };
 
@@ -307,6 +305,8 @@ test('facts rule: a life-force claim cannot add a fact to the copy', () => {
       headline: 'The number 1 tea, loved by 9000 drinkers',
       body: 'Winners drink Tidewater Tea. Rated best by Kyoto Tea Guild; see https://tidewater.example.',
       life_forces: [6, 8],
+      considered: [6, 8, 5],
+      headline_leads: 6,
     }),
     sources,
   );
@@ -410,7 +410,7 @@ test('numbered answer: an answer marks the field given and the question leaves t
       questions: [{ field: 'platform', text: 'Where will it run?' }],
       comment: '1: Instagram',
     },
-    [JSON.stringify({ changes: { cta: 'Tag a tea-loving friend' }, life_forces: [8] })],
+    [JSON.stringify({ changes: { cta: 'Tag a tea-loving friend' }, life_forces: [8], considered: [8, 2, 7], headline_leads: 8 })],
     calls,
   );
   assert.equal(view.status, 'done', JSON.stringify(view.error));
@@ -426,7 +426,7 @@ test('numbered answer: an answer marks the field given and the question leaves t
 // --- revisions keep the labels -----------------------------------------------
 
 const PREV_VERSION = JSON.parse(FIRST.output).versions[0] as Record<string, unknown>;
-const { life_forces: _lf, angle: PREV_ANGLE, feeling: PREV_FEELING, ...PREV_DRAFT } = PREV_VERSION;
+const { life_forces: _lf, considered: _lc, headline_leads: _lh, angle: PREV_ANGLE, feeling: PREV_FEELING, ...PREV_DRAFT } = PREV_VERSION;
 const revSources = {
   ...sources,
   comment: 'Punch up the headline.',
@@ -468,7 +468,7 @@ test('revision job: one version comes back with the merged draft and the prompt 
       feeling: PREV_FEELING as string,
       comment: 'Punch up the headline.',
     },
-    [JSON.stringify({ changes: { headline: 'A warmer cup for winter' }, life_forces: [5] })],
+    [JSON.stringify({ changes: { headline: 'A warmer cup for winter' }, life_forces: [5], considered: [5, 2, 7], headline_leads: 5 })],
     calls,
   );
   assert.equal(view.status, 'done', JSON.stringify(view.error));

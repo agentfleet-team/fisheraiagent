@@ -4,6 +4,7 @@
 // types. A request the real API would answer with 400 gets a 400 here, so a
 // wrong shape in the adapter fails a test instead of passing through.
 import type { Provider } from '../src/poster/contract.js';
+import { JUDGE_SYSTEM_PROMPT } from '../src/poster/judge.js';
 
 export interface FakeCall {
   provider: Provider;
@@ -20,6 +21,14 @@ export interface FakeProviderOptions {
   // A fixed HTTP status for every call, with an error body.
   failStatus?: number;
   calls: FakeCall[];
+  // The S20 judge call (its own system prompt) is answered here, never from
+  // `texts`. It gets the headlines and returns one desire per headline. The
+  // default is an honest judge: it reads the desire the last scripted writer
+  // output chose as each headline's lead.
+  judge?: (headlines: string[]) => number[];
+  // Judge calls are recorded here, not in `calls`, so a test counts the
+  // writer's calls and the judge's calls apart.
+  judgeCalls?: FakeCall[];
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -100,14 +109,59 @@ function responsesProblem(url: URL, body: unknown, host: string, model: string, 
   return undefined;
 }
 
+function systemOf(provider: Provider, body: unknown): string {
+  if (!isObject(body)) return '';
+  if (provider === 'gemini') {
+    const s = body.systemInstruction;
+    const parts = isObject(s) && Array.isArray(s.parts) ? s.parts : [];
+    return parts.map((p) => (isObject(p) && typeof p.text === 'string' ? p.text : '')).join('');
+  }
+  if (typeof body.instructions === 'string') return body.instructions;
+  const first = Array.isArray(body.input) ? body.input[0] : undefined;
+  return isObject(first) && first.role === 'system' && typeof first.content === 'string' ? first.content : '';
+}
+
+function userOf(provider: Provider, body: unknown): string {
+  if (!isObject(body)) return '';
+  if (provider === 'gemini') {
+    const c = Array.isArray(body.contents) ? body.contents[0] : undefined;
+    const parts = isObject(c) && Array.isArray(c.parts) ? c.parts : [];
+    return parts.map((p) => (isObject(p) && typeof p.text === 'string' ? p.text : '')).join('');
+  }
+  if (typeof body.input === 'string') return body.input;
+  const last = Array.isArray(body.input) ? body.input[body.input.length - 1] : undefined;
+  return isObject(last) && typeof last.content === 'string' ? last.content : '';
+}
+
+// The leads the writer's output chose, one per headline, as an honest judge
+// would read them.
+function leadsOf(text: string): number[] {
+  try {
+    const out: unknown = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, ''));
+    if (!isObject(out)) return [];
+    const lead = (v: unknown): number => (isObject(v) && Array.isArray(v.life_forces) ? Number(v.life_forces[0]) : 0);
+    return Array.isArray(out.versions) ? out.versions.map(lead) : [lead(out)];
+  } catch {
+    return [];
+  }
+}
+
 export function fakeProviderFetch(options: FakeProviderOptions, model: string): typeof fetch {
   let n = 0;
+  let lastWriter = '';
   return async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries((init?.headers ?? {}) as Record<string, string>)) headers[k.toLowerCase()] = v;
     const bodyText = typeof init?.body === 'string' ? init.body : '';
-    options.calls.push({ provider: options.provider, url: url.href, headers, body: bodyText });
+    let early: unknown;
+    try {
+      early = JSON.parse(bodyText);
+    } catch {
+      early = undefined;
+    }
+    const judging = systemOf(options.provider, early) === JUDGE_SYSTEM_PROMPT;
+    (judging ? (options.judgeCalls ?? []) : options.calls).push({ provider: options.provider, url: url.href, headers, body: bodyText });
     const reply = (status: number, payload: unknown): Response =>
       new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } });
     if (init?.method !== 'POST') return reply(405, { error: 'method' });
@@ -140,8 +194,16 @@ export function fakeProviderFetch(options: FakeProviderOptions, model: string): 
             options.provider,
           );
     if (problem) return reply(400, { error: { message: problem } });
-    const text = options.texts[Math.min(n, options.texts.length - 1)] ?? '';
-    n += 1;
+    let text: string;
+    if (judging) {
+      const headlines = [...userOf(options.provider, body).matchAll(/^\d+\. (.*)$/gm)].map((m) => m[1] ?? '');
+      const desires = options.judge?.(headlines) ?? leadsOf(lastWriter);
+      text = JSON.stringify({ judgments: headlines.map((_, i) => ({ index: i + 1, desire: desires[i] ?? 0 })) });
+    } else {
+      text = options.texts[Math.min(n, options.texts.length - 1)] ?? '';
+      n += 1;
+      lastWriter = text;
+    }
     if (options.provider === 'gemini') {
       return reply(200, { candidates: [{ content: { role: 'model', parts: [{ text }] }, finishReason: 'STOP' }] });
     }

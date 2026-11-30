@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { checkDraft, checkRevision, type InternalStrategy } from './check.js';
+import { checkDraft, checkRevision, parseDraft, parseRevision, type CheckResult, type InternalStrategy } from './check.js';
+import { judgeHeadlines } from './judge.js';
 import { applyAnswers, applyReplacements, parseComment } from './comment.js';
 import { COPY_PROMPT_VERSION, FRAME_OF } from './copyprompt.js';
 import { isReviseRequest, normalizeQuestions, type Assumptions, type CopyResult, type CopyVersion, type CopyJobRequest, type CopyRequest, type Provider, type Purpose, type Question, type ReviseRequest, type Stage } from './contract.js';
@@ -152,10 +153,12 @@ interface Pipeline {
   system: string;
   firstPrompt: string;
   repairPrompt: (output: string, problems: string[]) => string;
-  check: (output: string) =>
-    | { ok: true; versions: CopyVersion[]; assumptions: Assumptions; questions: Question[]; strategies: InternalStrategy[] }
-    | { ok: false; kind: 'unreadable' | 'invented'; problems: string[] };
+  // The check node. It may make the independent S20 judge call; `judge` logs
+  // and runs that call as an attempt of the judge node.
+  check: (output: string, judge: Judge) => Promise<CheckResult>;
 }
+
+type Judge = (headlines: readonly string[]) => Promise<number[]>;
 
 // The model node and the check node: one model call, then up to
 // MAX_REPAIR_CALLS repair calls that name the failed checks. Every model
@@ -181,7 +184,32 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
   for (let attempt = 0; ; attempt += 1) {
     const fields: PosterLogFields = { node: 'check', job_id: ctx.job_id, provider: ctx.provider, attempt };
     logLine(ctx.sink, 'node_start', fields);
-    const checked = pipeline.check(output);
+    const judge: Judge = async (headlines) => {
+      const jf: PosterLogFields = { node: 'judge', job_id: ctx.job_id, provider: ctx.provider, attempt };
+      logLine(ctx.sink, 'node_start', jf);
+      try {
+        const judged = await judgeHeadlines(model, headlines);
+        logLine(ctx.sink, 'node_end', jf);
+        return judged;
+      } catch (err) {
+        logLine(ctx.sink, 'node_fail', { ...jf, code: posterCodeOf(err) });
+        throw err;
+      }
+    };
+    let checked: CheckResult;
+    try {
+      checked = await pipeline.check(output, judge);
+    } catch (err) {
+      logLine(ctx.sink, 'node_fail', { ...fields, code: posterCodeOf(err) });
+      throw err;
+    }
+    // S20 is a hint: after the repair call the candidate stands, and the
+    // log counts the headlines still misread.
+    if (!checked.ok && checked.kind === 'misaligned' && attempt >= MAX_REPAIR_CALLS) {
+      logLine(ctx.sink, 'node_end', { ...fields, mismatches: checked.problems.length });
+      const c = checked.candidate;
+      return { versions: c.versions, assumptions: c.assumptions, questions: c.questions, strategies: c.strategies };
+    }
     if (checked.ok) {
       logLine(ctx.sink, 'node_end', fields);
       return { versions: checked.versions, assumptions: checked.assumptions, questions: checked.questions, strategies: checked.strategies };
@@ -205,7 +233,16 @@ function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogConte
       system: SYSTEM_PROMPT,
       firstPrompt: buildDraftPrompt(request),
       repairPrompt: (output, problems) => buildRepairPrompt(request, output, problems),
-      check: (output) => checkDraft(output, { brief: request.brief, brandText: request.brand_text, givenPurpose: request.purpose }),
+      check: async (output, judge) => {
+        const parsed = parseDraft(output);
+        const headlineDesires = parsed === undefined ? undefined : await judge(parsed.versions.map((v) => v.headline));
+        return checkDraft(output, {
+          brief: request.brief,
+          brandText: request.brand_text,
+          givenPurpose: request.purpose,
+          headlineDesires,
+        });
+      },
     },
     ctx,
   );
@@ -257,8 +294,17 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
       system: SYSTEM_PROMPT_REVISE,
       firstPrompt: buildRevisePrompt(request, assumptions),
       repairPrompt: (output, problems) => buildReviseRepairPrompt(request, assumptions, output, problems),
-      check: (output) =>
-        checkRevision(output, {
+      check: async (output, judge) => {
+        // A revision that declares new drivers has its new headline judged,
+        // unless the member's own literal headline replaced it.
+        const patch = parseRevision(output);
+        const headline = parsed.replacements.headline ?? patch?.changes.headline ?? request.previous.headline;
+        const judged =
+          patch?.life_forces !== undefined && parsed.replacements.headline === undefined
+            ? (await judge([headline]))[0]
+            : undefined;
+        return checkRevision(output, {
+          headlineDesire: judged,
           brief: request.brief,
           brandText: request.brand_text,
           comment: request.comment,
@@ -270,7 +316,8 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
           lockedFields: new Set(parsed.answers.keys()),
           replacements: parsed.replacements,
           givenPurpose: request.purpose,
-        }),
+        });
+      },
     },
     ctx,
   );
