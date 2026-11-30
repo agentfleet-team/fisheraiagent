@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PosterError } from './errors.js';
+import { UnreadableReplyError, type ReplyFault } from './errors.js';
 import type { Purpose } from './contract.js';
 import { PACK_FIELDS, RUBRIC_ROW_IDS, SCORER_RULES } from './guide/checks.js';
 import { scorerRowsFor } from './guide/copychecks.js';
@@ -13,9 +13,11 @@ import type { CopyModel } from './models.js';
 // of section 3.1 for the job's purpose. Only the reply envelope is written here.
 // This module is the one consumer of the rubric and the claims rules.
 //
-// Delivery: a failed row is a hint the member may use; only an unsupported
-// claim withholds a version. A claims verdict that is missing or unreadable is
-// not trusted: the call fails closed.
+// Delivery: a failed row is a hint the member may use; only a readable
+// 'unsupported' verdict withholds a version. A reply that cannot be read
+// throws UnreadableReplyError (with the class of the parse failure); the job
+// retries the call once and then ships the drafts with a plain line that the
+// facts were not checked.
 
 export interface ScoreVersion {
   headline: string;
@@ -96,18 +98,21 @@ export interface VersionScore {
 
 const FENCE = /^```(?:json)?\s*([\s\S]*?)\s*```$/;
 
-// One score per version, or undefined when the reply is not the typed object
-// for exactly these versions.
-export function parseScores(raw: string, count: number, purpose: Purpose): VersionScore[] | undefined {
+// One score per version, or the class of the parse failure when the reply is
+// not the typed object for exactly these versions.
+export function parseScoresOrFault(raw: string, count: number, purpose: Purpose): VersionScore[] | ReplyFault {
   const trimmed = raw.trim();
   let json: unknown;
   try {
     json = JSON.parse(FENCE.exec(trimmed)?.[1] ?? trimmed);
   } catch {
-    return undefined;
+    return 'not_json';
   }
-  const parsed = z.strictObject({ scores: z.array(scoreSchema(purpose)).length(count) }).safeParse(json);
-  if (!parsed.success) return undefined;
+  const envelope = z.strictObject({ scores: z.array(z.unknown()) }).safeParse(json);
+  if (!envelope.success) return 'wrong_shape';
+  if (envelope.data.scores.length !== count) return 'wrong_count';
+  const parsed = z.strictObject({ scores: z.array(scoreSchema(purpose)) }).safeParse(json);
+  if (!parsed.success) return 'wrong_shape';
   return parsed.data.scores.map((s) => ({
     failed: [...Object.values(s.rows), ...Object.values(s.checks), ...Object.values(s.pack)].filter((r): r is z.infer<typeof rowSchema> => r !== undefined && !r.pass).map((r) => r.reason),
     unsupported: s.claims.unsupported,
@@ -115,9 +120,14 @@ export function parseScores(raw: string, count: number, purpose: Purpose): Versi
   }));
 }
 
+export function parseScores(raw: string, count: number, purpose: Purpose): VersionScore[] | undefined {
+  const out = parseScoresOrFault(raw, count, purpose);
+  return typeof out === 'string' ? undefined : out;
+}
+
 export async function scoreVersions(model: CopyModel, input: ScoreInput): Promise<VersionScore[]> {
   const raw = await model({ system: SCORE_SYSTEM_PROMPT, prompt: buildScorePrompt(input) });
-  const scores = parseScores(raw, input.versions.length, input.purpose);
-  if (scores === undefined) throw new PosterError('bad_model_output');
+  const scores = parseScoresOrFault(raw, input.versions.length, input.purpose);
+  if (typeof scores === 'string') throw new UnreadableReplyError(scores);
   return scores;
 }

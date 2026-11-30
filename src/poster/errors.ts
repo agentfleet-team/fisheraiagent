@@ -56,6 +56,22 @@ export class PosterError extends Error {
   }
 }
 
+// A model reply that could not be read, with the class of the parse failure
+// (a fixed id, never model text).
+export type ReplyFault = 'not_json' | 'wrong_shape' | 'wrong_count';
+
+export class UnreadableReplyError extends PosterError {
+  readonly fault: ReplyFault;
+  constructor(fault: ReplyFault) {
+    super('bad_model_output');
+    this.fault = fault;
+  }
+}
+
+export function faultOf(err: unknown): ReplyFault | undefined {
+  return err instanceof UnreadableReplyError ? err.fault : undefined;
+}
+
 export function posterCodeOf(err: unknown): PosterErrorCode {
   return err instanceof PosterError ? err.code : 'internal_error';
 }
