@@ -33,6 +33,8 @@ export interface PosterLogFields {
   mismatches?: number;
   // Whole milliseconds a node took (a number only).
   ms?: number;
+  // The per-attempt limit that ended a call, in whole milliseconds (a number only).
+  limit_ms?: number;
   // Token counts of the node's model call (numbers only).
   prompt_tokens?: number;
   output_tokens?: number;
@@ -61,6 +63,7 @@ export function logLine(sink: PosterLogSink, event: PosterLogEvent, fields: Post
   if (fields.frames !== undefined && /^[a-z0-9_|,.:-]{1,160}$/.test(fields.frames)) safe.frames = fields.frames;
   if (fields.mismatches !== undefined && Number.isInteger(fields.mismatches) && fields.mismatches >= 0) safe.mismatches = fields.mismatches;
   if (fields.ms !== undefined && Number.isInteger(fields.ms) && fields.ms >= 0) safe.ms = fields.ms;
+  if (fields.limit_ms !== undefined && Number.isInteger(fields.limit_ms) && fields.limit_ms >= 0) safe.limit_ms = fields.limit_ms;
   const wholeNumber = (n: number | undefined): n is number => n !== undefined && Number.isInteger(n) && n >= 0;
   if (wholeNumber(fields.prompt_tokens)) safe.prompt_tokens = fields.prompt_tokens;
   if (wholeNumber(fields.output_tokens)) safe.output_tokens = fields.output_tokens;

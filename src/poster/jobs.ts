@@ -37,6 +37,9 @@ export interface JobStoreDeps {
   modelFactory: (provider: Provider, apiKey: string) => CopyModel;
   logSink: PosterLogSink;
   now?: () => number;
+  // Per-attempt limits of the writer calls, in milliseconds. Defaults:
+  // WRITER_LIMIT_MS. The judge and score calls keep the provider limit.
+  writerLimitsMs?: Partial<Record<'draft' | 'revise', number>>;
 }
 
 // One repair call after a failed check, then the job fails.
@@ -116,6 +119,7 @@ export class CopyJobStore {
         provider: request.provider,
         sink: this.deps.logSink,
         now: () => this.now(),
+        writerLimitsMs: { ...WRITER_LIMIT_MS, ...this.deps.writerLimitsMs },
         step: (step) => {
           record.step = step;
         },
@@ -162,6 +166,7 @@ interface NodeLogContext {
   // The clock for per-node durations and the setter of the member-visible step.
   now: () => number;
   step: (step: CopyStep) => void;
+  writerLimitsMs: Record<'draft' | 'revise', number>;
 }
 
 function addTokens(tokens: PosterLogFields, u: { promptTokens?: number | undefined; outputTokens?: number | undefined; thoughtTokens?: number | undefined }): void {
@@ -174,31 +179,65 @@ function addTokens(tokens: PosterLogFields, u: { promptTokens?: number | undefin
 // with upstream_timeout runs once more before the job fails.
 const MAX_TIMEOUT_RETRIES = 1;
 
+// Per-attempt limit of one writer call. Live successful calls took up to 64 s
+// (draft) and 31 s (revise); a provider hang past the limit is cut and
+// retried once, so the worst case is two limits, not two provider timeouts.
+export const WRITER_LIMIT_MS: Readonly<Record<'draft' | 'revise', number>> = { draft: 90_000, revise: 60_000 };
+
 // Runs one model-call node and logs node_start, then node_end or node_fail,
 // each end with the whole milliseconds the node took (never member text).
 // `run` gets the model with a usage reporter attached; the token counts the
 // provider reported (numbers only) join the node_end line. A timed-out call
 // is retried once: the retried call logs the same attempt with `retry: 1`.
-async function timed<T>(ctx: NodeLogContext, fields: PosterLogFields, model: CopyModel, run: (model: CopyModel) => Promise<T>): Promise<T> {
+// With `limitMs`, an attempt that is not done by then is aborted and logs
+// node_fail with code `attempt_timeout` and `limit_ms`; it counts as an
+// upstream_timeout, so the same single retry applies.
+async function timed<T>(ctx: NodeLogContext, fields: PosterLogFields, model: CopyModel, run: (model: CopyModel) => Promise<T>, limitMs?: number): Promise<T> {
   const tokens: PosterLogFields = {};
-  const counted: CopyModel = (request) =>
-    model({
-      ...request,
-      onUsage: (u) => addTokens(tokens, u),
-    });
   for (let retry = 0; ; retry += 1) {
     const f: PosterLogFields = retry === 0 ? fields : { ...fields, retry };
     const t0 = ctx.now();
+    const abort = new AbortController();
+    let cut = false;
+    let timer: NodeJS.Timeout | undefined;
+    const counted: CopyModel = (request) =>
+      model({
+        ...request,
+        signal: abort.signal,
+        onUsage: (u) => addTokens(tokens, u),
+      });
     logLine(ctx.sink, 'node_start', f);
     try {
-      const out = await run(counted);
+      const attempt = run(counted);
+      let out: T;
+      if (limitMs === undefined) {
+        out = await attempt;
+      } else {
+        attempt.catch(() => undefined);
+        const limit = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            cut = true;
+            abort.abort();
+            reject(new PosterError('upstream_timeout'));
+          }, limitMs);
+        });
+        out = await Promise.race([attempt, limit]);
+      }
       logLine(ctx.sink, 'node_end', { ...f, ...tokens, ms: ctx.now() - t0 });
       return out;
     } catch (err) {
-      const code = posterCodeOf(err);
-      const reason = faultOf(err);
-      logLine(ctx.sink, 'node_fail', { ...f, code, ...(reason === undefined ? {} : { reason }), ms: ctx.now() - t0 });
-      if (code !== 'upstream_timeout' || retry >= MAX_TIMEOUT_RETRIES) throw err;
+      const code = cut ? 'upstream_timeout' : posterCodeOf(err);
+      const reason = cut ? undefined : faultOf(err);
+      logLine(ctx.sink, 'node_fail', {
+        ...f,
+        code: cut ? 'attempt_timeout' : code,
+        ...(cut ? { limit_ms: limitMs } : {}),
+        ...(reason === undefined ? {} : { reason }),
+        ms: ctx.now() - t0,
+      });
+      if (code !== 'upstream_timeout' || retry >= MAX_TIMEOUT_RETRIES) throw cut ? new PosterError('upstream_timeout') : err;
+    } finally {
+      clearTimeout(timer);
     }
   }
 }
@@ -242,7 +281,7 @@ const DRAFT_THINKING = 'medium';
 async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogContext): Promise<Made> {
   const call = (attempt: number, prompt: string): Promise<string> => {
     ctx.step(attempt === 0 ? 'writing' : 'improving');
-    return timed(ctx, { node: pipeline.node, job_id: ctx.job_id, provider: ctx.provider, attempt }, model, (m) => m({ system: pipeline.system, prompt, thinking: DRAFT_THINKING }));
+    return timed(ctx, { node: pipeline.node, job_id: ctx.job_id, provider: ctx.provider, attempt }, model, (m) => m({ system: pipeline.system, prompt, thinking: DRAFT_THINKING }), ctx.writerLimitsMs[pipeline.node === 'revise' ? 'revise' : 'draft']);
   };
   let output = await call(0, pipeline.firstPrompt);
   // The first candidate that passed every shape and fact check and carries only hints.
