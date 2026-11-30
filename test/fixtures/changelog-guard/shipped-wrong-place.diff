@@ -1,18 +1,19 @@
 diff --git a/CHANGELOG.md b/CHANGELOG.md
-index 9e068f4..18ce296 100644
+index 825c32f..f9cec84 100644
 --- a/CHANGELOG.md
 +++ b/CHANGELOG.md
-@@ -2,6 +2,10 @@
- 
- ## [Unreleased]
- 
-+### Added
+@@ -1 +1,2 @@
+ # Changelog
++- x
+diff --git a/changes/other.md b/changes/other.md
+new file mode 100644
+index 0000000..70fac79
+--- /dev/null
++++ b/changes/other.md
+@@ -0,0 +1,3 @@
++### Fixed
 +
-+- A changelog guard for shipped-code pull requests (agentfleet-team/fisheraiagent#120).
-+
- ## [0.2.0] - 2026-11-30
- 
- ### Added
++- x
 diff --git a/src/service.ts b/src/service.ts
 index ad1d380..25dfdc4 100644
 --- a/src/service.ts

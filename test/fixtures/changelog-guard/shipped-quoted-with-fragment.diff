@@ -1,0 +1,16 @@
+diff --git "a/changes/unreleased/\351\251\227\350\255\211.md" "b/changes/unreleased/\351\251\227\350\255\211.md"
+new file mode 100644
+index 0000000..e616d1f
+--- /dev/null
++++ "b/changes/unreleased/\351\251\227\350\255\211.md"
+@@ -0,0 +1,3 @@
++### Fixed
++
++- Sample fragment.
+diff --git "a/src/\351\251\227\350\255\211.ts" "b/src/\351\251\227\350\255\211.ts"
+new file mode 100644
+index 0000000..cc798ff
+--- /dev/null
++++ "b/src/\351\251\227\350\255\211.ts"
+@@ -0,0 +1 @@
++export const a = 1;
