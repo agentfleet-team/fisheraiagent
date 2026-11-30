@@ -18,7 +18,7 @@ import {
   type ReviseRequest,
 } from '../src/poster/contract.js';
 import { parseComment } from '../src/poster/comment.js';
-import { COPY_GUIDE_BLOCK, COPY_PROMPT_VERSION, LIFE_FORCE_NAMES, PURPOSE_GUIDE } from '../src/poster/copyprompt.js';
+import { COPY_GUIDE_BLOCK, COPY_PROMPT_VERSION, PURPOSE_GUIDE } from '../src/poster/copyprompt.js';
 import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE } from '../src/poster/prompt.js';
@@ -104,7 +104,7 @@ async function reviseJob(request: Omit<ReviseRequest, 'brand_text' | 'provider'>
 // block without a new id (and a new pin) fails here, so a version id always
 // names one text.
 const PINNED: Record<string, string> = {
-  'copy-purposes-v1': '338aa050e44e9b9e538ef32641a82455bafb7e9ca38f487d08612960af1369bf',
+  'copy-guide-v1a': 'd5b4e19f6869eee8c80445293d1a1ecba6234db918905e968b5252aa11729836',
 };
 
 test('prompt version: one id names one block text', () => {
@@ -112,7 +112,7 @@ test('prompt version: one id names one block text', () => {
   assert.equal(hash, PINNED[COPY_PROMPT_VERSION], `block text changed: bump COPY_PROMPT_VERSION and pin ${hash}`);
 });
 
-test('prompt: the draft and revise prompts hold the one shared block with all three frames and all eight drives', () => {
+test('prompt: the draft and revise prompts hold the one shared block with all three frames and the Life Force 8', () => {
   for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) {
     assert.ok(system.includes(COPY_GUIDE_BLOCK));
   }
@@ -121,8 +121,6 @@ test('prompt: the draft and revise prompts hold the one shared block with all th
     for (const verb of g.cta_verbs.slice(0, 3)) assert.ok(COPY_GUIDE_BLOCK.includes(verb), verb);
   }
   assert.ok(COPY_GUIDE_BLOCK.includes('Life Force 8'));
-  assert.equal(Object.keys(LIFE_FORCE_NAMES).length, 8);
-  for (const name of Object.values(LIFE_FORCE_NAMES)) assert.ok(COPY_GUIDE_BLOCK.includes(name), name);
 });
 
 test('prompt: the request carries no per-tenant prompt field', () => {

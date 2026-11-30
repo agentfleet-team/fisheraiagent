@@ -8,21 +8,26 @@
 // this block to the version and fails when the text moves without a bump.
 
 import { PURPOSES, type Purpose } from './contract.js';
+import { BLIND_SPOTS, BLIND_SPOTS_VERSION } from './guide/blindspots.js';
+import { FRAME_LIBRARY, FRAMES_VERSION } from './guide/frames.js';
+import {
+  LEARNED_WANTS,
+  LEARNED_WANTS_NOTE,
+  LF8_DEFINITION,
+  LF8_SELECTION_RULES,
+  LF8_VERSION,
+  LIFE_FORCE_8,
+} from './guide/lf8.js';
 
-export const COPY_PROMPT_VERSION = 'copy-purposes-v1';
+export const COPY_PROMPT_VERSION = 'copy-guide-v1a';
 
-// Drew Eric Whitman, Cashvertising: the Life Force 8 core human drives.
-// Internal appeal tags — the member never sees the names or the numbers; they
-// only shape each version's plain "feeling" phrase.
-export const LIFE_FORCE_NAMES: Readonly<Record<number, string>> = {
-  1: 'survival and enjoyment of life',
-  2: 'food and drink',
-  3: 'freedom from fear and pain',
-  4: 'romance',
-  5: 'comfortable living',
-  6: 'being superior or winning',
-  7: 'care for loved ones',
-  8: 'social approval',
+// The data modules under ./guide carry their own version ids. The prompt
+// version above moves with every edit to this block or to any of them; the
+// ids below are recorded so a later change can say which data moved.
+export const GUIDE_DATA_VERSIONS: Readonly<Record<string, string>> = {
+  lf8: LF8_VERSION,
+  frames: FRAMES_VERSION,
+  blindspots: BLIND_SPOTS_VERSION,
 };
 
 export type FrameId = '4Ps' | 'BAB' | 'AIDA';
@@ -81,15 +86,37 @@ const purposeLines: readonly string[] = PURPOSES.map((id) => {
   return `- ${id}: write on ${g.frame} — ${g.frame_hint}.${identity} CTA verbs that fit: ${g.cta_verbs.join(', ')}. Length guide in characters, roughly: headline ${g.bands.headline}, sub ${g.bands.sub}, body ${g.bands.body}, cta ${g.bands.cta}.`;
 });
 
+const lifeForceLines: readonly string[] = LIFE_FORCE_8.map(
+  (f) => `${f.id} = ${f.name}. Use when ${f.use_when}. Avoid when ${f.avoid_when}.`,
+);
+
+const learnedLines: readonly string[] = [
+  `Secondary appeals (internal, optional, supporting only, never the lead): ${LEARNED_WANTS.map((w) => w.name).join('; ')}. ${LEARNED_WANTS_NOTE}`,
+];
+
+const frameLines: readonly string[] = FRAME_LIBRARY.map(
+  (f) => `- ${f.id}: ${f.definition}. Use when ${f.use_when}. Guardrail: ${f.guardrail}.`,
+);
+
+const blindSpotLines: readonly string[] = BLIND_SPOTS.filter((b) => b.applies_to.includes('copy')).map(
+  (b) => `- ${b.rule}`,
+);
+
 export const COPY_GUIDE_LINES: readonly string[] = [
   'The job has a purpose: conversion (bring people to buy, visit or sign up), social (a post people react to and share) or brand (convey the brand spirit). The purpose picks the writing frame. Frame names are internal — the member never sees them.',
   ...purposeLines,
-  'Appeal: pick one or two Life Force 8 drivers the BRIEF and the BRAND TEXT support. They are internal appeal tags — never name or number them to the member:',
-  ...Object.entries(LIFE_FORCE_NAMES).map(([id, name]) => `${id} = ${name}`),
+  `Frame library (internal). The purpose sets the main frame above. Take an angle from another frame when the audience or the circumstance in the BRIEF calls for it, and give each of the three versions a different approach. A frame never licenses a fact:`,
+  ...frameLines,
+  `Appeal: lead each version with one of the Life Force 8 drivers (${LF8_DEFINITION.toLowerCase().replace(/\.$/, '')}). They are internal appeal tags — never name or number them to the member:`,
+  ...lifeForceLines,
+  ...LF8_SELECTION_RULES,
+  ...learnedLines,
   'A driver sets the angle only. It never licenses a fact: a driver does not allow a number, a price, a date, an award, a claim, a name or a link the sources lack.',
+  'Professional checks you apply for the member, who may not know them. Never ask the member about them and never name them:',
+  ...blindSpotLines,
   '"angle" names the version\'s approach in plain member words (for example "store visit with friends") — never a frame name, a driver name, a code or a number, and no two versions share a label.',
   '"feeling" is one plain phrase naming the human want the version leans on, shaped by the drivers without naming them.',
-  '"life_forces" holds the driver numbers, one or two, for the internal record only.',
+  '"life_forces" holds the driver numbers, one or two, for the internal record only. The first number is the driver the headline leads with.',
 ];
 
 export const COPY_GUIDE_BLOCK: string = COPY_GUIDE_LINES.join('\n');

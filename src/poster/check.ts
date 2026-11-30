@@ -132,7 +132,7 @@ const norm = (s: string): string => s.normalize('NFKC');
 // Words a member never sees: framework names, Life Force codes and rubric
 // terms. A member-visible string that holds one is refused.
 const FORBIDDEN_MEMBER_TERMS =
-  /\b(aida|aidma|bab|4p'?s|life\s*force\s*-?\s*(?:8|eight)?|lf\s*-?\s*\d|cashvertising|rubric|framework)\b/iu;
+  /\b(aida|aidca|aidma|aisas|bab|4p'?s|4u|storybrand|jtbd|tofu|mofu|bofu|life\s*force\s*-?\s*(?:8|eight)?|lf\s*-?\s*\d|cashvertising|rubric|framework)\b/iu;
 
 export function memberTextProblem(text: string): string | undefined {
   const match = FORBIDDEN_MEMBER_TERMS.exec(norm(text));
