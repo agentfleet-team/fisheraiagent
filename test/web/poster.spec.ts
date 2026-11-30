@@ -297,10 +297,14 @@ const brandSetupGrows = async (pad: number) => {
   await page.click('#product-add');
   await page.locator('#products-list .profile-item').first().locator('input').fill('hotpot');
   await page.click('#save-settings');
-  await waitText(page, '#know-next', /photo of hotpot/);
+  await waitText(page, '#guide-next h4', /photo of hotpot/);
+  // One suggestion only: the guide shows it, and no second copy of the advice exists.
+  assert.equal(await page.locator('#guide-next h4:visible').count(), 1);
+  assert.equal(await page.locator('#know-next').count(), 0);
+  assert.equal(await page.getByText(/photo of hotpot/i).and(page.locator(':visible')).count(), 1);
   await page.selectOption('#photos-preview .photo-cell select >> nth=0', 'hotpot');
   await page.click('#save-settings');
-  await page.waitForSelector('#know-next', { state: 'hidden' });
+  await page.waitForFunction(() => !/photo of hotpot/i.test(document.querySelector('#guide-next')?.textContent ?? ''));
   await context.close();
 };
 
@@ -765,7 +769,8 @@ async function checkStages(page: Page, tag: string) {
 
   // empty: the input box is centred, Google-home style.
   assert.equal(await page.getAttribute('#stage', 'data-stage'), 'empty');
-  assert.deepEqual(await visualOrder(page), ['h1', 'p', 'job-form']);
+  // A member with an empty profile also sees the welcome, below the input.
+  assert.deepEqual(await visualOrder(page), ['h1', 'p', 'job-form', 'welcome']);
   await settled(page);
   const form = (await page.locator('#job-form').boundingBox())!;
   const vh = page.viewportSize()!.height;
@@ -1124,5 +1129,71 @@ test('poster notes are plain words, and versions an older page kept in localStor
   assert.doesNotMatch((await page.textContent('#poster-gaps')) ?? '', /too_|cut:|_/);
   assert.equal(await page.evaluate(() => localStorage.getItem('poster.imageVersions')), null);
   assert.equal((await readPosterRecord(page)).versions.length, 1);
+  await context.close();
+});
+
+// Setup guide (agentfleet-team/fisheraiagent#177): an empty profile shows the
+// welcome and the first next step; a save moves the progress count; the page
+// text holds no framework or engineering terms; nothing blocks a poster.
+test('setup guide: welcome on an empty profile, progress moves with each save, no jargon', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+
+  // First visit: the welcome names three things; the form is usable at once.
+  await page.waitForSelector('#welcome:not([hidden])');
+  assert.equal(await page.locator('#welcome-list li').count(), 3);
+  assert.equal(await page.locator('#submit-btn').isDisabled(), false);
+  await page.click('#settings-btn');
+  assert.match(await page.textContent('#guide-progress') ?? '', /^0 of 7 done$/);
+  assert.match(await page.textContent('#guide-next h4') ?? '', /^Next step: Your brand story$/);
+
+  // Jargon check: it can fail, then it runs on every guide text on the page.
+  const banned = /\b(AIDA|PAS|BAB|4Ps?|4U|CTA|LF8|Life Force|prompt|schema|JSON|payload|framework)\b/i;
+  assert.match('write a CTA', banned);
+  const visible = async () => (await page.locator('#welcome, #setup-guide').allTextContents()).join('\n');
+  assert.doesNotMatch(await visible(), banned);
+
+  // One product with contents moves the count and the next step.
+  await page.fill('#brand-input', BRAND);
+  await page.click('#save-settings');
+  await waitText(page, '#guide-progress', /^1 of 7 done$/);
+  assert.match(await page.textContent('#guide-next h4') ?? '', /^Next step: A product and what comes with it$/);
+  await page.click('#product-add');
+  await page.locator('#products-list .profile-item').first().locator('input').first().fill('hotpot');
+  await page.locator('#products-list .profile-item').first().locator('textarea').first().fill('beef\ntofu');
+  await page.click('#save-settings');
+  await waitText(page, '#guide-progress', /^2 of 7 done$/);
+  assert.equal(await page.locator('#guide-items li.done').count(), 2);
+  assert.doesNotMatch(await visible(), banned);
+  await page.click('#close-drawer');
+
+  // The welcome is gone once something is saved, and stays gone after a reload.
+  assert.equal(await page.locator('#welcome').isHidden(), true);
+  await page.reload();
+  await page.waitForSelector(READY);
+  assert.equal(await page.locator('#welcome').isHidden(), true);
+  await context.close();
+});
+
+test('setup guide: the welcome can be dismissed and a Chinese page shows Chinese guide text', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'zh-TW' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+  await page.waitForSelector('#welcome:not([hidden])');
+  assert.match((await page.textContent('#welcome-title')) ?? '', /歡迎/);
+  assert.equal(await page.locator('#welcome-list li').count(), 3);
+  await page.click('#welcome-dismiss');
+  await page.reload();
+  await page.waitForSelector(READY);
+  assert.equal(await page.locator('#welcome').isHidden(), true);
+  await page.click('#settings-btn');
+  assert.match(await page.textContent('#guide-progress') ?? '', /已完成 0 \/ 7 項/);
   await context.close();
 });

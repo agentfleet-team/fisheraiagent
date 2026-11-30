@@ -44,6 +44,20 @@
       photoNoProduct: 'not linked',
       remove: 'Remove',
       photoDescription: 'What the photo shows',
+      guideTitle: 'Setup guide',
+      guideProgress: '{d} of {n} done',
+      guideDone: 'done',
+      guideTodo: 'to do',
+      guideNextTitle: 'Next step: {t}',
+      guideNextPhoto: 'Next step: add a photo of {p}',
+      guideNextPhotoWhy: 'Your recent briefs name {p} and it has no photo yet. Add a photo and choose {p} as the product it shows.',
+      guideAllDone: 'Everything on the list is done. Add more products, photos or customers any day.',
+      guideLater: 'Good to gather later (not counted): ',
+      guideNoteNeeded: 'None of this is required. Every poster works without it; the more you add, the closer the poster gets to your real brand.',
+      welcomeTitle: 'Welcome',
+      welcomeText: 'You can make your first poster right now. To make the posters look like your brand, start with three things:',
+      welcomeOpen: 'Open the setup guide',
+      welcomeDismiss: 'Not now',
       knowTitle: 'What we know about your brand',
       knowEmpty: 'Nothing saved yet. Add a product, a photo or a colour any day; every job works without them.',
       knowVersion: 'Brand profile version {v}, saved {d}',
@@ -59,7 +73,6 @@
       knowPhotoTag: 'for {p}',
       knowPhotoUnlinked: 'no product linked',
       knowNoDescription: 'no description',
-      knowNext: 'Next addition: add a photo of {p}. Your recent briefs name it and it has none.',
       knowHistory: 'Version history',
       knowChangeStart: 'first save',
       knowChangeNone: 'no count change',
@@ -209,6 +222,20 @@
       photoNoProduct: '未連結',
       remove: '移除',
       photoDescription: '照片內容說明',
+      guideTitle: '設定指南',
+      guideProgress: '已完成 {d} / {n} 項',
+      guideDone: '完成',
+      guideTodo: '待完成',
+      guideNextTitle: '下一步：{t}',
+      guideNextPhoto: '下一步：新增 {p} 的照片',
+      guideNextPhotoWhy: '你最近的企劃提到 {p}，但還沒有它的照片。請加入照片，並選擇 {p} 作為照片中的產品。',
+      guideAllDone: '清單上的項目都完成了。任何一天都能再加產品、照片或客人。',
+      guideLater: '之後可以準備（不列入進度）：',
+      guideNoteNeeded: '這些都不是必填。沒有也能做海報；加得越多，海報越貼近你真正的品牌。',
+      welcomeTitle: '歡迎',
+      welcomeText: '你現在就能做第一張海報。想讓海報更像你的品牌，先從這三件事開始：',
+      welcomeOpen: '打開設定指南',
+      welcomeDismiss: '現在不用',
       knowTitle: '我們對你的品牌的了解',
       knowEmpty: '還沒有儲存內容。任何一天都能加產品、照片或顏色；沒有這些也能產生。',
       knowVersion: '品牌檔第 {v} 版，儲存於 {d}',
@@ -224,7 +251,6 @@
       knowPhotoTag: '產品：{p}',
       knowPhotoUnlinked: '未連結產品',
       knowNoDescription: '沒有說明',
-      knowNext: '下一步：為「{p}」加一張照片。最近的企劃提到它，但還沒有照片。',
       knowHistory: '版本紀錄',
       knowChangeStart: '第一次儲存',
       knowChangeNone: '數量沒有變化',
@@ -379,6 +405,7 @@
   const LS_COLOURS = 'poster.colours';
   const LS_BRAND_STORE = 'poster.brandVersions';
   const LS_JOB_LOG = 'poster.jobLog';
+  const LS_WELCOME_DISMISSED = 'poster.welcomeDismissed';
   const lsKey = (id) => `poster.key.${id}`;
   const POLL_MS = 1500;
 
@@ -901,16 +928,87 @@
     li.append(b, document.createTextNode(`: ${value}`));
     return li;
   };
+  const SG = globalThis.SetupGuide;
+  const CHECKLIST = globalThis.SetupChecklist;
+  const itemOf = (id) => CHECKLIST.items.find((i) => i.id === id);
+  const pick = (text) => text[lang] ?? text.en;
+  const welcomeDismissed = () => localStorage.getItem(LS_WELCOME_DISMISSED) === '1';
+  // Progress against the setup checklist and the one next step, chosen by
+  // code in setup-guide.js. The welcome shows only while nothing is saved.
+  const renderGuide = () => {
+    const g = SG.evaluate(brandStore, jobLog);
+    const list = $('guide-items');
+    const nextBox = $('guide-next');
+    list.replaceChildren();
+    nextBox.replaceChildren();
+    $('guide-progress').textContent = fmt('guideProgress', { d: g.done, n: g.total });
+    $('guide-bar').max = g.total;
+    $('guide-bar').value = g.done;
+    for (const row of g.items) {
+      const li = document.createElement('li');
+      li.className = row.done ? 'done' : 'todo';
+      li.textContent = `${row.done ? '✓' : '○'} ${pick(itemOf(row.id).title)} (${row.done ? t('guideDone') : t('guideTodo')})`;
+      list.append(li);
+    }
+    nextBox.hidden = false;
+    const head = document.createElement('h4');
+    if (g.next === null) {
+      head.textContent = t('guideAllDone');
+      nextBox.append(head);
+    } else if (g.next.id === 'photo-of') {
+      head.textContent = fmt('guideNextPhoto', { p: g.next.product });
+      const why = document.createElement('p');
+      why.textContent = fmt('guideNextPhotoWhy', { p: g.next.product });
+      const how = document.createElement('ul');
+      for (const line of pick(itemOf('photos').how)) {
+        const li = document.createElement('li');
+        li.textContent = line;
+        how.append(li);
+      }
+      nextBox.append(head, why, how);
+    } else {
+      const item = itemOf(g.next.id);
+      head.textContent = fmt('guideNextTitle', { t: pick(item.title) });
+      const why = document.createElement('p');
+      why.textContent = pick(item.reason);
+      const how = document.createElement('ul');
+      for (const line of pick(item.how)) {
+        const li = document.createElement('li');
+        li.textContent = line;
+        how.append(li);
+      }
+      nextBox.append(head, why, how);
+    }
+    const note = document.createElement('p');
+    note.textContent = t('guideNoteNeeded');
+    nextBox.append(note);
+    const later = $('guide-later');
+    later.textContent = t('guideLater') + CHECKLIST.later.map((x) => pick(x.text)).join(' ');
+    later.hidden = false;
+    // The welcome: three things to add first, nothing required.
+    const welcome = $('welcome');
+    welcome.hidden = !(g.welcome && !welcomeDismissed());
+    $('welcome-text').textContent = t('welcomeText');
+    const wl = $('welcome-list');
+    wl.replaceChildren();
+    for (const id of CHECKLIST.welcome) {
+      const li = document.createElement('li');
+      const b = document.createElement('strong');
+      b.textContent = pick(itemOf(id).title);
+      li.append(b, document.createTextNode(`: ${pick(itemOf(id).reason)}`));
+      wl.append(li);
+    }
+    $('welcome-note').textContent = t('guideNoteNeeded');
+  };
   const renderKnow = () => {
+    renderGuide();
     const last = BV.latest(brandStore);
     const counts = $('know-counts');
     const grid = $('know-photos');
-    const next = $('know-next');
     const hist = $('know-history');
     counts.replaceChildren();
     grid.replaceChildren();
     hist.replaceChildren();
-    next.hidden = true;
     $('know-history-title').hidden = last === null;
     if (last === null) {
       $('know-version').textContent = t('knowEmpty');
@@ -940,11 +1038,6 @@
       cell.append(img, cap);
       grid.append(cell);
     }
-    const hint = BV.suggest(brandStore, jobLog);
-    if (hint) {
-      next.textContent = fmt('knowNext', { p: hint.product });
-      next.hidden = false;
-    }
     for (const h of BV.history(brandStore)) {
       const li = document.createElement('li');
       const what = h.version === 1 && h.changes.length === 0
@@ -956,6 +1049,13 @@
       hist.append(li);
     }
   };
+
+  renderKnow();
+  $('welcome-open').addEventListener('click', () => openDrawer());
+  $('welcome-dismiss').addEventListener('click', () => {
+    localStorage.setItem(LS_WELCOME_DISMISSED, '1');
+    $('welcome').hidden = true;
+  });
 
   function refreshSettingsState() {
     brandState.textContent = brandText() ? t('brandSaved') : t('brandEmpty');
@@ -1012,6 +1112,7 @@
     localStorage.removeItem(LS_COLOURS);
     localStorage.removeItem(LS_BRAND_STORE);
     localStorage.removeItem(LS_JOB_LOG);
+    localStorage.removeItem(LS_WELCOME_DISMISSED);
     brandStore = BV.emptyStore();
     jobLog = [];
     if (idb) {
