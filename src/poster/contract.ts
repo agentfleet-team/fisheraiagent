@@ -25,11 +25,21 @@ export const MAX_BRIEF_CHARS = 4000;
 export const MAX_BRAND_TEXT_CHARS = 50_000;
 export const MAX_COMMENT_CHARS = 1000;
 
+// The member's reason for the poster picks the writing frame (intent rule
+// 25; #155). The ids stay in the API and the data block; the member sees the
+// purpose in plain words on the assumptions line.
+export const PURPOSES: readonly ['conversion', 'social', 'brand'] = ['conversion', 'social', 'brand'];
+export type Purpose = (typeof PURPOSES)[number];
+export const purposeSchema = z.enum(PURPOSES);
+
 export const copyRequestSchema = z
   .object({
     brief: z.string().trim().min(1).max(MAX_BRIEF_CHARS),
     brand_text: z.string().max(MAX_BRAND_TEXT_CHARS),
     provider: z.enum(['gemini', 'openai', 'xai']),
+    // Optional: the member states the purpose; absent it is assumed from the
+    // brief and marked "(assumed)" on the assumptions line.
+    purpose: purposeSchema.optional(),
   })
   .strict();
 
@@ -53,28 +63,74 @@ export const draftSchema = z
   })
   .strict();
 
-// The copy strategy (stage 3, #150): the framework a draft is built on and the
-// one or two Life Force 8 drivers (Whitman, Cashvertising) the brief and the
-// brand text support. It travels beside the five copy fields, never inside
-// them: the approval hash and the image job see the copy fields only.
-export const strategySchema = z
-  .object({
-    framework: z.literal('AIDA'),
-    life_forces: z
-      .array(z.number().int().min(1).max(8))
-      .min(1)
-      .max(2)
-      .refine((ids) => new Set(ids).size === ids.length, { message: 'life forces must be distinct' }),
-    rationale: z.string().trim().min(1).max(300),
+// A version the member sees (#155): the five copy fields plus `angle`, a
+// plain-language label for the approach ("store visit with friends"), and
+// `feeling`, one plain phrase for the human want it leans on. Framework names,
+// Life Force codes and rubric terms never enter them — the check refuses a
+// label that holds one; the internal tags go to the record and the logs only.
+export const MAX_ANGLE_CHARS = 80;
+export const MAX_FEELING_CHARS = 160;
+export const versionSchema = draftSchema
+  .extend({
+    angle: z.string().trim().min(1).max(MAX_ANGLE_CHARS),
+    feeling: z.string().trim().min(1).max(MAX_FEELING_CHARS).optional(),
   })
   .strict();
-export type Strategy = z.infer<typeof strategySchema>;
+export type CopyVersion = z.infer<typeof versionSchema>;
 
-// What a copy job returns: the five copy fields, the strategy and the id of
-// the prompt version that wrote them. The page splits it before it sends the
-// copy fields on to an image job.
-export interface CopyResult extends CopyDraft {
-  strategy: Strategy;
+// The assumptions line after a draft: purpose, audience and platform, each
+// marked whether the member gave it ("(you said)") or the engine inferred it
+// ("(assumed)"). No silent defaults.
+export const ASSUMPTION_FIELDS: readonly ['purpose', 'audience', 'platform'] = ['purpose', 'audience', 'platform'];
+export type AssumptionField = (typeof ASSUMPTION_FIELDS)[number];
+
+export const assumptionValueSchema = z
+  .object({ value: z.string().trim().min(1).max(160), given: z.boolean() })
+  .strict();
+export const purposeAssumptionSchema = z
+  .object({ value: purposeSchema, given: z.boolean() })
+  .strict();
+export const assumptionsSchema = z
+  .object({
+    purpose: purposeAssumptionSchema,
+    audience: assumptionValueSchema,
+    platform: assumptionValueSchema,
+  })
+  .strict();
+export type Assumptions = z.infer<typeof assumptionsSchema>;
+
+// One numbered question for a field still assumed. The member answers by
+// number or free text in the comment box.
+export const questionSchema = z
+  .object({
+    field: z.enum(ASSUMPTION_FIELDS),
+    text: z.string().trim().min(1).max(240),
+  })
+  .strict();
+export type Question = z.infer<typeof questionSchema>;
+
+// Questions in canonical field order, only for fields still assumed, at most
+// three (lesson: questions only after the draft, at most three).
+export function normalizeQuestions(questions: readonly Question[], assumptions: Assumptions): Question[] {
+  const seen = new Set<AssumptionField>();
+  const kept = questions.filter((q) => {
+    if (seen.has(q.field) || assumptions[q.field].given) return false;
+    seen.add(q.field);
+    return true;
+  });
+  return ASSUMPTION_FIELDS.map((f) => kept.find((q) => q.field === f))
+    .filter((q): q is Question => q !== undefined)
+    .slice(0, 3);
+}
+
+// What a copy job returns: the versions (three for a fresh draft, one for a
+// revision), the assumptions line, the pending questions and the id of the
+// prompt version that wrote them. The five copy fields of a version are what
+// approval and an image job see.
+export interface CopyResult {
+  versions: CopyVersion[];
+  assumptions: Assumptions;
+  questions: Question[];
   prompt_version: string;
 }
 
@@ -191,12 +247,19 @@ export function sniffMime(data: Buffer): ImageMime | undefined {
 
 // A revision request is the draft request plus the version it revises and the
 // comment that names the fields to change. The two are a pair: either one
-// alone is not a valid request.
+// alone is not a valid request. The version's own label and the current
+// assumptions and pending questions travel with it, so the service can carry
+// them forward (the service stores nothing).
 export const reviseRequestSchema = copyRequestSchema
   .extend({
     previous: draftSchema,
-    // The strategy of `previous`; absent for a version made before stage 3.
-    strategy: strategySchema.optional(),
+    angle: z.string().trim().min(1).max(MAX_ANGLE_CHARS).optional(),
+    feeling: z.string().trim().min(1).max(MAX_FEELING_CHARS).optional(),
+    assumptions: assumptionsSchema.optional(),
+    questions: z.array(questionSchema).max(3).optional(),
+    // Accepted for versions stored before #155 (they carry `strategy`);
+    // ignored — the angle and the feeling took its place.
+    strategy: z.unknown().optional(),
     comment: z.string().trim().min(1).max(MAX_COMMENT_CHARS),
   })
   .strict();
@@ -214,18 +277,3 @@ export function parseCopyJobRequest(body: unknown): CopyJobRequest | undefined {
   const revise = reviseRequestSchema.safeParse(body);
   return revise.success ? revise.data : undefined;
 }
-
-// The model's answer to a revision: only the fields the comment names, with
-// their new text. The code merges them onto the previous version, so every
-// other field stays byte-identical.
-export const revisionPatchSchema = z
-  .object({
-    changes: draftSchema.partial().refine((c) => Object.keys(c).length > 0, {
-      message: 'changes must name at least one field',
-    }),
-    // Present only when the comment asks to change the strategy.
-    strategy: strategySchema.optional(),
-  })
-  .strict();
-
-export type RevisionPatch = z.infer<typeof revisionPatchSchema>;

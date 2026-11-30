@@ -238,14 +238,20 @@ components:
         brief: { type: string, minLength: 1, maxLength: 4000 }
         brand_text: { type: string, maxLength: 50000, description: 'May be empty.' }
         provider: { $ref: '#/components/schemas/Provider' }
+        # The member's reason for the poster; it picks the writing frame.
+        # Absent, the engine assumes it and marks the line "(assumed)".
+        purpose: { type: string, enum: [conversion, social, brand] }
     ReviseRequest:
       description: |
         A revision: the draft request plus the version to revise and the
-        comment that names the fields to change. `previous` and `comment`
-        are a pair; either one alone is invalid_request. The job result is
-        the next version: the model answers {"changes": {...}} and the
-        service merges it onto `previous`, so every field the comment does
-        not name keeps its previous text byte for byte.
+        comment that names the changes. `previous` and `comment` are a
+        pair; either one alone is invalid_request. The version's own angle,
+        feeling, the current assumptions and the pending questions travel
+        with it (the service stores nothing). A comment of only literal
+        "field: text" lines is applied verbatim with no model call; a
+        direction comment goes to the model, which answers {"changes": {...}}
+        merged onto `previous`, so every field the comment does not name
+        keeps its previous text byte for byte.
       allOf:
         - $ref: '#/components/schemas/CopyRequest'
         - type: object
@@ -253,8 +259,12 @@ components:
           required: [previous, comment]
           properties:
             previous: { $ref: '#/components/schemas/CopyDraft' }
-            # The strategy of `previous`, kept unless the comment asks to change it; absent for a version made before the strategy field.
-            strategy: { $ref: '#/components/schemas/CopyStrategy' }
+            angle: { type: string, maxLength: 80 }
+            feeling: { type: string, maxLength: 160 }
+            assumptions: { $ref: '#/components/schemas/Assumptions' }
+            questions: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/Question' } }
+            # Accepted for versions stored before #155; ignored — angle and feeling took its place.
+            strategy: {}
             comment: { type: string, minLength: 1, maxLength: 1000 }
     CopyDraft:
       type: object
@@ -266,31 +276,63 @@ components:
         body: { type: string, maxLength: 2000 }
         selling_points: { type: array, minItems: 3, maxItems: 6, items: { type: string, maxLength: 200 } }
         cta: { type: string, maxLength: 80 }
-    CopyStrategy:
-      type: object
+    CopyVersion:
       description: |
-        The copy is built on AIDA (Attention is the headline, Interest the sub,
-        Desire the body and selling points, Action the CTA) and one or two
-        Life Force 8 drivers (Drew Eric Whitman, Cashvertising): 1 survival and
-        enjoyment of life, 2 food and drink, 3 freedom from fear and pain,
-        4 romance, 5 comfortable living, 6 being superior or winning,
-        7 care for loved ones, 8 social approval. A driver sets the angle; it
-        never adds a fact.
-      additionalProperties: false
-      required: [framework, life_forces, rationale]
-      properties:
-        framework: { type: string, enum: [AIDA] }
-        life_forces: { type: array, minItems: 1, maxItems: 2, uniqueItems: true, items: { type: integer, minimum: 1, maximum: 8 } }
-        rationale: { type: string, maxLength: 300 }
-    CopyResult:
-      description: The copy fields, the strategy and the id of the shared prompt version that wrote them. Send only the five copy fields on to an image job.
+        A version the member sees: the five copy fields plus `angle`, a
+        plain-language label for the approach, and `feeling`, one plain
+        phrase for the human want it leans on. Framework names and Life
+        Force codes never enter them; the internal tags stay in the record
+        and the logs.
       allOf:
         - $ref: '#/components/schemas/CopyDraft'
         - type: object
-          required: [strategy, prompt_version]
+          additionalProperties: false
+          required: [angle]
           properties:
-            strategy: { $ref: '#/components/schemas/CopyStrategy' }
-            prompt_version: { type: string }
+            angle: { type: string, maxLength: 80 }
+            feeling: { type: string, maxLength: 160 }
+    GivenValue:
+      type: object
+      additionalProperties: false
+      required: [value, given]
+      properties:
+        value: { type: string, maxLength: 160 }
+        given: { type: boolean, description: 'true when the member said it; false when the engine assumed it.' }
+    Assumptions:
+      type: object
+      additionalProperties: false
+      required: [purpose, audience, platform]
+      properties:
+        purpose:
+          type: object
+          additionalProperties: false
+          required: [value, given]
+          properties:
+            value: { type: string, enum: [conversion, social, brand] }
+            given: { type: boolean }
+        audience: { $ref: '#/components/schemas/GivenValue' }
+        platform: { $ref: '#/components/schemas/GivenValue' }
+    Question:
+      type: object
+      additionalProperties: false
+      required: [field, text]
+      properties:
+        field: { type: string, enum: [purpose, audience, platform] }
+        text: { type: string, maxLength: 240 }
+    CopyResult:
+      description: |
+        The copy versions (three for a fresh draft, one for a revision),
+        the assumptions line, the pending questions (at most three, in
+        canonical field order) and the id of the prompt version that wrote
+        them. Send only the five copy fields of a version on to an image job.
+      type: object
+      additionalProperties: false
+      required: [versions, assumptions, questions, prompt_version]
+      properties:
+        versions: { type: array, items: { $ref: '#/components/schemas/CopyVersion' } }
+        assumptions: { $ref: '#/components/schemas/Assumptions' }
+        questions: { type: array, items: { $ref: '#/components/schemas/Question' } }
+        prompt_version: { type: string }
     CopyJobView:
       type: object
       required: [job_id, status, stage, provider]

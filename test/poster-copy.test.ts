@@ -1,13 +1,24 @@
-// Copy zone T1 (agentfleet-team/fisheraiagent#150): AIDA + Life Force 8 copy
-// strategy, the versioned prompt block, and the golden-brief regression suite
-// against the fake provider.
+// Copy zone T2 (agentfleet-team/fisheraiagent#155): plain-language angle
+// labels, purpose-driven frames (internal only), three strategy versions,
+// the assumptions line plus at most three questions, literal replacement in
+// the comment, and the golden-brief regression suite — one brief per purpose.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { checkDraft, checkRevision } from '../src/poster/check.js';
-import { copyRequestSchema, draftSchema, strategySchema, type CopyResult } from '../src/poster/contract.js';
-import { COPY_PROMPT_VERSION, COPY_STRATEGY_BLOCK, LIFE_FORCE_NAMES } from '../src/poster/copyprompt.js';
+import { checkDraft, checkRevision, memberTextProblem } from '../src/poster/check.js';
+import {
+  assumptionsSchema,
+  copyRequestSchema,
+  draftSchema,
+  normalizeQuestions,
+  questionSchema,
+  versionSchema,
+  type CopyResult,
+  type ReviseRequest,
+} from '../src/poster/contract.js';
+import { parseComment } from '../src/poster/comment.js';
+import { COPY_GUIDE_BLOCK, COPY_PROMPT_VERSION, LIFE_FORCE_NAMES, PURPOSE_GUIDE } from '../src/poster/copyprompt.js';
 import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE } from '../src/poster/prompt.js';
@@ -22,22 +33,29 @@ const GOLDEN = readdirSync(GOLDEN_DIR)
     return { file: f, ...goldenShape(raw) };
   });
 
-function goldenShape(raw: unknown): { brief: string; brandText: string; output: string } {
+function goldenShape(raw: unknown): { brief: string; brandText: string; purpose?: string; output: string } {
   assert.ok(typeof raw === 'object' && raw !== null);
   const o = new Map(Object.entries(raw));
   const brief = o.get('brief');
   const brandText = o.get('brand_text');
+  const purpose = o.get('purpose');
   assert.equal(typeof brief, 'string');
   assert.equal(typeof brandText, 'string');
-  return { brief: String(brief), brandText: String(brandText), output: JSON.stringify(o.get('model_output')) };
+  if (purpose !== undefined) assert.equal(typeof purpose, 'string');
+  return {
+    brief: String(brief),
+    brandText: String(brandText),
+    ...(purpose === undefined ? {} : { purpose: String(purpose) }),
+    output: JSON.stringify(o.get('model_output')),
+  };
 }
 
-const KEY = 'SEED-GEMINI-KEY-copy150';
+const KEY = 'SEED-GEMINI-KEY-copy155';
 const MODEL = 'gem-model';
 
-function storeWith(texts: string[], calls: FakeCall[]): CopyJobStore {
+function storeWith(texts: string[], calls: FakeCall[], logSink: (line: string) => void = () => undefined): CopyJobStore {
   return new CopyJobStore({
-    logSink: () => undefined,
+    logSink,
     modelFactory: (provider, apiKey) =>
       createCopyModel({
         provider,
@@ -57,9 +75,24 @@ async function finish(store: CopyJobStore, id: string): Promise<CopyJobView> {
   throw new Error('job did not finish');
 }
 
-async function draftJob(brief: string, brandText: string, texts: string[], calls: FakeCall[] = []): Promise<CopyJobView> {
-  const store = storeWith(texts, calls);
-  const out = store.submit('m', { brief, brand_text: brandText, provider: 'gemini' }, KEY);
+async function draftJob(
+  brief: string,
+  brandText: string,
+  texts: string[],
+  calls: FakeCall[] = [],
+  purpose?: 'conversion' | 'social' | 'brand',
+  logSink?: (line: string) => void,
+): Promise<CopyJobView> {
+  const store = storeWith(texts, calls, logSink);
+  const out = store.submit('m', { brief, brand_text: brandText, provider: 'gemini', ...(purpose === undefined ? {} : { purpose }) }, KEY);
+  assert.equal(out.kind, 'accepted');
+  if (out.kind !== 'accepted') throw new Error('not accepted');
+  return finish(store, out.jobId);
+}
+
+async function reviseJob(request: Omit<ReviseRequest, 'brand_text' | 'provider'> & { brand_text?: string }, texts: string[], calls: FakeCall[] = [], logSink?: (l: string) => void): Promise<CopyJobView> {
+  const store = storeWith(texts, calls, logSink);
+  const out = store.submit('m', { provider: 'gemini', brand_text: '', ...request }, KEY);
   assert.equal(out.kind, 'accepted');
   if (out.kind !== 'accepted') throw new Error('not accepted');
   return finish(store, out.jobId);
@@ -71,21 +104,25 @@ async function draftJob(brief: string, brandText: string, texts: string[], calls
 // block without a new id (and a new pin) fails here, so a version id always
 // names one text.
 const PINNED: Record<string, string> = {
-  'copy-aida-lf8-v1': 'b054555b74cf92bdaa34d2a9c5047d1b46bf2d5dbc56bc48904cd8995add0781',
+  'copy-purposes-v1': '338aa050e44e9b9e538ef32641a82455bafb7e9ca38f487d08612960af1369bf',
 };
 
 test('prompt version: one id names one block text', () => {
-  const hash = createHash('sha256').update(COPY_STRATEGY_BLOCK, 'utf8').digest('hex');
+  const hash = createHash('sha256').update(COPY_GUIDE_BLOCK, 'utf8').digest('hex');
   assert.equal(hash, PINNED[COPY_PROMPT_VERSION], `block text changed: bump COPY_PROMPT_VERSION and pin ${hash}`);
 });
 
-test('prompt: the draft and revise prompts hold the one shared block with AIDA and all eight drives', () => {
+test('prompt: the draft and revise prompts hold the one shared block with all three frames and all eight drives', () => {
   for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) {
-    assert.ok(system.includes(COPY_STRATEGY_BLOCK));
+    assert.ok(system.includes(COPY_GUIDE_BLOCK));
   }
-  assert.ok(COPY_STRATEGY_BLOCK.includes('AIDA'));
+  for (const g of Object.values(PURPOSE_GUIDE)) {
+    assert.ok(COPY_GUIDE_BLOCK.includes(g.frame), g.frame);
+    for (const verb of g.cta_verbs.slice(0, 3)) assert.ok(COPY_GUIDE_BLOCK.includes(verb), verb);
+  }
+  assert.ok(COPY_GUIDE_BLOCK.includes('Life Force 8'));
   assert.equal(Object.keys(LIFE_FORCE_NAMES).length, 8);
-  for (const name of Object.values(LIFE_FORCE_NAMES)) assert.ok(COPY_STRATEGY_BLOCK.includes(name), name);
+  for (const name of Object.values(LIFE_FORCE_NAMES)) assert.ok(COPY_GUIDE_BLOCK.includes(name), name);
 });
 
 test('prompt: the request carries no per-tenant prompt field', () => {
@@ -93,48 +130,183 @@ test('prompt: the request carries no per-tenant prompt field', () => {
   assert.equal(copyRequestSchema.safeParse(body).success, false);
 });
 
-// --- strategy schema ---------------------------------------------------------
-
-test('strategy schema: AIDA, one or two distinct drives from 1 to 8, a rationale', () => {
-  const ok = { framework: 'AIDA', life_forces: [3, 4], rationale: 'Why.' };
-  assert.equal(strategySchema.safeParse(ok).success, true);
-  assert.equal(strategySchema.safeParse({ ...ok, life_forces: [3] }).success, true);
-  const bad = [
-    { ...ok, framework: 'PAS' },
-    { ...ok, life_forces: [] },
-    { ...ok, life_forces: [1, 2, 3] },
-    { ...ok, life_forces: [9] },
-    { ...ok, life_forces: [0] },
-    { ...ok, life_forces: [2, 2] },
-    { ...ok, life_forces: [1.5] },
-    { ...ok, rationale: '' },
-    { ...ok, extra: 1 },
-    { framework: 'AIDA', life_forces: [1] },
-  ];
-  for (const s of bad) assert.equal(strategySchema.safeParse(s).success, false, JSON.stringify(s));
+test('purpose: the request takes a known purpose and refuses any other', () => {
+  const base = { brief: 'x', brand_text: '', provider: 'gemini' };
+  for (const purpose of ['conversion', 'social', 'brand']) {
+    assert.equal(copyRequestSchema.safeParse({ ...base, purpose }).success, true, purpose);
+  }
+  for (const purpose of ['ads', 'Conversion', 3, '']) {
+    assert.equal(copyRequestSchema.safeParse({ ...base, purpose }).success, false, JSON.stringify(purpose));
+  }
 });
 
-// --- the facts rule still holds ---------------------------------------------
+// --- member-visible strings hold no internal vocabulary ---------------------
 
 const [FIRST] = GOLDEN;
 assert.ok(FIRST, 'golden suite is empty');
 const sources = { brief: FIRST.brief, brandText: FIRST.brandText };
-const goldenOutput = (over: Record<string, unknown>): string => JSON.stringify({ ...JSON.parse(FIRST.output), ...over });
+const goldenOutput = (over: Record<string, unknown>): string =>
+  JSON.stringify({ ...JSON.parse(FIRST.output), ...over });
+const goldenVersion = (i: number, over: Record<string, unknown>): string =>
+  goldenOutput({ versions: JSON.parse(FIRST.output).versions.map((v: Record<string, unknown>, j: number) => (j === i ? { ...v, ...over } : v)) });
+// The five copy fields of a model version — what a `previous` holds.
+const asDraft = (i: number) => {
+  const { angle: _a, feeling: _f, life_forces: _l, ...draft } = JSON.parse(FIRST.output).versions[i];
+  return draftSchema.parse(draft);
+};
 
-test('facts rule: a draft without a strategy, or with a bad one, is unreadable', () => {
-  const { strategy: _s, ...noStrategy } = JSON.parse(FIRST.output);
-  assert.equal(checkDraft(JSON.stringify(noStrategy), sources).ok, false);
-  const r = checkDraft(goldenOutput({ strategy: { framework: 'AIDA', life_forces: [1, 2, 3], rationale: 'x' } }), sources);
+test('member terms: the refusal can fail', () => {
+  for (const seeded of ['an AIDA flow', 'uses LF8', 'the 4Ps way', 'a framework pick', 'our rubric score']) {
+    assert.ok(memberTextProblem(seeded) !== undefined, seeded);
+  }
+  for (const fine of ['store visit with friends', 'a cozy winter evening']) {
+    assert.equal(memberTextProblem(fine), undefined, fine);
+  }
+});
+
+test('member terms: a label or question holding a framework id is refused', () => {
+  for (const [i, bad] of [
+    [0, 'the AIDA angle'],
+    [1, 'an LF8 play'],
+    [2, '4Ps promise first'],
+  ] as const) {
+    const r = checkDraft(goldenVersion(i, { angle: bad }), sources);
+    assert.equal(r.ok === false && r.kind, 'unreadable', bad);
+  }
+  const r = checkDraft(goldenVersion(0, { feeling: 'drives LF8 comfort' }), sources);
+  assert.equal(r.ok === false && r.kind, 'unreadable');
+  const q = checkDraft(
+    goldenOutput({ questions: [{ field: 'platform', text: 'Which framework should we use?' }] }),
+    sources,
+  );
+  assert.equal(q.ok === false && q.kind, 'unreadable');
+});
+
+test('member terms: the member-facing result holds none of them', async () => {
+  const view = await draftJob(FIRST.brief, FIRST.brandText, [FIRST.output]);
+  assert.equal(view.status, 'done', JSON.stringify(view.error));
+  const text = JSON.stringify(view.result);
+  for (const bad of [/aida/i, /aidma/i, /\bbab\b/i, /4p'?s/i, /life\s*force/i, /lf\s*-?\s*\d/i, /cashvertising/i, /rubric/i, /framework/i]) {
+    assert.ok(!bad.test(text), `${bad} leaked into ${text.slice(0, 200)}`);
+  }
+});
+
+// --- the three versions ------------------------------------------------------
+
+test('versions: three versions with distinct plain angle labels are required', () => {
+  const ok = checkDraft(FIRST.output, sources);
+  assert.equal(ok.ok, true);
+  if (!ok.ok) return;
+  assert.equal(ok.versions.length, 3);
+  const angles = ok.versions.map((v) => v.angle);
+  assert.equal(new Set(angles.map((a) => a.toLowerCase())).size, 3);
+  for (const v of ok.versions) {
+    assert.equal(versionSchema.safeParse(v).success, true);
+    assert.equal('life_forces' in v, false, 'the internal tag must not reach the member');
+  }
+});
+
+test('versions: duplicate angle labels are refused', () => {
+  const same = 'the same approach';
+  const r = checkDraft(
+    goldenOutput({ versions: JSON.parse(FIRST.output).versions.map((v: Record<string, unknown>) => ({ ...v, angle: same })) }),
+    sources,
+  );
   assert.equal(r.ok === false && r.kind, 'unreadable');
 });
 
+test('versions: fewer or more than three is unreadable', () => {
+  const versions = JSON.parse(FIRST.output).versions;
+  for (const n of [0, 1, 2]) {
+    const r = checkDraft(goldenOutput({ versions: versions.slice(0, n) }), sources);
+    assert.equal(r.ok === false && r.kind, 'unreadable', `n=${n}`);
+  }
+  const r = checkDraft(goldenOutput({ versions: [...versions, versions[0]] }), sources);
+  assert.equal(r.ok === false && r.kind, 'unreadable', 'n=4');
+});
+
+// --- purpose drives the frame ------------------------------------------------
+
+test('purpose: a stated purpose wins over the model and picks the frame', async () => {
+  const logs: string[] = [];
+  const view = await draftJob(FIRST.brief, FIRST.brandText, [FIRST.output], [], 'social', (l) => logs.push(l));
+  assert.equal(view.status, 'done', JSON.stringify(view.error));
+  assert.deepEqual(view.result?.assumptions.purpose, { value: 'social', given: true });
+  // The frame stays in the logs only — BAB for social.
+  const done = logs.find((l) => l.includes('job_done'));
+  assert.ok(done);
+  assert.match(done ?? '', /"purpose":"social"/);
+  assert.match(done ?? '', /"frames":"bab:/);
+});
+
+test('purpose: an unstated purpose comes back assumed', async () => {
+  const view = await draftJob(FIRST.brief, FIRST.brandText, [FIRST.output]);
+  assert.equal(view.status, 'done', JSON.stringify(view.error));
+  assert.equal(view.result?.assumptions.purpose.given, false);
+});
+
+// --- assumptions and questions ----------------------------------------------
+
+test('assumptions: every field says (you said) or (assumed)', async () => {
+  const view = await draftJob(FIRST.brief, FIRST.brandText, [FIRST.output]);
+  assert.equal(view.status, 'done', JSON.stringify(view.error));
+  const a = view.result?.assumptions;
+  assert.ok(a && assumptionsSchema.safeParse(a).success);
+  for (const f of ['purpose', 'audience', 'platform'] as const) assert.equal(typeof a?.[f].given, 'boolean');
+});
+
+test('questions: only for fields still assumed, canonical order, at most three', () => {
+  const all = [
+    { field: 'platform', text: 'Where?' },
+    { field: 'purpose', text: 'What for?' },
+    { field: 'audience', text: 'Who?' },
+  ] as const;
+  const assumptions = {
+    purpose: { value: 'conversion', given: true },
+    audience: { value: 'parents', given: false },
+    platform: { value: 'a flyer', given: false },
+  } as const;
+  const kept = normalizeQuestions(all.map((q) => questionSchema.parse(q)), assumptionsSchema.parse(assumptions));
+  assert.deepEqual(
+    kept.map((q) => q.field),
+    ['audience', 'platform'],
+  );
+  const r = checkDraft(goldenOutput({ questions: all }), { ...sources, givenPurpose: 'conversion' });
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  // A purpose question is dropped when the request already gave the purpose.
+  assert.ok(!r.questions.some((q) => q.field === 'purpose'));
+});
+
+test('questions: none are asked about a field the member gave', async () => {
+  const out = JSON.parse(FIRST.output);
+  out.questions = [
+    { field: 'purpose', text: 'What should this do?' },
+    { field: 'audience', text: 'Who for?' },
+  ];
+  const view = await draftJob(FIRST.brief, FIRST.brandText, [JSON.stringify(out)], [], 'brand');
+  assert.equal(view.status, 'done', JSON.stringify(view.error));
+  assert.ok(!(view.result?.questions ?? []).some((q) => q.field === 'purpose'));
+});
+
+// --- the facts rule still holds ---------------------------------------------
+
+test('facts rule: a draft without the agreed shape is unreadable', () => {
+  const { versions: _v, ...noVersions } = JSON.parse(FIRST.output);
+  assert.equal(checkDraft(JSON.stringify(noVersions), sources).ok, false);
+  const noAngle = JSON.parse(FIRST.output);
+  delete noAngle.versions[0].angle;
+  assert.equal(checkDraft(JSON.stringify(noAngle), sources).ok === false, true);
+  const badDrivers = goldenVersion(0, { life_forces: [1, 2, 3] });
+  assert.equal(checkDraft(badDrivers, sources).ok, false);
+});
+
 test('facts rule: a life-force claim cannot add a fact to the copy', () => {
-  // Driver 6 (winning) invites "number one" and an award; driver 3 invites a guarantee number.
   const r = checkDraft(
-    goldenOutput({
+    goldenVersion(0, {
       headline: 'The number 1 tea, loved by 9000 drinkers',
       body: 'Winners drink Tidewater Tea. Rated best by Kyoto Tea Guild; see https://tidewater.example.',
-      strategy: { framework: 'AIDA', life_forces: [6, 8], rationale: 'Being superior and social approval.' },
+      life_forces: [6, 8],
     }),
     sources,
   );
@@ -144,85 +316,177 @@ test('facts rule: a life-force claim cannot add a fact to the copy', () => {
   for (const fact of ['9000', 'kyoto', 'tidewater.example']) assert.ok(text.includes(fact), `not caught: ${fact}`);
 });
 
-test('facts rule: a life-force claim cannot add a fact through the rationale', () => {
-  const r = checkDraft(
-    goldenOutput({
-      strategy: {
-        framework: 'AIDA',
-        life_forces: [3],
-        rationale: 'Frees buyers from fear with a 30 day guarantee from Bluebird Labs.',
-      },
-    }),
-    sources,
-  );
-  assert.equal(r.ok === false && r.kind, 'invented');
-  if (r.ok) return;
-  const text = r.problems.join('\n').toLowerCase();
-  assert.ok(text.includes('30') && text.includes('bluebird'), text);
+// --- literal replacement ------------------------------------------------------
+
+test('comment parse: a field name sets a literal replacement, a number answers a question, the rest is direction', () => {
+  const questions = [{ field: 'platform' as const, text: 'Where?' }];
+  const p = parseComment('headline: Autumn mugs\n1: Instagram\nmake the sub warmer', questions);
+  assert.deepEqual(p.replacements, { headline: 'Autumn mugs' });
+  assert.deepEqual([...p.answers.entries()], [['platform', 'Instagram']]);
+  assert.equal(p.direction, 'make the sub warmer');
+  // Full-width colon and Chinese field names work the same way.
+  const zh = parseComment('主標題：秋日杯款', []);
+  assert.deepEqual(zh.replacements, { headline: '秋日杯款' });
+  assert.equal(zh.direction, '');
+  // A number without a pending question is direction, not an answer.
+  const stray = parseComment('3: something', []);
+  assert.equal(stray.answers.size, 0);
+  assert.equal(stray.direction, '3: something');
 });
 
-test('facts rule: the framework terms in a rationale are not facts', () => {
-  const r = checkDraft(
-    goldenOutput({
-      strategy: { framework: 'AIDA', life_forces: [5], rationale: 'It follows the AIDA flow and a Life Force 8 drive: comfortable living.' },
-    }),
-    sources,
+test('literal replacement: a field-naming comment sets the field verbatim with zero model calls', async () => {
+  const calls: FakeCall[] = [];
+  const prev = asDraft(0);
+  const view = await reviseJob(
+    { brief: FIRST.brief, previous: prev, angle: 'a cozy winter evening', feeling: 'comfort and quiet', comment: 'headline: A warmer cup for winter' },
+    [],
+    calls,
   );
-  assert.equal(r.ok, true);
+  assert.equal(view.status, 'done', JSON.stringify(view.error));
+  assert.equal(calls.length, 0, 'no model call for a literal replacement');
+  const version = view.result?.versions[0];
+  assert.ok(version);
+  assert.equal(version.headline, 'A warmer cup for winter');
+  // Byte-identical elsewhere.
+  const { angle: _a, feeling: _f, ...draft } = version;
+  assert.deepEqual(draft, { ...prev, headline: 'A warmer cup for winter' });
+  assert.equal(version.angle, 'a cozy winter evening');
 });
 
-// --- revisions keep the strategy --------------------------------------------
+test('literal replacement: selling points take a pipe list verbatim', async () => {
+  const calls: FakeCall[] = [];
+  const prev = asDraft(0);
+  const view = await reviseJob(
+    { brief: FIRST.brief, previous: prev, comment: 'selling_points: one | two | three' },
+    [],
+    calls,
+  );
+  assert.equal(view.status, 'done', JSON.stringify(view.error));
+  assert.equal(calls.length, 0);
+  assert.deepEqual(view.result?.versions[0]?.selling_points, ['one', 'two', 'three']);
+});
 
-const { strategy: PREV_STRATEGY, ...PREV } = JSON.parse(FIRST.output);
-const revSources = { ...sources, comment: 'Punch up the headline.', previous: PREV, previousStrategy: PREV_STRATEGY };
+test('literal replacement: replacements win over model changes when a direction rides along', async () => {
+  const calls: FakeCall[] = [];
+  const prev = asDraft(0);
+  const view = await reviseJob(
+    {
+      brief: FIRST.brief,
+      previous: prev,
+      comment: 'headline: A warmer cup for winter\nmake the sub friendlier',
+    },
+    [JSON.stringify({ changes: { headline: 'Model wrote this', sub: 'A friendlier line' } })],
+    calls,
+  );
+  assert.equal(view.status, 'done', JSON.stringify(view.error));
+  assert.equal(calls.length, 1, 'a direction goes to the model');
+  assert.equal(view.result?.versions[0]?.headline, 'A warmer cup for winter', 'the member text wins');
+  assert.equal(view.result?.versions[0]?.sub, 'A friendlier line');
+});
+
+test('literal replacement: an invalid field value fails the job, it is not repaired', async () => {
+  const prev = asDraft(0);
+  const long = 'x'.repeat(121);
+  const view = await reviseJob({ brief: FIRST.brief, previous: prev, comment: `headline: ${long}` }, []);
+  assert.equal(view.status, 'failed');
+  assert.equal(view.error?.code, 'invalid_request');
+});
+
+// --- numbered answers ---------------------------------------------------------
+
+test('numbered answer: an answer marks the field given and the question leaves the list', async () => {
+  const calls: FakeCall[] = [];
+  const prev = asDraft(0);
+  const prior = {
+    purpose: { value: 'conversion', given: true },
+    audience: { value: 'parents', given: true },
+    platform: { value: 'a flyer', given: false },
+  };
+  const view = await reviseJob(
+    {
+      brief: FIRST.brief,
+      previous: prev,
+      assumptions: assumptionsSchema.parse(prior),
+      questions: [{ field: 'platform', text: 'Where will it run?' }],
+      comment: '1: Instagram',
+    },
+    [JSON.stringify({ changes: { cta: 'Tag a tea-loving friend' }, life_forces: [8] })],
+    calls,
+  );
+  assert.equal(view.status, 'done', JSON.stringify(view.error));
+  assert.equal(calls.length, 1);
+  assert.deepEqual(view.result?.assumptions.platform, { value: 'Instagram', given: true });
+  assert.ok(!(view.result?.questions ?? []).some((q) => q.field === 'platform'));
+  // The model saw the updated assumptions block (the body is JSON-escaped).
+  const body = calls.at(-1)?.body ?? '';
+  assert.ok(body.includes('Instagram'), body.slice(0, 400));
+  assert.ok(body.includes('\\"given\\":true'), 'assumptions mark the answer given');
+});
+
+// --- revisions keep the labels -----------------------------------------------
+
+const PREV_VERSION = JSON.parse(FIRST.output).versions[0] as Record<string, unknown>;
+const { life_forces: _lf, angle: PREV_ANGLE, feeling: PREV_FEELING, ...PREV_DRAFT } = PREV_VERSION;
+const revSources = {
+  ...sources,
+  comment: 'Punch up the headline.',
+  previous: PREV_DRAFT,
+  angle: PREV_ANGLE as string,
+  feeling: PREV_FEELING as string,
+  assumptions: { purpose: { value: 'conversion' as const, given: true }, audience: { value: 'parents', given: false }, platform: { value: 'a flyer', given: false } },
+  questions: [{ field: 'audience' as const, text: 'Who?' }],
+  lockedFields: new Set(),
+  replacements: {},
+};
 const patch = (extra: Record<string, unknown>) => JSON.stringify({ changes: { headline: 'A warmer cup for winter' }, ...extra });
 
-test('revision: the strategy is kept unless the patch replaces it', () => {
+test('revision: the labels carry over unless the patch replaces them', () => {
   const kept = checkRevision(patch({}), revSources);
-  assert.equal(kept.ok && JSON.stringify(kept.strategy), JSON.stringify(PREV_STRATEGY));
-  const next = { framework: 'AIDA', life_forces: [7], rationale: 'A gift for someone you care for.' };
-  const changed = checkRevision(patch({ strategy: next }), { ...revSources, comment: 'Make it a gift angle.' });
-  assert.equal(changed.ok && JSON.stringify(changed.strategy), JSON.stringify(next));
+  assert.equal(kept.ok && kept.versions[0]?.angle, PREV_ANGLE);
+  const changed = checkRevision(patch({ angle: 'a gift for someone', feeling: 'care' }), revSources);
+  assert.equal(changed.ok && changed.versions[0]?.angle, 'a gift for someone');
 });
 
-test('revision: a version made before stage 3 gets its strategy from the patch, or is unreadable', () => {
-  const old = { ...revSources, previousStrategy: undefined };
-  assert.equal(checkRevision(patch({}), old).ok, false);
-  const withOne = checkRevision(patch({ strategy: PREV_STRATEGY }), old);
-  assert.equal(withOne.ok, true);
+test('revision: a member-given replacement text is verbatim in the merged draft', () => {
+  const r = checkRevision(patch({}), { ...revSources, replacements: { cta: 'Order your tin today' } });
+  assert.equal(r.ok && r.versions[0]?.cta, 'Order your tin today');
 });
 
-test('revision: a new strategy cannot add a fact', () => {
-  const r = checkRevision(patch({ strategy: { framework: 'AIDA', life_forces: [6], rationale: 'Be first, 500 buyers agree.' } }), revSources);
+test('revision: a new fact the sources lack is still refused', () => {
+  const r = checkRevision(patch({ changes: { headline: 'Voted best by 5000 parents' } }), revSources);
   assert.equal(r.ok === false && r.kind, 'invented');
 });
 
-test('revision job: the strategy and the prompt version come back with the merged draft', async () => {
+test('revision job: one version comes back with the merged draft and the prompt version', async () => {
   const calls: FakeCall[] = [];
-  const store = storeWith([JSON.stringify({ changes: { headline: 'A warmer cup for winter' } })], calls);
-  const out = store.submit(
-    'm',
-    { ...sources, brand_text: FIRST.brandText, provider: 'gemini', previous: draftSchema.parse(PREV), strategy: PREV_STRATEGY, comment: 'Punch up the headline.' },
-    KEY,
+  const view = await reviseJob(
+    {
+      brief: FIRST.brief,
+      brand_text: FIRST.brandText,
+      previous: draftSchema.parse(PREV_DRAFT),
+      angle: PREV_ANGLE as string,
+      feeling: PREV_FEELING as string,
+      comment: 'Punch up the headline.',
+    },
+    [JSON.stringify({ changes: { headline: 'A warmer cup for winter' }, life_forces: [5] })],
+    calls,
   );
-  assert.equal(out.kind, 'accepted');
-  if (out.kind !== 'accepted') return;
-  const view = await finish(store, out.jobId);
-  assert.equal(view.status, 'done');
-  assert.equal(view.result?.headline, 'A warmer cup for winter');
-  assert.deepEqual(view.result?.strategy, PREV_STRATEGY);
+  assert.equal(view.status, 'done', JSON.stringify(view.error));
+  assert.equal(view.result?.versions.length, 1);
+  assert.equal(view.result?.versions[0]?.headline, 'A warmer cup for winter');
   assert.equal(view.result?.prompt_version, COPY_PROMPT_VERSION);
-  assert.ok((calls.at(-1)?.body ?? '').includes('<previous_strategy>'));
+  assert.ok((calls.at(-1)?.body ?? '').includes('<assumptions>'));
 });
 
-// --- golden briefs: the copy regression suite -------------------------------
+// --- golden briefs: the copy regression suite, one brief per purpose ---------
 
 const ACTION_VERBS = new Set([
   'order', 'book', 'bring', 'buy', 'call', 'visit', 'shop', 'try', 'join', 'start', 'get', 'reserve', 'send', 'sign', 'see', 'discover', 'claim', 'find', 'pick', 'taste',
+  'share', 'tag', 'save', 'follow', 'comment', 'meet', 'learn', 'explore', 'give',
 ]);
 export const isAction = (cta: string): boolean => ACTION_VERBS.has((cta.trim().split(/\s+/)[0] ?? '').toLowerCase());
 
-test('golden: the suite has three briefs', () => {
+test('golden: the suite has three briefs, one per purpose', () => {
   assert.equal(GOLDEN.length, 3);
 });
 
@@ -238,28 +502,43 @@ test('golden: the client-data scan can fail', () => {
   for (const g of GOLDEN) assert.equal(scan(readFileSync(new URL(g.file, GOLDEN_DIR), 'utf8')), false, g.file);
 });
 
+const seenPurposes = new Set<string>();
+
 for (const g of GOLDEN) {
-  test(`golden ${g.file}: schema, 1-2 life forces, action CTA, prompt version, facts pass`, async () => {
+  test(`golden ${g.file}: three labeled versions, assumptions, questions, facts pass`, async () => {
     const calls: FakeCall[] = [];
-    const view = await draftJob(g.brief, g.brandText, [g.output], calls);
+    const view = await draftJob(g.brief, g.brandText, [g.output], calls, g.purpose as 'conversion' | 'social' | 'brand' | undefined);
     assert.equal(view.status, 'done', JSON.stringify(view.error));
     const result: CopyResult | undefined = view.result;
     assert.ok(result);
-    const { strategy, prompt_version, ...draft } = result;
-    assert.equal(draftSchema.safeParse(draft).success, true);
-    assert.equal(strategySchema.safeParse(strategy).success, true);
-    assert.ok(strategy.life_forces.length >= 1 && strategy.life_forces.length <= 2);
-    assert.ok(isAction(draft.cta), draft.cta);
-    assert.equal(prompt_version, COPY_PROMPT_VERSION);
+    seenPurposes.add(result.assumptions.purpose.value);
+    assert.equal(result.versions.length, 3);
+    const angles = result.versions.map((v) => v.angle);
+    assert.equal(new Set(angles.map((a) => a.toLowerCase())).size, 3, 'the versions differ by strategy');
+    for (const v of result.versions) {
+      const { angle, feeling, ...draft } = v;
+      assert.equal(draftSchema.safeParse(draft).success, true);
+      assert.ok(isAction(v.cta), v.cta);
+    }
+    for (const q of result.questions) {
+      assert.equal(questionSchema.safeParse(q).success, true);
+      assert.equal(result.assumptions[q.field].given, false, `question asked on a given field: ${q.field}`);
+    }
+    assert.ok(result.questions.length <= 3);
+    assert.equal(result.prompt_version, COPY_PROMPT_VERSION);
     assert.equal(calls.length, 1, 'one model call, no repair');
     assert.ok((calls[0]?.body ?? '').includes('Life Force 8'));
   });
 }
 
+test('golden: the suite covered every purpose', () => {
+  assert.deepEqual([...seenPurposes].sort(), ['brand', 'conversion', 'social']);
+});
+
 test('golden: an invented fact under a strong drive is repaired once, then refused', async () => {
   const g = GOLDEN[0];
   assert.ok(g);
-  const bad = goldenOutput({ cta: 'Order now and save 40%' });
+  const bad = goldenVersion(0, { cta: 'Order now and save 40%' });
   const view = await draftJob(g.brief, g.brandText, [bad, bad]);
   assert.equal(view.status, 'failed');
   assert.equal(view.error?.code, 'invented_fact');

@@ -1,19 +1,54 @@
 {
-  "headline": "A mug made slowly",
-  "sub": "Hand-thrown stoneware in moss green",
-  "body": "Mossback Ceramics throws each 350 ml mug by hand and fires it once in its own kiln. Every piece is signed on the base.",
-  "selling_points": [
-    "Hand-thrown stoneware",
-    "Moss green and oatmeal glazes",
-    "Dishwasher safe"
+  "purpose": { "value": "conversion", "given": false },
+  "audience": { "value": "people who like hand-made mugs", "given": false },
+  "platform": { "value": "Instagram", "given": false },
+  "questions": [
+    { "field": "purpose", "text": "What should this poster mainly do — sell, get shared or tell the brand story?" },
+    { "field": "audience", "text": "Who is this poster for?" },
+    { "field": "platform", "text": "Where will this poster go?" }
   ],
-  "cta": "Order the autumn mug",
-  "strategy": {
-    "framework": "AIDA",
-    "life_forces": [
-      5,
-      8
-    ],
-    "rationale": "The brief asks for a warm, quiet tone, which fits comfortable living, and a hand-made mug that others notice at the table fits social approval."
-  }
+  "versions": [
+    {
+      "headline": "A mug made slowly",
+      "sub": "Hand-thrown stoneware in moss green",
+      "body": "Mossback Ceramics throws each 350 ml mug by hand and fires it once in its own kiln. Every piece is signed on the base.",
+      "selling_points": [
+        "Hand-thrown stoneware",
+        "Moss green and oatmeal glazes",
+        "Dishwasher safe"
+      ],
+      "cta": "Order the autumn mug",
+      "angle": "a quiet morning cup",
+      "feeling": "the comfort of something made by hand",
+      "life_forces": [5]
+    },
+    {
+      "headline": "Signed on the base",
+      "sub": "Every mug from a two-person studio",
+      "body": "Mossback Ceramics is a two-person pottery studio. Each stoneware mug is thrown by hand, fired once in the studio's own kiln and signed on the base.",
+      "selling_points": [
+        "Thrown by hand, fired once",
+        "Signed on the base",
+        "350 ml, dishwasher safe"
+      ],
+      "cta": "Reserve your autumn mug",
+      "angle": "the hands behind the mug",
+      "feeling": "a thing made by people you can name",
+      "life_forces": [7]
+    },
+    {
+      "headline": "350 ml of moss green",
+      "sub": "Stoneware for the table you gather around",
+      "body": "The autumn mug is stoneware glazed in moss green and oatmeal. It holds 350 ml, it is dishwasher safe, and it ships from the studio.",
+      "selling_points": [
+        "350 ml stoneware",
+        "Moss green and oatmeal glazes",
+        "Ships from the studio"
+      ],
+      "cta": "Bring one to the table",
+      "angle": "the mug friends notice",
+      "feeling": "a table that feels like yours",
+      "life_forces": [8]
+    }
+  ]
 }

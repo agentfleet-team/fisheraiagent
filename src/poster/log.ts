@@ -20,6 +20,10 @@ export interface PosterLogFields {
   port?: number;
   node?: PosterNode;
   attempt?: number;
+  // The purpose and the frame + driver list of a finished job. Internal ids
+  // only — member text never enters a field.
+  purpose?: string;
+  frames?: string;
 }
 
 export type PosterLogSink = (line: string) => void;
@@ -38,5 +42,7 @@ export function logLine(sink: PosterLogSink, event: PosterLogEvent, fields: Post
   if (fields.port !== undefined) safe.port = fields.port;
   if (fields.node !== undefined && /^(validate|draft|revise|check|picture|compose)$/.test(fields.node)) safe.node = fields.node;
   if (fields.attempt !== undefined && Number.isInteger(fields.attempt) && fields.attempt >= 0) safe.attempt = fields.attempt;
+  if (fields.purpose !== undefined && /^(conversion|social|brand)$/.test(fields.purpose)) safe.purpose = fields.purpose;
+  if (fields.frames !== undefined && /^[a-z0-9_|,.:-]{1,160}$/.test(fields.frames)) safe.frames = fields.frames;
   sink(JSON.stringify({ event, ...safe }));
 }

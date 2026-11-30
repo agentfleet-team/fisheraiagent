@@ -1,23 +1,58 @@
 {
   "brief": "Poster for the winter tin of Tidewater Tea. Highlight the smoked black tea and the 12 tea bags in each tin. Tone: cozy and calm.",
   "brand_text": "Tidewater Tea is a small tea shop. We blend smoked black tea with orange peel and pack it in a reusable tin. Each tin holds 12 tea bags. The tin keeps the tea fresh and is made to be refilled.",
+  "purpose": "conversion",
   "model_output": {
-    "headline": "A warm cup for the cold months",
-    "sub": "Smoked black tea with orange peel, in a tin you can refill",
-    "body": "Tidewater Tea blends smoked black tea with orange peel and packs it in a reusable tin. Each tin holds 12 tea bags, and the tin keeps the tea fresh.",
-    "selling_points": [
-      "Smoked black tea with orange peel",
-      "12 tea bags in each tin",
-      "A reusable tin made to be refilled"
+    "purpose": { "value": "conversion", "given": true },
+    "audience": { "value": "people who like a warm cup on a cold evening", "given": false },
+    "platform": { "value": "a counter card in the shop", "given": false },
+    "questions": [
+      { "field": "audience", "text": "Who is this poster for?" },
+      { "field": "platform", "text": "Where will this poster go?" }
     ],
-    "cta": "Order your winter tin",
-    "strategy": {
-      "framework": "AIDA",
-      "life_forces": [
-        5,
-        2
-      ],
-      "rationale": "The cozy, calm tone and a warm cup fit comfortable living, and the tea itself speaks to food and drink."
-    }
+    "versions": [
+      {
+        "headline": "A warm cup for the cold months",
+        "sub": "Smoked black tea with orange peel, in a tin you can refill",
+        "body": "Tidewater Tea blends smoked black tea with orange peel and packs it in a reusable tin. Each tin holds 12 tea bags, and the tin keeps the tea fresh.",
+        "selling_points": [
+          "Smoked black tea with orange peel",
+          "12 tea bags in each tin",
+          "A reusable tin made to be refilled"
+        ],
+        "cta": "Order your winter tin",
+        "angle": "a cozy winter evening",
+        "feeling": "comfort and quiet",
+        "life_forces": [5, 2]
+      },
+      {
+        "headline": "The tin they will refill",
+        "sub": "A small gift that keeps the tea fresh",
+        "body": "Give a tin of smoked black tea with orange peel. It holds 12 tea bags, keeps the tea fresh, and is made to be refilled.",
+        "selling_points": [
+          "A reusable tin",
+          "Smoked black tea with orange peel",
+          "12 tea bags inside"
+        ],
+        "cta": "Give a winter tin",
+        "angle": "a gift that keeps giving",
+        "feeling": "care for someone close",
+        "life_forces": [7]
+      },
+      {
+        "headline": "Twelve evenings in one tin",
+        "sub": "Smoked black tea, packed fresh",
+        "body": "Each winter tin of Tidewater Tea holds 12 tea bags of smoked black tea with orange peel. The tin keeps the tea fresh and is made to be refilled.",
+        "selling_points": [
+          "12 tea bags per tin",
+          "The tin keeps the tea fresh",
+          "Made to be refilled"
+        ],
+        "cta": "Pick up your tin",
+        "angle": "the nightly tea ritual",
+        "feeling": "a small pleasure every evening",
+        "life_forces": [1, 2]
+      }
+    ]
   }
 }

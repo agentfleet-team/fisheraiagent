@@ -1,23 +1,57 @@
 {
   "brief": "Flyer for Brightpath Tutoring. Offer free trial lessons for school students. Parents are the audience. Tone: reassuring and clear.",
   "brand_text": "Brightpath Tutoring pairs each student with one tutor who stays with them all term. Tutors send parents a short progress note after every lesson. The first trial lesson is free.",
+  "purpose": "brand",
   "model_output": {
-    "headline": "Give your child a steady start",
-    "sub": "One tutor who stays with your child all term",
-    "body": "Brightpath Tutoring pairs each student with one tutor for the whole term. After every lesson the tutor sends you a short progress note, so you always know how your child is doing.",
-    "selling_points": [
-      "One tutor all term",
-      "A short progress note after every lesson",
-      "The first trial lesson is free"
+    "purpose": { "value": "brand", "given": true },
+    "audience": { "value": "parents", "given": true },
+    "platform": { "value": "a flyer sent home with students", "given": false },
+    "questions": [
+      { "field": "platform", "text": "Where will this flyer run?" }
     ],
-    "cta": "Book the free trial lesson",
-    "strategy": {
-      "framework": "AIDA",
-      "life_forces": [
-        7,
-        3
-      ],
-      "rationale": "The audience is parents, so care for loved ones leads, and the progress notes ease worry, which is freedom from fear and pain."
-    }
+    "versions": [
+      {
+        "headline": "Give your child a steady start",
+        "sub": "One tutor who stays with your child all term",
+        "body": "Brightpath Tutoring pairs each student with one tutor for the whole term. After every lesson the tutor sends you a short progress note, so you always know how your child is doing.",
+        "selling_points": [
+          "One tutor all term",
+          "A short progress note after every lesson",
+          "The first trial lesson is free"
+        ],
+        "cta": "Book the free trial lesson",
+        "angle": "a steady start",
+        "feeling": "care for your child",
+        "life_forces": [7, 3]
+      },
+      {
+        "headline": "One tutor, the whole term",
+        "sub": "The same person, every lesson",
+        "body": "We are Brightpath Tutoring: one tutor stays with each student all term, and after every lesson you get a short progress note. The first trial lesson is free.",
+        "selling_points": [
+          "The same tutor all term",
+          "A progress note after every lesson",
+          "A free first trial lesson"
+        ],
+        "cta": "Meet your child's tutor",
+        "angle": "one steady tutor",
+        "feeling": "trust that lasts",
+        "life_forces": [7]
+      },
+      {
+        "headline": "Always know how your child is doing",
+        "sub": "A short progress note after every lesson",
+        "body": "Brightpath Tutoring is built on one idea: you should always know how your child is doing. One tutor stays with each student all term and writes a short progress note after every lesson. The first trial lesson is free.",
+        "selling_points": [
+          "A progress note after every lesson",
+          "One tutor all term",
+          "The first trial lesson is free"
+        ],
+        "cta": "Discover Brightpath Tutoring",
+        "angle": "the name behind the notes",
+        "feeling": "quiet reassurance",
+        "life_forces": [3]
+      }
+    ]
   }
 }
