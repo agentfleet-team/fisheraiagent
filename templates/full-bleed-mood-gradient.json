@@ -40,7 +40,7 @@
       "backings": {
         "gradient": {
           "box": [0, 0.69, 1, 0.31],
-          "opacity": 0.8,
+          "opacity": 0.65,
           "feather": 0.14
         }
       }
@@ -50,12 +50,12 @@
         {
           "id": "picture",
           "kind": "picture",
-          "box": [0, 0, 1, 0.41]
+          "box": [0, 0.2, 1, 0.21]
         },
         {
           "id": "logo",
           "kind": "logo",
-          "box": [0.08, 0.51, 0.09, 0.0506],
+          "box": [0.06, 0.14, 0.09, 0.0506],
           "var": "logo"
         },
         {
@@ -75,7 +75,7 @@
       "backings": {
         "gradient": {
           "box": [0, 0.51, 1, 0.49],
-          "opacity": 0.8,
+          "opacity": 0.65,
           "feather": 0.1
         }
       }
@@ -110,7 +110,7 @@
       "backings": {
         "gradient": {
           "box": [0, 0.69, 1, 0.31],
-          "opacity": 0.8,
+          "opacity": 0.65,
           "feather": 0.14
         }
       }
@@ -140,6 +140,7 @@
     "dominant": "brand.primary",
     "per_format": {
       "story-9x16": {
+        "frame_share": 0.2,
         "empty_area": {
           "position": "lower",
           "share": 0.49
