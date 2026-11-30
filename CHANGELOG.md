@@ -49,6 +49,16 @@ git tags on `main`.
   to the copy the member approved; anything else is `unapproved_copy`. No
   new server storage: assets and the PNG live only in the job.
 
+### Fixed
+
+- Poster page test (agentfleet-team/fisheraiagent#163): the stage-layout test
+  read element positions while the stage glide and section-in animations were
+  still running, so the order check failed on slower runners. It now waits
+  until the page has no running animation. The web tests write screenshots to
+  the git-ignored `test/web/out/`; the eight tracked `poster-*` and two
+  `page-*` screenshots are removed, so `npm run test:web` leaves `git status`
+  clean.
+
 ### Changed
 
 - Poster pictures look like photographs (agentfleet-team/fisheraiagent#152).

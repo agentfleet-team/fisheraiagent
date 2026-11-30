@@ -31,7 +31,7 @@ const KEY_FORBIDDEN = 'WEB-TEST-KEY-FORBIDDEN-zz44';
 const KEY_OFFLINE = 'WEB-TEST-KEY-OFFLINE-zz55';
 const GEMINI_HOST = 'https://generativelanguage.googleapis.com';
 const LS_KEY = 'geminiApiKey';
-const SHOTS = fileURLToPath(new URL('./screenshots/', import.meta.url));
+const SHOTS = fileURLToPath(new URL('./out/', import.meta.url));
 
 const calls: { apiKey: string; req: GeminiVideoRequest }[] = [];
 const logs: string[] = [];
