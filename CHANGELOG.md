@@ -109,6 +109,17 @@ git tags on `main`.
   mismatch as one line under the poster. Check log events carry node,
   attempt and a mismatch count only.
 
+### Fixed
+
+- Poster page test (agentfleet-team/fisheraiagent#163): the stage-layout test
+  read element positions while the stage glide (FLIP, 320 ms) and the
+  section-in animation were still running, so the order check could see the
+  poster between `result` and `final`. Every layout measurement now waits
+  until `document.getAnimations()` is empty. The web tests write screenshots to
+  the git-ignored `test/web/out/`; the eleven tracked `poster-*` and two
+  `page-*` screenshots are removed, so `npm run test:web` leaves `git status`
+  clean.
+
 ### Changed
 
 - Poster pictures look like photographs (agentfleet-team/fisheraiagent#152).

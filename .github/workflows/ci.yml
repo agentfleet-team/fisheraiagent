@@ -38,8 +38,8 @@ jobs:
         with:
           name: web-screenshots
           path: |
-            test/web/screenshots/page-1280.png
-            test/web/screenshots/page-390.png
+            test/web/out/page-1280.png
+            test/web/out/page-390.png
       - name: Upload SARIF to GitHub code scanning
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: github/codeql-action/upload-sarif@v4
