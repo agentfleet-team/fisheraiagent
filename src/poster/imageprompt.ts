@@ -1,7 +1,7 @@
 import type { CopyDraft, ImageJobRequest, Provider } from './contract.js';
 import { PosterError } from './errors.js';
 import { selectLeadColours } from './leadcolour.js';
-import { EXPERT_GUIDE, MOOD_FOR_PURPOSE, fillInstruction, hierarchyQuestion, type ExpertGuide } from './expertguide.js';
+import { EXPERT_GUIDE, MOOD_FOR_PURPOSE, articleless, fillInstruction, hierarchyQuestion, type ExpertGuide } from './expertguide.js';
 import type { PosterFormat } from './formats.js';
 import type { PhotoRole } from './imagecheck.js';
 import { PICTURE_GUIDE, type PictureGuide } from './pictureguide.js';
@@ -120,8 +120,9 @@ interface Scene {
   // set cannot ground product identity (item: honest missing-product state).
   productRefs: boolean;
   // The missing-product disclosure, verbatim from the reference rule, when
-  // attached images are all style references.
+  // attached images are all style references; the positive form for xAI.
   noProduct: string | undefined;
+  noProductPositive: string | undefined;
   refs: Ref[];
   // The member's change, when a previous picture is the first input.
   edit: string | undefined;
@@ -223,21 +224,21 @@ function sceneOf(input: ImagePromptInput, guide: PictureGuide): Scene {
   // Fills for the [placeholders] the preset instructions carry — neutral
   // words and the scene's own names, never a food noun (rule 41).
   const fills: Record<string, string> = {
-    product: subjectName,
+    product: articleless(subjectName),
     hero,
     'the hero': hero,
     "the hero's": `${hero}'s`,
     item: 'the item',
-    items: 'the items the photos show',
-    'supporting items': secondary,
-    'secondary items': secondary,
-    secondary,
+    items: 'items the photos show',
+    'supporting items': articleless(secondary),
+    'secondary items': articleless(secondary),
+    secondary: articleless(secondary),
     'context object': 'the context objects the photos name',
     material: "the product's material",
     detail: 'fine surface detail',
-    'hand or utensil': 'a hand',
+    'hand or utensil': 'hand',
     'at the product': 'at the product',
-    set: 'the set the photos show',
+    set: 'set the photos show',
     setting: 'the setting the brief names',
     category: 'product',
     gathering: 'gathering',
@@ -256,6 +257,7 @@ function sceneOf(input: ImagePromptInput, guide: PictureGuide): Scene {
     refs.length > 0 && !productRefs
       ? `${upperFirst(/no trustworthy product reference exists/i.exec(np)?.[0] ?? '')}; ${/do not imply exact fidelity/i.exec(np)?.[0] ?? ''}.`
       : undefined;
+  const noProductPositive = refs.length > 0 && !productRefs ? guide.references.no_product_positive : undefined;
   return {
     guide,
     aspect: format.picture.aspect,
@@ -285,6 +287,7 @@ function sceneOf(input: ImagePromptInput, guide: PictureGuide): Scene {
     styleTail: expert.reference.styleTail,
     productRefs,
     noProduct,
+    noProductPositive,
     refs,
     edit: hasPrevious ? change : undefined,
     redraw: hasPrevious ? undefined : change,
@@ -644,7 +647,7 @@ function renderXaiWith(s: Scene, dropped: ReadonlySet<XaiSlot>, extras: Readonly
             : `${label(ref.n)} is product photo ${ref.index} of ${ref.total}`,
     );
     const keep = `Keep ${keepList(s)} exactly as they are${s.reformatPositive === undefined ? '' : `, and ${s.reformatPositive}`}, as ${lowerFirst(realism.register_positive)}`;
-    const disclosure = s.productRefs ? [] : [bare(s.noProduct ?? '')];
+    const disclosure = s.noProductPositive === undefined ? [] : [bare(s.noProductPositive)];
     const priority = s.priorityTail === undefined ? [] : [`priority ${s.priorityTail}`];
     if (s.textMode === 'model') {
       // Sentence budget: keep+sources share one sentence; marks, the text
@@ -684,7 +687,7 @@ function renderXaiWith(s: Scene, dropped: ReadonlySet<XaiSlot>, extras: Readonly
   const priorityTail = s.priorityTail === undefined ? '' : `; priority ${s.priorityTail}`;
   const sourcesTail = s.productRefs
     ? `they are the only source of the product, in its exact shape, colour, portion and count${paired ? ', and add nothing else' : ''}${priorityTail}`
-    : `${bare(s.noProduct ?? '')}${priorityTail}`;
+    : `${bare(s.noProductPositive ?? '')}${priorityTail}`;
   const sourcesText = sources.length === 0 ? '' : `${upperFirst(sources.join('; '))}; ${sourcesTail}.`;
   const brief = s.brief === '(none given)' || dropped.has('brief') ? '' : `; the brief says ${clause(s.brief)}`;
   const brand = s.brandText === '(none given)' || dropped.has('brand') ? '' : `; brand text ${clause(s.brandText)}`;

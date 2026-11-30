@@ -40,6 +40,21 @@ test('IM-03: the template names a composition preset whose instruction reaches e
   assert.ok(preset.instruction.startsWith('A dominant'), 'verbatim source wording');
 });
 
+// IM-03 (#192): a subject name that carries its own article keeps the preset's
+// determiner — the fill drops the article instead of doubling it.
+test('IM-03: a subject name with its own article never doubles the preset article', () => {
+  const over = { brief: 'A ceramic cup on a table. Warm kitchen light.' };
+  for (const provider of PROVIDERS) {
+    const text = prompt(provider, over);
+    assert.ok(text.includes('the full ceramic cup on a table'), `${provider}: the product fill drops the article`);
+    assert.ok(!/\b(the|a|an)\s+(a|an|the)\b/i.test(text), `${provider}: adjacent articles`);
+    assert.ok(!/\bthe full (a|an|the)\b/i.test(text), `${provider}: the frame article and the fill article both kept`);
+  }
+  // Negative controls: each check fails on a seeded string.
+  assert.ok(/\b(the|a|an)\s+(a|an|the)\b/i.test('A a hand action moment'));
+  assert.ok(/\bthe full (a|an|the)\b/i.test('with the full a ceramic cup'));
+});
+
 test('IM-04: the purpose picks the default mood; industry-neutral words only', () => {
   assert.deepEqual(MOOD_IDS, ['PROMOTIONAL_WARMTH', 'GATHERING', 'MATERIAL_FOCUS', 'SOCIAL_ENERGY', 'SEASONAL']);
   assert.equal(MOOD_FOR_PURPOSE['conversion'], 'PROMOTIONAL_WARMTH');
@@ -253,8 +268,15 @@ test('IM-05: a style-only set keeps its limited role, states the disclosure, and
       assert.ok(text.includes('style reference'), `${provider} ${edit}: style role`);
       assert.ok(/may influence lighting, framing, texture, and mood/.test(text), `${provider} ${edit}: the loaded style grant, verbatim`);
       assert.ok(!/only source of the product/.test(text), `${provider} ${edit}: no product-source claim`);
-      assert.ok(text.includes('No trustworthy product reference exists'), `${provider} ${edit}: the disclosure, verbatim`);
-      assert.ok(text.includes('do not imply exact fidelity'), `${provider} ${edit}: the fidelity limit, verbatim`);
+      if (provider === 'xai') {
+        // The positive-only renderer states the missing-product fact
+        // positively: the section's negative wording never reaches it (#192).
+        assert.ok(text.includes('the product is drawn generically, matching only the description'), `${provider} ${edit}: the disclosure, positive`);
+        assert.ok(!/no trustworthy product reference|do not imply exact fidelity/i.test(text), `${provider} ${edit}: no negative clause`);
+      } else {
+        assert.ok(text.includes('No trustworthy product reference exists'), `${provider} ${edit}: the disclosure, verbatim`);
+        assert.ok(text.includes('do not imply exact fidelity'), `${provider} ${edit}: the fidelity limit, verbatim`);
+      }
       assert.ok(text.includes('PRIMARY_PRODUCT > BRAND_IDENTITY > STYLE > CAMPAIGN_DECORATION'), `${provider} ${edit}: priority stays`);
       // A style photo is never labelled a product photo.
       assert.ok(!/is product photo 1 of 1/.test(text), `${provider} ${edit}: no product-photo label`);
