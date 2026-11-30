@@ -9,6 +9,7 @@ git tags on `main`.
 
 ### Added
 
+<<<<<<< HEAD
 - Poster template library, foundation (agentfleet-team/fisheraiagent#136):
   a poster template is one versioned JSON file in `templates/`, shared by
   every tenant and read by both engines; adding one is a data change only.
@@ -29,6 +30,15 @@ git tags on `main`.
   the provider key. `GET /v1/config` lists `templates` and `purposes`; the
   page gains a template picker (filter by purpose and category, one
   thumbnail per template).
+=======
+- Poster picture: no text or marks on objects (agentfleet-team/fisheraiagent#168):
+  the picture prompt now names the risk (no letters, numbers, stamps,
+  embossing, engraving, labels or brand marks on any object, food and
+  packaging included; picture prompt version `photo-2`), and the #159
+  check also reports any visible text or mark as a mismatch, so the one
+  self-correction asks the model to remove it. Text and logo still come
+  from code only.
+>>>>>>> origin/main
 
 - Poster brand profile (agentfleet-team/fisheraiagent#157): both job
   contracts gain an optional, strict `brand_profile` — the member's tenant
