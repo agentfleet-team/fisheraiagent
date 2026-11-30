@@ -493,6 +493,12 @@ test('an empty profile never blocks a job and names no version', async () => {
   oidc.email = 'alice@example.com';
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
+  // POSTER_CPU_SLOWDOWN=4 runs the check under a 4x CPU slowdown.
+  const slowdown = Number(process.env.POSTER_CPU_SLOWDOWN ?? '1');
+  if (slowdown > 1) {
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: slowdown });
+  }
   await page.goto(base);
   await page.click('#signin-link');
   await page.waitForSelector(READY);
@@ -502,14 +508,17 @@ test('an empty profile never blocks a job and names no version', async () => {
   await page.click('#save-settings');
   await page.click('#close-drawer');
   setTexts(GOOD);
-  const req = page.waitForRequest((r) => r.url().includes('/v1/copy-jobs'));
+  // Both waiters register before the submit: a response event only reaches a
+  // waiter that already exists, so one created after the request fires can
+  // miss a fast 202 and hang until the timeout (agentfleet-team/fisheraiagent#174).
+  const req = page.waitForRequest((r) => r.url().includes('/v1/copy-jobs') && r.method() === 'POST');
+  const accepted = page.waitForResponse((r) => r.url().includes('/v1/copy-jobs') && r.request().method() === 'POST');
   await page.fill('#brief-input', 'Poster for the hotpot launch.');
   await page.click('#submit-btn');
   const body = (await req).postDataJSON();
   assert.ok(!('brand_profile_version' in body) && !('brand_profile' in body));
   // The service accepted it: an empty profile blocks nothing.
-  const accepted = await page.waitForResponse((r) => r.url().includes('/v1/copy-jobs') && r.request().method() === 'POST');
-  assert.equal(accepted.status(), 202);
+  assert.equal((await accepted).status(), 202);
   await context.close();
 });
 
