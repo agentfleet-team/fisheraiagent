@@ -1,0 +1,168 @@
+{
+  "id": "full-bleed-mood-gradient",
+  "name": {
+    "zh-TW": "滿版照片，底部漸層心情一句話",
+    "en": "Mood one-liner over a full-bleed photo, soft lower gradient"
+  },
+  "category": "food-beverage",
+  "purpose": "social",
+  "version": 1,
+  "status": "active",
+  "default_for_purpose": true,
+  "formats": {
+    "ig-4x5": {
+      "zones": [
+        {
+          "id": "picture",
+          "kind": "picture",
+          "box": [0, 0.14, 1, 0.41]
+        },
+        {
+          "id": "logo",
+          "kind": "logo",
+          "box": [0.06, 0.048, 0.1, 0.08],
+          "var": "logo"
+        },
+        {
+          "id": "headline",
+          "kind": "text",
+          "box": [0.08, 0.7, 0.84, 0.18],
+          "var": "headline",
+          "max_chars": 32,
+          "size_pt": 80,
+          "min_pt": 60,
+          "weight": 700,
+          "line_height": 1.4,
+          "style": "plain",
+          "backing": "gradient"
+        }
+      ],
+      "backings": {
+        "gradient": {
+          "box": [0, 0.69, 1, 0.31],
+          "opacity": 0.8,
+          "feather": 0.14
+        }
+      }
+    },
+    "story-9x16": {
+      "zones": [
+        {
+          "id": "picture",
+          "kind": "picture",
+          "box": [0, 0, 1, 0.41]
+        },
+        {
+          "id": "logo",
+          "kind": "logo",
+          "box": [0.08, 0.51, 0.09, 0.0506],
+          "var": "logo"
+        },
+        {
+          "id": "headline",
+          "kind": "text",
+          "box": [0.08, 0.5625, 0.84, 0.0875],
+          "var": "headline",
+          "max_chars": 32,
+          "size_pt": 80,
+          "min_pt": 60,
+          "weight": 700,
+          "line_height": 1.4,
+          "style": "plain",
+          "backing": "gradient"
+        }
+      ],
+      "backings": {
+        "gradient": {
+          "box": [0, 0.51, 1, 0.49],
+          "opacity": 0.8,
+          "feather": 0.1
+        }
+      }
+    },
+    "square-1x1": {
+      "zones": [
+        {
+          "id": "picture",
+          "kind": "picture",
+          "box": [0, 0.14, 1, 0.41]
+        },
+        {
+          "id": "logo",
+          "kind": "logo",
+          "box": [0.06, 0.06, 0.08, 0.08],
+          "var": "logo"
+        },
+        {
+          "id": "headline",
+          "kind": "text",
+          "box": [0.08, 0.7, 0.84, 0.18],
+          "var": "headline",
+          "max_chars": 32,
+          "size_pt": 80,
+          "min_pt": 60,
+          "weight": 700,
+          "line_height": 1.4,
+          "style": "plain",
+          "backing": "gradient"
+        }
+      ],
+      "backings": {
+        "gradient": {
+          "box": [0, 0.69, 1, 0.31],
+          "opacity": 0.8,
+          "feather": 0.14
+        }
+      }
+    }
+  },
+  "variables": [
+    {
+      "name": "headline",
+      "source": "copy"
+    },
+    {
+      "name": "logo",
+      "source": "tenant"
+    }
+  ],
+  "picture": {
+    "subject": "the scene the brief and the brand profile describe, one hero subject in the upper two thirds of the frame; the lower third may carry texture and supporting detail",
+    "frame_share": 0.4,
+    "position": "upper",
+    "empty_area": {
+      "position": "lower",
+      "share": 0.45
+    },
+    "light": "soft warm light from the left, diffused, with a gentle glow on the subject's edge and a soft shadow falling to the right",
+    "text_in_picture": false,
+    "composition": "HERO_THREE_QUARTER",
+    "dominant": "brand.primary",
+    "per_format": {
+      "story-9x16": {
+        "empty_area": {
+          "position": "lower",
+          "share": 0.49
+        }
+      }
+    }
+  },
+  "required_fields": [
+    "headline"
+  ],
+  "optional_fields": [
+    "logo"
+  ],
+  "copy_shape": {
+    "include": [
+      "headline"
+    ],
+    "omit": [
+      "sub",
+      "body",
+      "selling_points",
+      "cta"
+    ],
+    "note": "One mood line, 4-12 Chinese characters or 2-5 English words. No selling points, no price, no call to action."
+  }
+}
