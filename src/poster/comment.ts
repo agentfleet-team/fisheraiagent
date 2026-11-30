@@ -24,8 +24,13 @@ export interface ParsedComment {
   // Open detail (offer, price, period) → the member's answer. It goes to the
   // model as direction; the question leaves the pending list.
   openAnswers: Map<OpenField, string>;
-  // The lines that are neither: the direction the model revises on.
+  // The lines that are neither: the direction the model revises on. The line
+  // an open answer generates ("offer: X") joins them.
   direction: string;
+  // True when every line is an answer to a pending question — no literal
+  // replacement, no direction of the member's own. The answers change the
+  // strategy, so the job regenerates through the draft node (#210).
+  answersOnly: boolean;
 }
 
 // The member names a field in plain words, English or Chinese, with a colon
@@ -98,44 +103,61 @@ export function parseComment(comment: string, questions: readonly Question[]): P
   const answers = new Map<AssumptionField, string>();
   const openAnswers = new Map<OpenField, string>();
   const direction: string[] = [];
+  // Direction lines the member wrote (the generated open-answer lines do not
+  // count): zero with no replacement means the comment holds answers only.
+  let free = 0;
   const answer = (q: Question, said: string): void => {
-    const text = choiceOf(q, said);
+    // A bare choice number ends the answer: the clause after a separator is
+    // the next one — "1: 1, 標題改短一點" picks choice 1, then asks for a
+    // shorter headline.
+    const cut = /^(\d{1,2})\s*[,，;；、]\s*(.+)$/.exec(said);
+    const chosen = cut !== null && (q.options ?? [])[Number(cut[1]) - 1] !== undefined;
+    const text = choiceOf(q, chosen ? (cut?.[1] ?? said) : said);
     if (isOpenField(q.field)) {
       openAnswers.set(q.field, text);
       direction.push(`${q.field}: ${text}`);
     } else answers.set(q.field, text);
+    if (chosen && cut !== null) handle(cut[2] ?? '');
   };
-  for (const line of comment.split('\n')) {
-    for (const segment of line.split(NEXT_ANSWER)) {
-      const trimmed = segment.trim();
-      if (trimmed === '') continue;
-      const colon = /^(.{1,40}?)\s*[:：]\s*(.+)$/.exec(trimmed);
-      if (colon !== null) {
-        const head = colon[1].trim().toLowerCase();
-        const field = FIELD_NAMES[head];
-        if (field !== undefined && setReplacement(replacements, field, colon[2].trim())) continue;
-        if (/^\d{1,2}$/.test(head)) {
-          const q = questions[Number(head) - 1];
-          if (q !== undefined) {
-            answer(q, colon[2].trim());
-            continue;
-          }
-        }
-        direction.push(trimmed);
-        continue;
-      }
-      const numbered = /^(\d{1,2})\s*[.)、．]\s*(.+)$/.exec(trimmed);
-      if (numbered !== null) {
-        const q = questions[Number(numbered[1]) - 1];
+  const handle = (trimmed: string): void => {
+    if (trimmed === '') return;
+    const colon = /^(.{1,40}?)\s*[:：]\s*(.+)$/.exec(trimmed);
+    if (colon !== null) {
+      const head = colon[1].trim().toLowerCase();
+      const field = FIELD_NAMES[head];
+      if (field !== undefined && setReplacement(replacements, field, colon[2].trim())) return;
+      if (/^\d{1,2}$/.test(head)) {
+        const q = questions[Number(head) - 1];
         if (q !== undefined) {
-          answer(q, numbered[2].trim());
-          continue;
+          answer(q, colon[2].trim());
+          return;
         }
       }
       direction.push(trimmed);
+      free += 1;
+      return;
     }
+    const numbered = /^(\d{1,2})\s*[.)、．]\s*(.+)$/.exec(trimmed);
+    if (numbered !== null) {
+      const q = questions[Number(numbered[1]) - 1];
+      if (q !== undefined) {
+        answer(q, numbered[2].trim());
+        return;
+      }
+    }
+    direction.push(trimmed);
+    free += 1;
+  };
+  for (const line of comment.split('\n')) {
+    for (const segment of line.split(NEXT_ANSWER)) handle(segment.trim());
   }
-  return { replacements, answers, openAnswers, direction: direction.join('\n') };
+  return {
+    replacements,
+    answers,
+    openAnswers,
+    direction: direction.join('\n'),
+    answersOnly: free === 0 && Object.keys(replacements).length === 0 && (answers.size > 0 || openAnswers.size > 0),
+  };
 }
 
 // Words the member uses for the three purposes, mapped back to the purpose

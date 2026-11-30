@@ -1,8 +1,8 @@
 // Bounded revision and timeout retry (agentfleet-team/fisheraiagent#203):
 // the revise prompt holds only the base version, the comment, the resolved
 // answers and the brand sources — never the version history — so its size
-// does not grow with the session; a numbered-answers comment runs one
-// rewrite at the draft's thinking level; and a provider timeout is retried
+// does not grow with the session; a numbered-answers comment regenerates
+// through the draft node (#210); and a provider timeout is retried
 // once before the job fails with the plain line.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -126,7 +126,34 @@ test('bounded: a 30-version session keeps the revise prompt the same size and se
   assert.equal(new Set(ends.slice(1).map((l) => l.prompt_tokens)).size, 1, 'revise prompt token count changed across the session');
 });
 
-test('answers: numbered answers alone update the assumptions and run one rewrite at the draft level', async () => {
+test('answers: numbered answers alone freeze into the brief and run the draft node once', async () => {
+  const r = rig([JSON.stringify(GOLDEN.model_output)]);
+  const prior = {
+    purpose: { value: 'social', given: false },
+    audience: { value: 'parents', given: true },
+    platform: { value: 'a flyer', given: false },
+  };
+  const questions: Question[] = [
+    { field: 'purpose', text: 'What should this do?', options: ['to bring buyers', 'to share a post'] },
+    { field: 'platform', text: 'Where will it run?', options: ['Instagram', 'a flyer'] },
+  ];
+  const view = await run(r.store, reviseBody('1: 1, 2: 2', { assumptions: prior, questions }));
+  assert.equal(view.status, 'done', JSON.stringify(view.error));
+  assert.equal(r.calls.length, 1, 'a numbered-answers comment runs the writer once');
+  assert.deepEqual(thinkingOf(r.calls[0]!), { thinkingLevel: 'MEDIUM' }, 'the rewrite asks for the draft thinking level');
+  const prompt = promptOf(r.calls[0]!);
+  assert.ok(prompt.includes('The member already answered'), 'the answers are frozen into the brief');
+  assert.ok(prompt.includes('to bring buyers') && prompt.includes('a flyer'), 'both resolved choices reached the brief');
+  assert.ok(!prompt.includes('<previous_draft>'), 'the draft prompt, not the revise prompt');
+  assert.deepEqual(view.result?.assumptions.purpose, { value: 'conversion', given: true });
+  assert.deepEqual(view.result?.assumptions.platform, { value: 'a flyer', given: true });
+  assert.equal(view.result?.versions.length, 3, 'a new round of three versions');
+  assert.equal((view.result?.questions ?? []).some((q) => q.field === 'purpose' || q.field === 'platform'), false);
+  assert.equal(parsed(r).some((l) => l.event === 'node_end' && l.node === 'draft'), true, 'the draft node ran');
+  assert.equal(parsed(r).some((l) => l.node === 'revise'), false, 'the revise node did not run');
+});
+
+test('answers + a direction: the mixed comment runs the targeted revise with the answers resolved', async () => {
   const r = rig([PATCH]);
   const prior = {
     purpose: { value: 'social', given: false },
@@ -137,13 +164,15 @@ test('answers: numbered answers alone update the assumptions and run one rewrite
     { field: 'purpose', text: 'What should this do?', options: ['to bring buyers', 'to share a post'] },
     { field: 'platform', text: 'Where will it run?', options: ['Instagram', 'a flyer'] },
   ];
-  const view = await run(r.store, reviseBody('1: 1\n2: 1', { assumptions: prior, questions }));
+  const view = await run(r.store, reviseBody('1: 1, 標題改短一點', { assumptions: prior, questions }));
   assert.equal(view.status, 'done', JSON.stringify(view.error));
-  assert.equal(r.calls.length, 1, 'a numbered-answers comment runs the rewrite once');
-  assert.deepEqual(thinkingOf(r.calls[0]!), { thinkingLevel: 'MEDIUM' }, 'the rewrite asks for the draft thinking level');
+  assert.equal(r.calls.length, 1, 'the mixed comment runs the revise once');
+  const prompt = promptOf(r.calls[0]!);
+  assert.ok(prompt.includes('<previous_draft>'), 'the revise prompt ran');
+  assert.ok(prompt.includes('標題改短一點'), 'the direction tail reached the comment');
+  assert.ok(prompt.includes('"given":true'), 'the assumptions block marks the resolved answer given');
   assert.deepEqual(view.result?.assumptions.purpose, { value: 'conversion', given: true });
-  assert.deepEqual(view.result?.assumptions.platform, { value: 'Instagram', given: true });
-  assert.equal((view.result?.questions ?? []).some((q) => q.field === 'purpose' || q.field === 'platform'), false);
+  assert.equal(parsed(r).some((l) => l.node === 'draft'), false, 'the draft node did not run');
 });
 
 test('timeout: a timed-out revise call is retried once and the job completes', async () => {

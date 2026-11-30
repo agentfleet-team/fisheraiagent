@@ -397,7 +397,7 @@ test('literal replacement: an invalid field value fails the job, it is not repai
 
 // --- numbered answers ---------------------------------------------------------
 
-test('numbered answer: an answer marks the field given and the question leaves the list', async () => {
+test('numbered answer: answers alone run the draft node, mark the field given and drop its question', async () => {
   const calls: FakeCall[] = [];
   const prev = asDraft(0);
   const prior = {
@@ -408,22 +408,25 @@ test('numbered answer: an answer marks the field given and the question leaves t
   const view = await reviseJob(
     {
       brief: FIRST.brief,
+      brand_text: FIRST.brandText,
       previous: prev,
       assumptions: assumptionsSchema.parse(prior),
       questions: [{ field: 'platform', text: 'Where will it run?' }],
       comment: '1: Instagram',
     },
-    [JSON.stringify({ changes: { cta: 'Tag a tea-loving friend' }, life_forces: [8], considered: [8, 2, 7], headline_leads: 8 })],
+    [FIRST.output],
     calls,
   );
   assert.equal(view.status, 'done', JSON.stringify(view.error));
   assert.equal(calls.length, 1);
+  assert.equal(view.result?.versions.length, 3, 'a new round of three versions');
   assert.deepEqual(view.result?.assumptions.platform, { value: 'Instagram', given: true });
   assert.ok(!(view.result?.questions ?? []).some((q) => q.field === 'platform'));
-  // The model saw the updated assumptions block (the body is JSON-escaped).
+  // The draft prompt froze the answer into the brief; no previous draft went in.
   const body = calls.at(-1)?.body ?? '';
+  assert.ok(body.includes('The member already answered'), body.slice(0, 400));
   assert.ok(body.includes('Instagram'), body.slice(0, 400));
-  assert.ok(body.includes('\\"given\\":true'), 'assumptions mark the answer given');
+  assert.ok(!body.includes('<previous_draft>'), 'the draft node, not the revise prompt');
 });
 
 // --- revisions keep the labels -----------------------------------------------
