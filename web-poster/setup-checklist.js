@@ -167,8 +167,8 @@
       {
         id: 'contact-code',
         text: {
-          en: 'The code or link people use to reach you (a scan code, a chat link). Keep it as a picture file ready for later.',
-          zh: '客人聯絡你的方式（掃碼圖或聊天連結）。先存成圖檔備用。',
+          en: 'The code or link people use to reach you (a QR code, a chat link). Keep it as a picture file ready for later.',
+          zh: '客人聯絡你的方式（QR 碼或聊天連結）。先存成圖檔備用。',
         },
       },
       {
