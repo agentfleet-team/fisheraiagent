@@ -219,6 +219,10 @@ export interface FieldLike {
 
 const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
+// Member-facing language: a brief that holds one CJK character is Chinese;
+// Latin proper nouns in it (a platform's own name) never count.
+export const hasCjkChar = (s: string): boolean => CJK_CHAR.test(s);
+
 const stripEdges = (t: string): string => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').toLowerCase();
 
 // Language-neutral CTA repeat: a body sentence that starts with the first word

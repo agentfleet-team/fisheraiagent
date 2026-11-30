@@ -14,6 +14,7 @@
 // replacements still win over the model's change.
 import { draftSchema, type AssumptionField, type Assumptions, type CopyDraft, type Purpose, type Question } from './contract.js';
 import { isOpenField, type OpenField } from './contract.js';
+import { MENU_FIELDS, rawMenuOption } from './guide/menulabels.js';
 
 export interface ParsedComment {
   // Copy field → the member's replacement text, applied verbatim.
@@ -75,12 +76,15 @@ function setReplacement(replacements: Partial<CopyDraft>, field: keyof CopyDraft
 // those letters. Any other text is the member's own answer, kept as written.
 export function choiceOf(q: Question, said: string): string {
   const options = q.options ?? [];
+  // A menu question shows plain labels; the answer is the internal option the label stands for.
+  const value = (option: string): string => (MENU_FIELDS.includes(q.field) ? (rawMenuOption(option) ?? option) : option);
   const text = said.trim();
   if (/^\d{1,2}$/.test(text)) {
     const picked = options[Number(text) - 1];
-    if (picked !== undefined) return picked;
+    if (picked !== undefined) return value(picked);
   }
-  return options.find((o) => o.toLowerCase() === text.toLowerCase()) ?? said;
+  const hit = options.find((o) => o.toLowerCase() === text.toLowerCase() || value(o).toLowerCase() === text.toLowerCase());
+  return hit === undefined ? said : value(hit);
 }
 
 // A line "N: text", "N. text", "N) text" or "N、text" answers pending

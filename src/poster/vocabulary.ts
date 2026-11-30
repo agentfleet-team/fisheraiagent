@@ -5,6 +5,8 @@ import { COPY_CHECKLIST } from './guide/copychecks.js';
 import { HOOKS, VARIANT_FORMULAS } from './guide/expert.js';
 import { FRAME_LIBRARY } from './guide/frames.js';
 import { LIFE_FORCE_8 } from './guide/lf8.js';
+import { RAW_MENU_CODES } from './guide/menulabels.js';
+import { PURPOSES } from './contract.js';
 
 // The member-visible leak list, built from the guide data itself: every frame
 // name and alias (`hidden` on each library row, plus the three purpose
@@ -84,3 +86,13 @@ const termSource = (t: string): string => `${before(t)}${escape(t)}${after(t)}`;
 const ASCII_BOUND = (source: string): string => `(?<![A-Za-z0-9])${source}(?![A-Za-z0-9])`;
 export const INTERNAL_TERM_SOURCE = `${[...INTERNAL_TERMS.map(termSource), ...CODE_PATTERNS.map(ASCII_BOUND)].join('|')}|${LABEL_SOURCE}`;
 export const internalTermPattern = (flags = 'iu'): RegExp => new RegExp(INTERNAL_TERM_SOURCE, flags);
+
+// A menu option or a purpose code is internal vocabulary when a member reads it
+// as the label of a choice. The codes come from the label table, which is read
+// against the loaded menus, plus the purpose ids. A platform's own name is not
+// a code. A label is the whole text of the option; a word inside a sentence is
+// not checked.
+const RAW_OPTION_CODES: ReadonlySet<string> = new Set([...RAW_MENU_CODES, ...PURPOSES].map((c) => c.toLowerCase()));
+export function optionLabelProblem(label: string): string | undefined {
+  return RAW_OPTION_CODES.has(label.normalize('NFKC').trim().toLowerCase()) ? `"${label.trim()}" is an internal option code — use the plain label` : undefined;
+}
