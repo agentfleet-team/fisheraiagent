@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { checkDraft, checkRevision, numbers, parseDraft, parseRevision, sellingPointText, type CheckPass, type CheckResult, type FrozenBrief, type InternalStrategy } from './check.js';
+import { checkDraft, checkRevision, claimValues, numbers, parseDraft, parseRevision, sellingPointText, versionClaimText, type CheckPass, type CheckResult, type FrozenBrief, type InternalStrategy } from './check.js';
 import { judgeHeadlines } from './judge.js';
 import { scoreVersions, type ScoreInput, type VersionScore } from './score.js';
 import { BLOCK_ORDER, FIELD_ORDER, NOTES_TITLE, SUGGESTIONS_TITLE, assumptionsLine, noteBlocks, normalizeQuestions, packFor, scopeLine } from './guide/checks.js';
@@ -266,18 +266,24 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     };
     // A readable unsupported verdict sticks to the claim, not the wording. When
     // this score is unreadable, a withheld version stays withheld if the repair
-    // returns it word for word anywhere, or if the version in the same slot
-    // still holds every number (price, date, count) the withheld one held.
+    // returns it word for word anywhere, or if a version still asserts a claim
+    // value that verdict named ("$249", "may 24"). An unrelated count plays no
+    // part; a verdict that names no value falls back to the withheld version's
+    // own numbers in the same slot.
     if (unchecked && standing !== undefined && (checked.ok || (checked.kind === 'advisory'))) {
       const pass: CheckPass = checked.ok ? checked : checked.candidate;
-      const textOf = (v: CopyVersion): string => [v.headline, v.sub, v.body, v.cta].join('\n');
       const copyOf = (v: CopyVersion): string => JSON.stringify([v.headline, v.sub, v.body, v.cta]);
       const withheld = standing.candidate.unsupported.flatMap((j) => { const v = standing?.candidate.versions[j]; return v === undefined ? [] : [{ j, v }]; });
       const carried = pass.versions.flatMap((v, i) =>
         withheld.some((w) => {
           if (copyOf(w.v) === copyOf(v)) return true;
-          const claim = numbers(textOf(w.v));
-          const has = new Set(numbers(textOf(v)));
+          const named = standing?.candidate.unsupportedClaims[w.j] ?? [];
+          if (named.length > 0) {
+            const has = new Set(claimValues(versionClaimText(v)));
+            return named.some((c) => has.has(c));
+          }
+          const claim = numbers(versionClaimText(w.v));
+          const has = new Set(numbers(versionClaimText(v)));
           return w.j === i && claim.length > 0 && claim.every((n) => has.has(n));
         }) ? [i] : []);
       if (carried.length > 0) return stand({ ...pass, unsupported: [...new Set([...pass.unsupported, ...carried])] }, checked.ok ? [] : checked.problems, true);

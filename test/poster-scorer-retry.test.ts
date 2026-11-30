@@ -15,7 +15,7 @@ const KEY = 'SEED-GEMINI-KEY-scorer197';
 const RAW = JSON.stringify(GOLDEN.model_output);
 const LINE = 'Some facts could not be checked automatically; please confirm prices, dates and claims.';
 
-async function run(scoreText: (call: number) => string | undefined, score?: (count: number) => unknown[], more: { texts?: string[]; localize?: (lines: string[]) => string[] } = {}) {
+async function run(scoreText: (call: number) => string | undefined, score?: (count: number) => unknown[], more: { texts?: string[]; localize?: (lines: string[]) => string[]; brand?: string } = {}) {
   const calls: FakeCall[] = [];
   const scoreCalls: FakeCall[] = [];
   const lines: string[] = [];
@@ -29,7 +29,7 @@ async function run(scoreText: (call: number) => string | undefined, score?: (cou
         fetchImpl: fakeProviderFetch({ provider: 'gemini', apiKey: KEY, texts: more.texts ?? [RAW], calls, scoreCalls, scoreText, ...(more.localize === undefined ? {} : { localize: more.localize }), ...(score === undefined ? {} : { score }) }, 'gem-model'),
       }),
   });
-  const out = store.submit('m', { brief: GOLDEN.brief, brand_text: GOLDEN.brand_text, provider: 'gemini', purpose: GOLDEN.purpose }, KEY);
+  const out = store.submit('m', { brief: GOLDEN.brief, brand_text: more.brand ?? GOLDEN.brand_text, provider: 'gemini', purpose: GOLDEN.purpose }, KEY);
   if (out.kind !== 'accepted') throw new Error('not accepted');
   let view: CopyJobView | undefined;
   while (view?.status !== 'done' && view?.status !== 'failed') {
@@ -164,4 +164,54 @@ test('a revision with unchecked facts keeps the notice when the translation fail
   assert.equal(view?.status, 'done', JSON.stringify(view?.error));
   assert.ok(view?.result?.scope_line?.includes(LINE), `scope line: ${view?.result?.scope_line}`);
   void sp;
+});
+
+// Issue #200 round 2: the carry-forward block follows the claim values the
+// readable verdict named, not every number the withheld version held. The
+// three oracle cases of the round-1 verdict.
+const ORIGINAL_BODY = GOLDEN.model_output.versions[0].body;
+
+async function carryBodies(original: string, repaired: string, sourceFact: string): Promise<string[]> {
+  const before = JSON.parse(RAW);
+  before.versions[0].body = `${original} ${ORIGINAL_BODY}`;
+  const after = JSON.parse(RAW);
+  after.versions[0].body = repaired;
+  const r = await run(
+    (n) => (n === 0 ? undefined : 'not json'),
+    (count) =>
+      Array.from({ length: count }, (_, i) => ({
+        ...(passingScore() as Record<string, unknown>),
+        claims: {
+          unsupported: i === 0,
+          reason: i === 0 ? `Unsupported for the winter tin: ${original} The source says: ${sourceFact}` : 'Supported',
+        },
+      })),
+    { texts: [JSON.stringify(before), JSON.stringify(after)], brand: `${GOLDEN.brand_text} ${sourceFact}` },
+  );
+  assert.equal(r.view?.status, 'done', JSON.stringify(r.view?.error));
+  assert.equal(r.calls.length, 2);
+  assert.equal(r.scoreCalls.length, 3);
+  assert.equal(r.scoreCalls[1]?.body, r.scoreCalls[2]?.body);
+  return r.view?.result?.versions.map((v) => v.body) ?? [];
+}
+
+test('a repair that drops an unrelated count but keeps the unsupported price stays withheld', async () => {
+  const repaired = 'Pay $249 for the winter tin. It keeps smoked black tea fresh.';
+  const bodies = await carryBodies('The winter tin costs $249.', repaired, 'The gift set costs $249.');
+  assert.equal(bodies.includes(repaired), false);
+  assert.equal(bodies.length, 2);
+});
+
+test('a repair that removes the unsupported price but keeps a supported count with the same numeral ships', async () => {
+  const repaired = `Warm up with smoked black tea. ${ORIGINAL_BODY}`;
+  const bodies = await carryBodies('The winter tin costs $12.', repaired, 'The gift set costs $12.');
+  assert.equal(bodies.includes(repaired), true);
+  assert.equal(bodies.length, 3);
+});
+
+test('a repair that drops an unrelated count but keeps the unsupported date stays withheld', async () => {
+  const repaired = 'Look for the winter tin on May 24. It keeps smoked black tea fresh.';
+  const bodies = await carryBodies('The winter tin launches on May 24.', repaired, 'The gift set launches on May 24.');
+  assert.equal(bodies.includes(repaired), false);
+  assert.equal(bodies.length, 2);
 });
