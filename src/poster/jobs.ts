@@ -5,7 +5,7 @@ import { scoreVersions, type ScoreInput, type VersionScore } from './score.js';
 import { BLOCK_ORDER, FIELD_ORDER, NOTES_TITLE, SUGGESTIONS_TITLE, assumptionsHead, assumptionsLine, noteBlocks, normalizeQuestions, packFor, scopeLine } from './guide/checks.js';
 import { localizeLines } from './localize.js';
 import { isCjkBrief } from './guide/expert.js';
-import { positionWord } from './guide/position.js';
+import { positionProof, positionWord } from './guide/position.js';
 import { applyAnswers, applyReplacements, parseComment, type ParsedComment } from './comment.js';
 import { menuLabel } from './guide/menulabels.js';
 import { COPY_PROMPT_VERSION, FRAME_OF } from './copyprompt.js';
@@ -428,6 +428,7 @@ function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogConte
                     purpose: request.purpose ?? parsed.purpose.value,
                     proposition: parsed.brief.proposition.value,
                     positionWord: positionWord(request.brand_profile),
+                    proof: [...parsed.brief.proof.items, ...positionProof(request.brand_profile)],
                     versions: parsed.versions.map((v) => ({ ...v, selling_points: v.selling_points.map(sellingPointText) })),
                   }),
               );
@@ -560,6 +561,7 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
               brandText: brandSourceText(request),
               purpose: assumptions.purpose.value,
               positionWord: positionWord(request.brand_profile),
+              proof: positionProof(request.brand_profile),
               versions: [{ ...revised, feeling: patch.feeling ?? request.feeling, angle: patch.angle ?? request.angle, life_forces: patch.life_forces }],
             });
           },

@@ -9,11 +9,12 @@ import { brandProfileSchema, positionSchema } from '../src/poster/contract.js';
 import { COPY_GUIDE_BLOCK } from '../src/poster/copyprompt.js';
 import { expertSection } from '../src/poster/guide/expert.js';
 import { POSITION_ROW_KEY, memberHint } from '../src/poster/guide/memberhints.js';
-import { POSITION_GUIDE_LINES, positionPromptLines, rejectedWordsIn, unprovenRankClaims } from '../src/poster/guide/position.js';
+import { POSITION_GUIDE_LINES, positionPromptLines, rankClaimsIn, rejectedWordsIn } from '../src/poster/guide/position.js';
 import { CopyJobStore } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { brandSourceText, buildDraftPrompt, buildRevisePrompt } from '../src/poster/prompt.js';
-import { buildScorePrompt, parseScores, parseScoresOrFault } from '../src/poster/score.js';
+import { buildScorePrompt, parseScores, parseScoresOrFault, scoreVersions } from '../src/poster/score.js';
+import type { VersionScore } from '../src/poster/score.js';
 import { fakeProviderFetch, passingScore, type FakeCall } from './fakes-poster.js';
 
 const GOLDEN = JSON.parse(readFileSync('test/fixtures/poster/golden/tea.json', 'utf8'));
@@ -21,6 +22,7 @@ const ORIGINAL = GOLDEN.model_output.versions[0];
 const SOURCES = { brief: GOLDEN.brief, brandText: GOLDEN.brand_text, givenPurpose: GOLDEN.purpose };
 const draftWith = (patch: Record<string, unknown>, extra: Record<string, unknown> = {}): string =>
   JSON.stringify({ ...GOLDEN.model_output, ...extra, versions: [{ ...ORIGINAL, ...patch }, ...GOLDEN.model_output.versions.slice(1)] });
+const asVersionScore = (): VersionScore => ({ failedRows: [], reasonCount: 0, unsupported: false, claimsReason: '' });
 const shippable = (r: ReturnType<typeof checkDraft>): boolean => r.ok || r.kind === 'advisory';
 
 const POSITION = { category: 'smoked tea tin', ladder: 'one of three tea shops on our street', word: 'smoky', proof: ['voted the first tea shop on the street by Harbour News'], rejected: ['cheap'] };
@@ -85,17 +87,12 @@ test('vocabulary: the member-visible hint and the guide lines never name the met
   assert.match(memberHint(POSITION_ROW_KEY, 'en') ?? '', /drifts from your position/);
 });
 
-test('claims check: a rank claim passes only with a proof item that makes the same claim (seeded failures prove the check can fail)', () => {
-  const seeded = ['We are the first tea shop in town', 'No. 1 smoked tea', '#1 in Harbour', 'the best tea you can buy', 'the only tin you refill', '全城第一好茶', '唯一的煙燻茶', '最好的茶'];
-  for (const text of seeded) assert.ok(unprovenRankClaims(text, []).length > 0, `must be caught: ${text}`);
-  // Ordinary words are not rank claims.
+test('claims check: the rank words are found by code; ordinary words are not rank claims (seeded failures prove the check can fail)', () => {
+  const seeded = ['We are the first tea shop in town', 'No. 1 smoked tea', '#1 in Harbour', 'the best tea you can buy', 'the only tin you refill', '全城第一好茶', '唯一的煙燻茶', '最好的茶', 'Second-largest tea shop in town'];
+  for (const text of seeded) assert.ok(rankClaimsIn(text).length > 0, `must be caught: ${text}`);
   for (const text of ['The first trial lesson is free', 'Only in March', 'your first sip', '第一次來', '最好是先預約', 'smoked black tea']) {
-    assert.deepEqual(unprovenRankClaims(text, []), [], `must pass: ${text}`);
+    assert.deepEqual(rankClaimsIn(text), [], `must pass: ${text}`);
   }
-  // A proof item that makes the claim backs it; a proof for another claim does not.
-  assert.deepEqual(unprovenRankClaims('We are the first tea shop in town', ['voted the first tea shop by Harbour News']), []);
-  assert.deepEqual(unprovenRankClaims('全城第一好茶', ['2025 年榮獲第一名']), []);
-  assert.equal(unprovenRankClaims('the best tea you can buy', ['voted the first tea shop by Harbour News']).length, 1);
 });
 
 test('draft: an unproven rank claim is an invented fact for the repair; a proof item in the position or in the brief lets it stand', () => {
@@ -104,19 +101,23 @@ test('draft: an unproven rank claim is an invented fact for the repair; a proof 
   assert.equal(refused.ok, false);
   assert.equal(!refused.ok && refused.kind, 'invented');
   assert.match(!refused.ok ? refused.problems.join('\n') : '', /rank claim and no proof item holds it; state the category/);
-  const withPositionProof = checkDraft(draftWith(ranked), { ...SOURCES, brandText: `${GOLDEN.brand_text}\n${POSITION.proof[0]}`, position: POSITION });
+  const judged = { scores: [asVersionScore(), asVersionScore(), asVersionScore()] };
+  const withPositionProof = checkDraft(draftWith(ranked), { ...SOURCES, ...judged, brandText: `${GOLDEN.brand_text}\n${POSITION.proof[0]}`, position: POSITION });
   assert.ok(shippable(withPositionProof), JSON.stringify(withPositionProof));
+  // A proof item and no verdict from the claims judge: the claim is refused.
+  const unjudged = checkDraft(draftWith(ranked), { ...SOURCES, brandText: `${GOLDEN.brand_text}\n${POSITION.proof[0]}`, position: POSITION });
+  assert.equal(!unjudged.ok && unjudged.kind, 'invented');
   // The brief's proof list backs the claim the same way.
   const briefProof = { brief: { ...GOLDEN.model_output.brief, proof: { items: ['voted the first tea shop on the street'], given: true } } };
   const own = `${GOLDEN.brand_text}\nvoted the first tea shop on the street`;
-  assert.ok(shippable(checkDraft(draftWith(ranked, briefProof), { ...SOURCES, brandText: own })));
+  assert.ok(shippable(checkDraft(draftWith(ranked, briefProof), { ...SOURCES, ...judged, brandText: own })));
   // The category stated plainly is not a claim.
   assert.ok(shippable(checkDraft(draftWith({ headline: 'A smoked tea tin for cold evenings' }), SOURCES)));
 });
 
 test('revision: a new rank claim needs proof; one the previous draft already made stands; a comment that asks for it is not proof', () => {
   const previous = { headline: 'A warm cup for the cold months', sub: 'Smoked black tea with orange peel', body: 'Each tin holds 12 tea bags.', selling_points: [], cta: 'Order your winter tin' };
-  const revise = (headline: string, comment: string, prev = previous, position?: typeof POSITION): ReturnType<typeof checkRevision> =>
+  const revise = (headline: string, comment: string, prev = previous, position?: typeof POSITION, score?: VersionScore): ReturnType<typeof checkRevision> =>
     checkRevision(JSON.stringify({ changes: { headline } }), {
       brief: GOLDEN.brief,
       brandText: GOLDEN.brand_text,
@@ -127,28 +128,68 @@ test('revision: a new rank claim needs proof; one the previous draft already mad
       lockedFields: new Set(),
       replacements: {},
       ...(position === undefined ? {} : { position }),
+      ...(score === undefined ? {} : { score }),
     });
   const bad = revise('The first tea shop on the street', 'make it bolder');
   assert.equal(!bad.ok && bad.kind, 'invented');
-  assert.ok(revise('The first tea shop on the street', 'make it bolder', undefined, { ...POSITION }).ok);
+  assert.ok(revise('The first tea shop on the street', 'make it bolder', undefined, { ...POSITION }, asVersionScore()).ok);
+  assert.equal(revise('The first tea shop on the street', 'make it bolder', undefined, { ...POSITION }).ok, false, 'no judge verdict');
   assert.equal(revise('The first tea shop on the street', 'say we are the first tea shop on the street').ok, false, 'a request is direction, not proof');
   assert.ok(revise('The first tea shop on the street', 'shorter', { ...previous, sub: 'The first tea shop on the street' }).ok, 'the previous draft already made it');
   assert.ok(parseRevision(JSON.stringify({ changes: { headline: 'x' } })) !== undefined);
 });
 
-test('claims check: ranking claims with no proof, and a proof about something else, are refused', () => {
-  for (const text of ['Best smoked tea in town', 'Only tea shop on the street', 'Second-largest tea shop in town', 'The first tea shop on the street'])
-    assert.ok(unprovenRankClaims(text, []).length > 0, `must be caught: ${text}`);
-  assert.equal(unprovenRankClaims('The first tea shop on the street', ['We sold the first tin last winter']).length, 1);
-  assert.deepEqual(unprovenRankClaims('The first tea shop on the street', ['Voted the first tea shop on the street by local readers']), []);
-  for (const text of ['Only available in March', 'Open only on weekends', 'A best-kept secret tin'.replace('best-kept', 'warm')]) assert.deepEqual(unprovenRankClaims(text, []), [], `must pass: ${text}`);
+// A fake claims judge: a model that reads the score prompt. It rejects a prompt
+// that does not hold the claim and the proof items, and answers from the meaning
+// of each (claim, proof) pair it was taught.
+const MEANING = new Map<string, boolean>([
+  ['The first tea shop on the street|We opened the first coffee shop on the street', false],
+  ['Second-largest tea shop in town|Readers named us the largest tea shop in town', false],
+  ['全城唯一煙燻茶店|這是唯一一款冬季禮盒', false],
+  ['Best smoked tea in town|Readers named our smoked tea best in another town', false],
+  ['The first tea shop on the street|Voted the first tea shop on the street by local readers', true],
+]);
+const judgeModel = (proof: string) => async ({ prompt }: { prompt: string }): Promise<string> => {
+  const claim = /^headline: (.*)$/m.exec(prompt)?.[1] ?? '';
+  assert.match(prompt, /^rank_claim: /m, 'the judge is shown the rank claim');
+  assert.ok(prompt.includes(`<proof_items>\n${proof}\n</proof_items>`), 'the judge is shown the proof items');
+  const supported = MEANING.get(`${claim}|${proof}`);
+  assert.notEqual(supported, undefined, `unknown pair ${claim}`);
+  return JSON.stringify({ scores: [supported === true ? passingScore() : passingScore({ unsupported: true })] });
+};
+
+test('claims judge: a proof item of another rank, category or place is judged unsupported and the claim blocks; a matching proof passes', async () => {
+  for (const [pair, supported] of MEANING) {
+    const [headline, proof] = pair.split('|') as [string, string];
+    const version = { headline, sub: 'Smoked black tea', body: 'Each tin holds 12 tea bags.', selling_points: [], cta: 'Order your winter tin' };
+    const [score] = await scoreVersions(judgeModel(proof) as never, { brief: GOLDEN.brief, brandText: GOLDEN.brand_text, purpose: GOLDEN.purpose, proof: [proof], versions: [version] });
+    assert.ok(score !== undefined);
+    const r = checkRevision(JSON.stringify({ changes: { headline } }), {
+      brief: GOLDEN.brief,
+      brandText: `${GOLDEN.brand_text}\n${proof}`,
+      comment: 'shorter',
+      previous: { headline: 'A warm cup', sub: 'Smoked black tea', body: 'Each tin holds 12 tea bags.', selling_points: [], cta: 'Order your winter tin' },
+      assumptions: { purpose: { value: 'conversion', given: true }, audience: { value: 'a', given: false }, platform: { value: 'p', given: false } },
+      questions: [],
+      lockedFields: new Set(),
+      replacements: {},
+      position: { proof: [proof] },
+      score,
+    });
+    assert.equal(r.ok === false && r.kind === 'unsupported', !supported, pair);
+    // Seeded control: with no verdict at all the same claim is refused as invented.
+    if (supported) assert.equal(checkRevision(JSON.stringify({ changes: { headline } }), { ...{ brief: GOLDEN.brief, brandText: `${GOLDEN.brand_text}\n${proof}`, comment: 'shorter', previous: { headline: 'A warm cup', sub: 's', body: 'b', selling_points: [], cta: 'c' }, assumptions: { purpose: { value: 'conversion', given: true }, audience: { value: 'a', given: false }, platform: { value: 'p', given: false } }, questions: [], lockedFields: new Set(), replacements: {}, position: { proof: [proof] } } }).ok, false);
+  }
 });
 
 test('vocabulary: the method terms are refused as a label and stay ordinary words inside a sentence', () => {
   for (const label of ['Positioning', 'Ladder', '定位', '階梯']) {
-    const r = checkDraft(draftWith({ angle: label }), SOURCES);
-    assert.equal(!r.ok && r.kind, 'unreadable', label);
+    for (const field of ['angle', 'headline', 'sub', 'cta']) {
+      const r = checkDraft(draftWith({ [field]: label }), SOURCES);
+      assert.equal(!r.ok && r.kind, 'unreadable', `${field}: ${label}`);
+    }
   }
+  for (const headline of ['Positioning for chilly evenings', 'A ladder for the pantry', '重新定位你的茶櫃', '在木階梯上喝茶']) assert.ok(shippable(checkDraft(draftWith({ headline }), SOURCES)), headline);
   assert.equal(memberTextProblem('Positioning for chilly evenings'), undefined);
   assert.ok(memberTextProblem('AIDA') !== undefined);
 });

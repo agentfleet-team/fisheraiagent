@@ -23,7 +23,7 @@ import { AUDIENCE_OPTIONS, MAX_QUESTIONS, claimHits, normalizeQuestions, withMen
 import { activeChecks, checklistFor, type CodeCheck } from './guide/copychecks.js';
 import type { VersionScore } from './score.js';
 import { memberHint } from './guide/memberhints.js';
-import { rejectedWordsIn, unprovenRankClaims } from './guide/position.js';
+import { rankClaimsIn, rejectedWordsIn } from './guide/position.js';
 import { hardLabelPattern, internalTermPattern, methodLabelProblem, optionLabelProblem } from './vocabulary.js';
 
 // The check node: parse the model output into the agreed JSON object, then
@@ -272,6 +272,17 @@ export function copyTextProblem(text: string, memberSource: string): string | un
   return label !== undefined && !own.includes(norm(text).trim().toLowerCase()) ? label : undefined;
 }
 
+// The same check on each generated member-visible field by itself: a field
+// that is exactly a method label ("Positioning") is refused where a joined
+// text would hide it.
+const copyFieldsProblem = (fields: readonly (string | undefined)[], memberSource: string): string | undefined => {
+  for (const f of fields) {
+    const bad = f === undefined || f.trim() === '' ? undefined : copyTextProblem(f, memberSource);
+    if (bad !== undefined) return bad;
+  }
+  return undefined;
+};
+
 export function numbers(text: string): string[] {
   return (norm(text).match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => n.replace(/,/g, ''));
 }
@@ -328,7 +339,8 @@ function names(text: string): string[] {
   return out;
 }
 
-const draftText = (d: CopyDraft): string => [d.headline, d.sub, d.body, ...d.selling_points, d.cta].join('\n');
+const draftFields = (d: CopyDraft): string[] => [d.headline, d.sub, d.body, ...d.selling_points, d.cta];
+const draftText = (d: CopyDraft): string => draftFields(d).join('\n');
 
 // The fact scan covers every member-visible string the model wrote: the
 // five copy fields, the angle label and the feeling phrase. Questions and
@@ -590,7 +602,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   parsed.versions.forEach((v, i) => {
     const d = drafts[i];
     if (d === undefined) return;
-    const bad = copyTextProblem([draftText(d), d.note ?? ''].join('\n'), own);
+    const bad = copyFieldsProblem([...draftFields(d), d.note], own);
     if (bad) problems.push(`version ${i + 1}: the copy ${bad}`);
     if (on('shape')) for (const x of driverProblems(v)) problems.push(`version ${i + 1}: ${x}`);
     if (on('quote')) for (const x of fabProblems(v.selling_points, sources.brief, sources.brandText)) problems.push(`version ${i + 1}: ${x}`);
@@ -612,7 +624,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   const codeHints: string[][] = drafts.map((d, i) => {
     const text = `${draftText(d)}\n${d.note ?? ''}\n${d.angle}\n${d.feeling ?? ''}`;
     const c = claimProblems(pack, text, own);
-    facts.push(...c.unsupported.map((u) => `version ${i + 1}: ${u}`), ...rankProblems(text, proof).map((p) => `version ${i + 1}: ${p}`));
+    facts.push(...c.unsupported.map((u) => `version ${i + 1}: ${u}`), ...rankProblems(text, proof, sources.scores?.[i]).map((p) => `version ${i + 1}: ${p}`));
     return c.hints;
   });
   // A vocabulary or shape problem is a bad output, not a dishonest draft —
@@ -712,8 +724,18 @@ export interface ReviseSources {
 // A rank claim ("first", "only", "best", "No. 1") needs a proof item: the
 // claim is a fact problem when no proof text makes it, and the repair names
 // the category instead.
-const rankProblems = (text: string, proof: readonly string[]): string[] =>
-  unprovenRankClaims(text, proof).map((c) => `"${c}" is a rank claim and no proof item holds it; state the category and not a rank`);
+// A rank claim needs a proof item. With no proof item the claim is refused. With
+// proof items, the claims judge (the scorer's verdict on the version) decides
+// whether they support the claim; an unsupported verdict withholds the version
+// through the unsupported path, and a version the judge could not read is
+// refused. `own` holds text whose rank words the member already owns.
+const rankProblems = (text: string, proof: readonly string[], judged: VersionScore | undefined, own = ''): string[] => {
+  const held = norm(own).toLowerCase();
+  const hits = rankClaimsIn(text).filter((h) => !held.includes(norm(h).toLowerCase()));
+  if (hits.length === 0) return [];
+  if (proof.length === 0) return hits.map((c) => `"${c}" is a rank claim and no proof item holds it; state the category and not a rank`);
+  return judged === undefined ? hits.map((c) => `"${c}" is a rank claim and no judge could check it against the proof items; state the category and not a rank`) : [];
+};
 
 // A rejected word the copy still uses is a plain hint on the field that holds it.
 const REJECT_FIELDS: readonly ('headline' | 'sub' | 'body' | 'cta')[] = ['headline', 'sub', 'body', 'cta'];
@@ -763,7 +785,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   const own = [sources.brief, sources.brandText, sources.comment, draftText(sources.previous), ...Object.values(sources.replacements)]
     .flat()
     .join('\n');
-  const badCopy = copyTextProblem(draftText(draft), own);
+  const badCopy = copyFieldsProblem(draftFields(draft), own);
   if (badCopy) problems.push(`the copy ${badCopy}`);
   const patchedShown: [string, string | undefined][] = [
     ['audience', patched.audience?.value],
@@ -808,7 +830,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   const claimed = claimProblems(on('pack') ? sources.pack : undefined, `${memberText}`, source);
   facts.push(...claimed.unsupported);
   // A claim the previous draft already made stands; a new rank claim needs a proof item (a comment that asks for it is direction, not proof).
-  facts.push(...rankProblems(memberText, [...(sources.position?.proof ?? []), previousText, ...Object.values(sources.replacements).flat()]));
+  facts.push(...rankProblems(memberText, sources.position?.proof ?? [], sources.score, [previousText, ...Object.values(sources.replacements).flat()].join('\n')));
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
   const lead = patch.life_forces?.[0];

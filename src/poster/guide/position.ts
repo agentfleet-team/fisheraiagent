@@ -96,67 +96,34 @@ const RANK_SOURCE = [
 ];
 const rankPattern = (): RegExp => new RegExp(RANK_SOURCE.join('|'), 'giu');
 
-const KEYS: readonly [RegExp, string][] = [
-  [/第一/u, '第一'],
-  [/唯一/u, '唯一'],
-  [/最強|最棒|最佳|最優|最好|\bbest\b/iu, 'best'],
-  [/最大/u, '最大'],
-  [/largest|biggest|oldest|fastest|smallest|cheapest/iu, 'largest'],
-  [/no\.?\s?1|number\s+(?:one|1)|#1/iu, 'no1'],
-  [/\bonly\b/iu, 'only'],
-  [/\b(?:top|leading)\b/iu, 'top'],
-  [/\bfirst\b/iu, 'first'],
+// The rank claims a text makes, each phrase once. Whether a proof item supports
+// a claim is a question of meaning: the claims judge (score.ts) reads the claim
+// and the proof items. Code only finds the rank words.
+export function rankClaimsIn(text: string): string[] {
+  const seen = new Map<string, string>();
+  for (const m of text.normalize('NFKC').matchAll(rankPattern())) {
+    const key = m[0].toLowerCase();
+    if (!seen.has(key)) seen.set(key, m[0]);
+  }
+  return [...seen.values()];
+}
+
+// The method terms of the guide (section 2.34), read from its text: the name of
+// the base in the heading and its Chinese name, the ladder of the profile row,
+// and the rung. The Chinese rendering of the ladder is its own word.
+const named = /([A-Za-z]+) \(([^()]*?)([\p{Script=Han}]{2,})\)/u.exec(S234);
+const heading = named?.[1];
+const han = named?.[3];
+const ladder = /\|\s*([a-z]+) position\s*\|/.exec(S234)?.[1];
+export const METHOD_TERMS: readonly string[] = [
+  ...new Set(
+    [heading, heading === undefined ? undefined : 'position', han, ladder, /\b(rung)s?\b/.exec(S234)?.[1], ...(ladder === undefined ? [] : ['階梯', '阶梯'])]
+      .filter((t): t is string => t !== undefined)
+      .map((t) => t.toLowerCase()),
+  ),
 ];
-
-// The scope of a claim: the words around it that say what it is a rank OF
-// ("tea shop", "the street"). A proof backs a claim only when it holds the
-// claim's word and shares one of these words, so "we sold the first tin" does
-// not back "the first tea shop on the street". A claim written in Han
-// characters has no Latin scope words and is backed by its claim word alone.
-const STOP = new Set(['the', 'and', 'for', 'our', 'this', 'that', 'with', 'from', 'your', 'are', 'was', 'first', 'only', 'best', 'top', 'second', 'third', 'town', 'city', 'area', 'near', 'around']);
-const scopeTokens = (text: string, at: number, hit: string): Set<string> => {
-  const t = text.normalize('NFKC').toLowerCase();
-  const after = t.slice(at + hit.length).split(/[\n.!?。！？,，]/)[0] ?? '';
-  const out = new Set<string>();
-  for (const w of `${hit} ${after.split(/\s+/).slice(0, 5).join(' ')}`.match(/[a-z]{3,}/g) ?? []) {
-    const stem = w.replace(/s$/, '');
-    if (!STOP.has(w) && !STOP.has(stem)) out.add(stem);
-  }
-  return out;
-};
-
-// A hit reduced to the claim it makes, so a proof that says "first" backs
-// "the first".
-const keyOf = (hit: string): string => KEYS.find(([re]) => re.test(hit))?.[1] ?? hit.toLowerCase();
-
-const rankHits = (text: string): { hit: string; key: string; scope: Set<string> }[] => {
-  const norm = text.normalize('NFKC');
-  return [...norm.matchAll(rankPattern())].map((m) => ({ hit: m[0], key: keyOf(m[0]), scope: scopeTokens(norm, m.index ?? 0, m[0]) }));
-};
-
-// A proof item is a member's own sentence ("voted the first tea shop by ..."),
-// so it backs a claim when it holds the claim's word anywhere and speaks of the
-// same thing (it shares a word of the claim's scope).
-const proofBacks = (proof: string, key: string, scope: ReadonlySet<string>): boolean => {
-  const own = proof.normalize('NFKC');
-  if (!KEYS.some(([re, k]) => k === key && re.test(own))) return false;
-  if (scope.size === 0) return true;
-  const lower = own.toLowerCase();
-  const have = new Set((lower.match(/[a-z]{3,}/g) ?? []).map((w) => w.replace(/s$/, '')));
-  return [...scope].some((w) => have.has(w));
-};
-
-// The rank claims of `text` that no proof backs, each once.
-export function unprovenRankClaims(text: string, proof: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const { hit, key, scope } of rankHits(text)) {
-    const id = `${key}:${[...scope].sort().join(',')}`;
-    if (proof.some((p) => proofBacks(p, key, scope)) || seen.has(id)) continue;
-    seen.add(id);
-    out.push(hit);
-  }
-  return out;
+for (const must of ['positioning', 'ladder', 'rung', '定位']) {
+  if (!METHOD_TERMS.includes(must)) throw new Error(`guides/expert: section 2.34 lost the term "${must}"`);
 }
 
 // The rejected words that a text uses, each once.
