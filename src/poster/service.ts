@@ -258,6 +258,13 @@ export function createPosterService(options: PosterServiceOptions): Server {
       }
     }
     const layout = resolveJobLayout(request, DEFAULT_FORMAT_ID);
+    // The template must cover the format: a format with no zone set in the
+    // template (a landscape canvas, say) has no layout to draw.
+    if (layout.template.formats[layout.formatId] === undefined) {
+      failValidate('invalid_request', request.provider);
+      sendError(res, 400, 'invalid_request');
+      return;
+    }
     if (request.previous !== undefined) {
       const previousData = Buffer.from(request.previous.picture.data, 'base64');
       if (

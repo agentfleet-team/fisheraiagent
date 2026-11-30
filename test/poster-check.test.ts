@@ -27,6 +27,24 @@ import { fakeImageProviderFetch, fakeVisionProviderFetch, type FakeCall, type Fa
 import { cookiePair, FakeOidcProvider, freePort } from './fakes.js';
 import { pairedRole, refLabel, TEST_DRAFT, TEST_PICTURE, TEST_PICTURE_B64 } from './poster-image-helpers.js';
 
+// The fixture job's quality rows (IM-06/IM-21): a fresh compose-mode job with
+// no logo, and the 2:3 fixture picture against the asked 4:5 ratio — the
+// format row is FAIL because the fake returns a different ratio than asked.
+const QUALITY_BASE: Record<string, string> = {
+  PRODUCT_FIDELITY: 'NOT_RUN',
+  MANDATORY_BRAND_ELEMENTS: 'NEEDS_REVIEW',
+  TEXT_FIDELITY: 'PASS',
+  LANGUAGE_COMPLIANCE: 'PASS',
+  FORBIDDEN_ELEMENTS: 'NOT_RUN',
+  FORMAT_COMPLIANCE: 'FAIL',
+  PARENT_IMAGE_BINDING: 'NOT_RUN',
+};
+const qualityRows = (over: Record<string, string> = {}) =>
+  Object.entries({ ...QUALITY_BASE, ...over }).map(([id, state]) => ({ id, state }));
+const expectCheck = (check: any, expected: Record<string, unknown>, over: Record<string, string> = {}): void => {
+  assert.deepEqual(check, { ...expected, quality: qualityRows(over) });
+};
+
 const BRIEF = readFileSync(new URL('./fixtures/poster/brief.txt', import.meta.url), 'utf8').trim();
 const BRAND = readFileSync(new URL('./fixtures/poster/brand.txt', import.meta.url), 'utf8');
 
@@ -414,7 +432,7 @@ test('a clean judgement triggers no regeneration and is stored on the result', a
     assert.equal(job.status, 'done');
     assert.equal(rig.imageCalls.length, 1);
     assert.equal(rig.visionCalls.length, 1);
-    assert.deepEqual(job.result.check, { status: 'clean', corrected: false, findings: [] });
+    expectCheck(job.result.check, { status: 'clean', corrected: false, findings: [] }, { PRODUCT_FIDELITY: 'PASS', FORBIDDEN_ELEMENTS: 'PASS' });
     assert.equal(job.result.picture.data, TEST_PICTURE_B64);
   } finally {
     await rig.close();
@@ -440,7 +458,7 @@ test('an extra item triggers exactly one regeneration whose prompt names the mis
       assert.ok(second.prompt.includes(`${refLabel(provider, 2)} is ${TART.name}`));
       // The result is the corrected picture; the check says so.
       assert.equal(job.result.picture.data, PICTURE_2_B64);
-      assert.deepEqual(job.result.check, { status: 'clean', corrected: true, findings: [] });
+      expectCheck(job.result.check, { status: 'clean', corrected: true, findings: [] }, { PRODUCT_FIDELITY: 'PASS', FORBIDDEN_ELEMENTS: 'PASS' });
     } finally {
       await rig.close();
     }
@@ -460,7 +478,7 @@ test('a visible mark triggers the one regeneration and its prompt asks to remove
     assert.ok(!first.prompt.includes('embossed brand stamp'));
     assert.ok(second.prompt.includes('showed text or a brand mark that must be removed'));
     assert.ok(second.prompt.includes('embossed brand stamp on the cream'));
-    assert.deepEqual(job.result.check, { status: 'clean', corrected: true, findings: [] });
+    expectCheck(job.result.check, { status: 'clean', corrected: true, findings: [] }, { PRODUCT_FIDELITY: 'PASS', FORBIDDEN_ELEMENTS: 'PASS' });
     assert.equal(rig.visionCalls.length, 2);
     assert.ok(String(rig.visionCalls[0]?.body).includes('visible text or mark'));
   } finally {
@@ -476,13 +494,17 @@ test('a second mismatch does not trigger another call; it is recorded for the pa
     assert.equal(rig.imageCalls.length, 2, 'exactly one regeneration');
     assert.equal(rig.visionCalls.length, 2);
     assert.equal(job.result.mime_type, 'image/png');
-    assert.deepEqual(job.result.check, {
-      status: 'mismatch',
-      corrected: true,
-      findings: [
-        { product: TART.name, missing: ['mint leaf'], extra: [], count_issues: ['4 strawberry halves instead of 3'] },
-      ],
-    });
+    expectCheck(
+      job.result.check,
+      {
+        status: 'mismatch',
+        corrected: true,
+        findings: [
+          { product: TART.name, missing: ['mint leaf'], extra: [], count_issues: ['4 strawberry halves instead of 3'] },
+        ],
+      },
+      { PRODUCT_FIDELITY: 'FAIL', FORBIDDEN_ELEMENTS: 'PASS' },
+    );
   } finally {
     await rig.close();
   }
@@ -494,7 +516,7 @@ test('a failed check call never blocks: the picture ships unchecked and nothing 
     const job = await runJob(rig);
     assert.equal(job.status, 'done');
     assert.equal(rig.imageCalls.length, 1);
-    assert.deepEqual(job.result.check, { status: 'unchecked', corrected: false, findings: [] });
+    expectCheck(job.result.check, { status: 'unchecked', corrected: false, findings: [] });
     assert.ok(rig.logs.some((l) => l.includes('"node":"check"') && l.includes('node_fail')));
   } finally {
     await rig.close();
@@ -518,11 +540,15 @@ test('a failed regeneration keeps the first picture and reports its mismatch', a
     assert.equal(rig.imageCalls.length, 2);
     assert.equal(rig.visionCalls.length, 1, 'no second judgement without a second picture');
     assert.equal(job.result.picture.data, TEST_PICTURE_B64);
-    assert.deepEqual(job.result.check, {
-      status: 'mismatch',
-      corrected: false,
-      findings: [{ product: TART.name, missing: [], extra: ['lemon slice'], count_issues: [] }],
-    });
+    expectCheck(
+      job.result.check,
+      {
+        status: 'mismatch',
+        corrected: false,
+        findings: [{ product: TART.name, missing: [], extra: ['lemon slice'], count_issues: [] }],
+      },
+      { PRODUCT_FIDELITY: 'FAIL', FORBIDDEN_ELEMENTS: 'PASS' },
+    );
   } finally {
     await rig.close();
   }
@@ -542,9 +568,11 @@ test('no description, no check: a photo without a linked described product makes
         photos: [{ mime_type: 'image/png', data: TEST_PICTURE_B64, product: TART.name }],
       },
     });
+    // The contents check stays off without descriptions, but the per-run
+    // quality rows still record what ran (IM-06/IM-21).
     for (const job of [plain, unlinked, emptyContents]) {
       assert.equal(job.status, 'done');
-      assert.equal(job.result.check, undefined);
+      expectCheck(job.result.check, { status: 'unchecked', corrected: false, findings: [] });
     }
     assert.equal(rig.visionCalls.length, 0);
     assert.equal(rig.imageCalls.length, 3);

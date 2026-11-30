@@ -753,9 +753,9 @@ for (const provider of PROVIDERS) {
 // What each provider's request must carry for each format. OpenAI takes a
 // pixel size; xAI has no 4:5, so it gets 3:4; the prompt states the ratio.
 const EXPECTED_ASPECT: Record<Provider, Record<string, string>> = {
-  gemini: { '4:5': '4:5', '9:16': '9:16', '1:1': '1:1' },
-  openai: { '4:5': '1024x1280', '9:16': '1152x2048', '1:1': '1024x1024' },
-  xai: { '4:5': '3:4', '9:16': '9:16', '1:1': '1:1' },
+  gemini: { '4:5': '4:5', '9:16': '9:16', '1:1': '1:1', '3:2': '3:2' },
+  openai: { '4:5': '1024x1280', '9:16': '1152x2048', '1:1': '1024x1024', '3:2': '1536x1024' },
+  xai: { '4:5': '3:4', '9:16': '9:16', '1:1': '1:1', '3:2': '3:2' },
 };
 
 function requestedAspect(provider: Provider, call: FakeImageCall): string {

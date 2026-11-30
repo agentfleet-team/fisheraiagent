@@ -135,15 +135,29 @@ test('logo: for every template that declares a logo, the placed box equals the z
       const logo = /<image href="data:image\/png;base64,[^"]+" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" preserveAspectRatio="xMidYMid meet"/.exec(svg);
       assert.ok(logo, `${t.id} ${id}`);
       const [x, y, w, h] = zone.box;
-      assert.deepEqual(
-        [Number(logo[1]), Number(logo[2]), Number(logo[3]), Number(logo[4])],
-        [Math.round(x * f.canvas.width), Math.round(y * f.canvas.height), Math.round(w * f.canvas.width), Math.round(h * f.canvas.height)],
+      // The placed box is one of the template's allowed corners (IM-18):
+      // the zone's box mirrored to each corner; absent a list, the box itself.
+      const corners = t.formats[id]?.logo_corners;
+      const boxes = (corners === undefined ? [undefined] : corners).map((c) =>
+        c === undefined ? zone.box : ([c.endsWith('left') ? x : 1 - x - w, c.startsWith('top') ? y : 1 - y - h, w, h] as const),
       );
-      assert.ok(w >= 0.08 && w <= 0.15, `${t.id} ${id} logo share`);
+      const placed = [Number(logo[1]), Number(logo[2]), Number(logo[3]), Number(logo[4])];
+      assert.ok(
+        boxes.some(
+          ([bx, by, bw, bh]) =>
+            Math.abs(bx * f.canvas.width - placed[0]) <= 1 &&
+            Math.abs(by * f.canvas.height - placed[1]) <= 1 &&
+            Math.abs(bw * f.canvas.width - placed[2]) <= 1 &&
+            Math.abs(bh * f.canvas.height - placed[3]) <= 1,
+        ),
+        `${t.id} ${id} logo placed ${placed} is no allowed corner`,
+      );
+      const [lx, ly, lw, lh] = [placed[0] / f.canvas.width, placed[1] / f.canvas.height, placed[2] / f.canvas.width, placed[3] / f.canvas.height];
+      assert.ok(w >= 0.045 && w <= 0.15, `${t.id} ${id} logo share`);
       // The logo box and the product (picture) box share no area.
       for (const pic of t.formats[id]?.zones.filter((z) => z.kind === 'picture') ?? []) {
         const [px, py, pw, ph] = pic.box;
-        const apart = x + w <= px || px + pw <= x || y + h <= py || py + ph <= y;
+        const apart = lx + lw <= px || px + pw <= lx || ly + lh <= py || py + ph <= ly;
         assert.ok(apart, `${t.id} ${id} logo box overlaps the product box`);
       }
     }

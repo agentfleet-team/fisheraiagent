@@ -846,6 +846,8 @@ test('config: lists the stages and the three providers with their key headers', 
         ['ig-4x5', 'full-bleed-bottom-band', 1080, 1350],
         ['story-9x16', 'full-bleed-bottom-band', 1080, 1920],
         ['square-1x1', 'full-bleed-bottom-band', 1080, 1080],
+        ['gbp-square', 'full-bleed-bottom-band', 720, 720],
+        ['line-landscape', 'full-bleed-bottom-band', 2500, 1686],
       ],
     );
     assert.deepEqual(

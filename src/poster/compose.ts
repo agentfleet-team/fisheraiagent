@@ -4,7 +4,7 @@ import { Resvg, type ResvgRenderOptions } from '@resvg/resvg-js';
 import type { CopyDraft, ImageMime, TextMode } from './contract.js';
 import { PosterError } from './errors.js';
 import type { PosterFormat } from './formats.js';
-import { backingPaint, type Backing, type TextZone, type Template } from './templates.js';
+import { backingPaint, type Backing, type Box, type LogoCorner, type TextZone, type Template } from './templates.js';
 
 // The compose node: one SVG layout rendered to PNG by resvg — the renderer
 // runs in the Linux ARM64 container through the @resvg/resvg-js prebuilt
@@ -216,6 +216,71 @@ const CTA_PAD_Y = 0.4;
 const CTA_RADIUS = 0.33;
 const ELLIPSIS = '…';
 
+// The poster's paint (IM-13): one member colour leads per poster — the
+// template names which colour slot; its dark tint is the backing, and the
+// accent — the remaining member colour, else the complementary hue — is
+// spent on the CTA chip only. No colours: the fixed fallbacks stay.
+interface Paint {
+  backing: string;
+  text: string;
+  accent: string;
+  chipText: string;
+}
+
+const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n));
+
+function hexToHsl(hex: string): { h: number; s: number; l: number } | undefined {
+  const m = /^#([0-9a-fA-F]{6})$/.exec(hex);
+  if (m === null) return undefined;
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return { h: 0, s: 0, l };
+  const d = max - min;
+  const sat = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+  else if (max === g) h = ((b - r) / d + 2) * 60;
+  else h = ((r - g) / d + 4) * 60;
+  return { h, s: sat, l };
+}
+
+function hslToHex({ h, s, l }: { h: number; s: number; l: number }): string {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const hp = (((h % 360) + 360) % 360) / 60;
+  const x = c * (1 - Math.abs((hp % 2) - 1));
+  const seg = Math.floor(hp) % 6;
+  const [r1, g1, b1] = seg === 0 ? [c, x, 0] : seg === 1 ? [x, c, 0] : seg === 2 ? [0, c, x] : seg === 3 ? [0, x, c] : seg === 4 ? [x, 0, c] : [c, 0, x];
+  const m = l - c / 2;
+  const to = (v: number): string =>
+    Math.round(clamp(v + m, 0, 1) * 255)
+      .toString(16)
+      .padStart(2, '0');
+  return `#${to(r1)}${to(g1)}${to(b1)}`;
+}
+
+const DOMINANT_SLOT: Record<string, number> = { 'brand.primary': 0, 'brand.secondary': 1, 'brand.third': 2 };
+
+function paintOf(input: ComposeInput): Paint {
+  const fallback: Paint = { backing: BACKING, text: TEXT_FILL, accent: CTA_FILL, chipText: BACKING };
+  const colours = input.colours ?? [];
+  if (colours.length === 0) return fallback;
+  const slot = DOMINANT_SLOT[input.template.picture.dominant ?? 'brand.primary'] ?? 0;
+  const lead = hexToHsl(colours[slot] ?? colours[0] ?? '');
+  if (lead === undefined) return fallback;
+  // The backing is the lead's dark tint; dark enough for the light text.
+  const backing = hslToHex({ h: lead.h, s: clamp(lead.s * 0.55, 0, 0.65), l: 0.16 });
+  // The accent is the member's own accent when the list carries a second
+  // colour, else the lead's complement; kept light so dark type reads on it.
+  const own = colours.find((c, i) => i !== slot && hexToHsl(c) !== undefined);
+  const accentHsl = own === undefined ? { h: lead.h + 180, s: 0.62, l: 0.6 } : { ...hexToHsl(own), l: clamp((hexToHsl(own) ?? { l: 0.6 }).l, 0.55, 0.68) };
+  const accent = hslToHex({ h: accentHsl.h ?? 0, s: accentHsl.s ?? 0.6, l: accentHsl.l ?? 0.6 });
+  return { backing, text: TEXT_FILL, accent, chipText: backing };
+}
+
 export interface ComposeInput {
   picture: { data: Buffer; mime_type: ImageMime };
   copy: CopyDraft;
@@ -226,6 +291,8 @@ export interface ComposeInput {
   text_mode: TextMode;
   format: PosterFormat;
   template: Template;
+  // The member's brand colours, main first (the template picks the lead).
+  colours?: string[];
   // Regions that must stay pixel-identical to an earlier picture (the edit
   // rule: code composites them, the model is never trusted with them). Each
   // region is [x, y, width, height] as fractions of the canvas; its pixels are
@@ -282,7 +349,7 @@ const num = (n: number): string => String(Math.round(n * 100) / 100);
 // One backing as SVG: a flat panel at its opacity and, when it has a
 // feather, a gradient over the strip beyond the edge that is not the canvas
 // edge (lesson 7: the model is not trusted to leave the area empty).
-function backingSvg(name: string, b: Backing, W: number, H: number): string[] {
+function backingSvg(name: string, b: Backing, W: number, H: number, backing: string): string[] {
   const [x, y, w, h] = b.box;
   const out: string[] = [];
   const fade = b.feather * H;
@@ -295,13 +362,13 @@ function backingSvg(name: string, b: Backing, W: number, H: number): string[] {
     const id = `scrim-${name}`;
     out.push(
       `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1">` +
-        `<stop offset="0" stop-color="${BACKING}" stop-opacity="${atBottom ? 0 : b.opacity}"/>` +
-        `<stop offset="1" stop-color="${BACKING}" stop-opacity="${atBottom ? b.opacity : 0}"/>` +
+        `<stop offset="0" stop-color="${backing}" stop-opacity="${atBottom ? 0 : b.opacity}"/>` +
+        `<stop offset="1" stop-color="${backing}" stop-opacity="${atBottom ? b.opacity : 0}"/>` +
         '</linearGradient></defs>',
       `<rect x="${num(px)}" y="${num(stripY)}" width="${num(pw)}" height="${num(stripH)}" fill="url(#${id})"/>`,
     );
   }
-  out.push(`<rect x="${num(px)}" y="${num(y * H)}" width="${num(pw)}" height="${num(h * H)}" fill="${BACKING}" fill-opacity="${b.opacity}"/>`);
+  out.push(`<rect x="${num(px)}" y="${num(y * H)}" width="${num(pw)}" height="${num(h * H)}" fill="${backing}" fill-opacity="${b.opacity}"/>`);
   return out;
 }
 
@@ -370,10 +437,11 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
     );
   });
   const composing = input.text_mode === 'compose';
+  const paint = paintOf(input);
   const missing = (name: string): void => {
     if (!gaps.includes(name)) gaps.push(name);
   };
-  if (composing) for (const [name, b] of Object.entries(zones.backings)) parts.push(...backingSvg(name, b, W, H));
+  if (composing) for (const [name, b] of Object.entries(zones.backings)) parts.push(...backingSvg(name, b, W, H, paint.backing));
   for (const zone of zones.zones) {
     if (zone.kind === 'logo') {
       if (input.logo === undefined) {
@@ -381,8 +449,11 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
         continue;
       }
       // The logo keeps its pixels and its alpha: contained in its box and
-      // centred there — no frame, border or box around it.
-      const [x, y, w, h] = zone.box;
+      // centred there — no frame, border or box around it. When the template
+      // allows corners, the logo takes the picture's lowest-detail corner
+      // (IM-18: code overlays the logo; the corner follows the composition).
+      const box = logoBox(zone.box, zones.logo_corners, input);
+      const [x, y, w, h] = box;
       parts.push(
         `<image href="data:${input.logo.mime_type};base64,${input.logo.data.toString('base64')}" x="${Math.round(x * W)}" y="${Math.round(y * H)}" width="${Math.round(w * W)}" height="${Math.round(h * H)}" preserveAspectRatio="xMidYMid meet"/>`,
       );
@@ -409,7 +480,7 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
       if (chip && placed.lines.length > 0) {
         const chipW = Math.min(boxW, Math.max(...placed.lines.map((l) => textWidth(l, placed.size))) + 2 * padX);
         parts.push(
-          `<rect x="${num(x * W)}" y="${num(y * H)}" width="${num(chipW)}" height="${num(placed.lines.length * lineH + padY)}" rx="${num(placed.size * CTA_RADIUS)}" fill="${CTA_FILL}"/>`,
+          `<rect x="${num(x * W)}" y="${num(y * H)}" width="${num(chipW)}" height="${num(placed.lines.length * lineH + padY)}" rx="${num(placed.size * CTA_RADIUS)}" fill="${paint.accent}"/>`,
         );
       }
       placed.lines.forEach((line, i) => {
@@ -417,13 +488,68 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
         // ascent) is centred in it.
         const base = y * H + padY / 2 + i * lineH + (lineH - placed.size) / 2 + placed.size * 0.88;
         parts.push(
-          `<text x="${num(x * W + padX)}" y="${num(base)}" font-family="Noto Sans TC" font-weight="${chip ? 700 : zone.weight}" font-size="${placed.size}" fill="${chip ? BACKING : TEXT_FILL}">${esc(line)}</text>`,
+          `<text x="${num(x * W + padX)}" y="${num(base)}" font-family="Noto Sans TC" font-weight="${chip ? 700 : zone.weight}" font-size="${placed.size}" fill="${chip ? paint.chipText : paint.text}">${esc(line)}</text>`,
         );
       });
     }
   }
   parts.push('</svg>');
   return { svg: parts.join(''), gaps, flags };
+}
+
+// A corner's logo box: the zone's box mirrored to that corner, same size.
+const cornerBox = (box: Box, corner: LogoCorner): Box => [
+  corner.endsWith('left') ? box[0] : 1 - box[0] - box[2],
+  corner.startsWith('top') ? box[1] : 1 - box[1] - box[3],
+  box[2],
+  box[3],
+];
+
+// Edge energy in one canvas-fraction region of a raster: the sum of absolute
+// luminance deltas — the picture's detail level at the logo's place.
+function edgeEnergy(raster: Raster, region: Box): number {
+  const [rx, ry, rw, rh] = region;
+  const x0 = Math.max(0, Math.floor(rx * raster.width));
+  const y0 = Math.max(0, Math.floor(ry * raster.height));
+  const x1 = Math.min(raster.width - 1, Math.ceil((rx + rw) * raster.width));
+  const y1 = Math.min(raster.height - 1, Math.ceil((ry + rh) * raster.height));
+  const lum = (x: number, y: number): number => {
+    const i = (y * raster.width + x) * 4;
+    return (raster.pixels[i] ?? 0) * 0.299 + (raster.pixels[i + 1] ?? 0) * 0.587 + (raster.pixels[i + 2] ?? 0) * 0.114;
+  };
+  let energy = 0;
+  for (let y = y0; y < y1; y += 1) {
+    for (let x = x0; x < x1; x += 1) energy += Math.abs(lum(x + 1, y) - lum(x, y)) + Math.abs(lum(x, y + 1) - lum(x, y));
+  }
+  return energy;
+}
+
+// The corner of the picture with the least detail — the logo's place. The
+// raster is the picture as the canvas shows it (cover-cropped), rendered at
+// a quarter of the canvas for speed; absent corners the zone's box stands.
+function logoBox(box: Box, corners: readonly LogoCorner[] | undefined, input: ComposeInput): Box {
+  if (corners === undefined || corners.length <= 1) return corners?.length === 1 ? cornerBox(box, corners[0] ?? 'top-left') : box;
+  try {
+    const { width: W, height: H } = input.format.canvas;
+    const svg =
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">` +
+      `<image href="data:${input.picture.mime_type};base64,${input.picture.data.toString('base64')}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/>` +
+      '</svg>';
+    const rendered = new Resvg(svg, { fitTo: { mode: 'width', value: Math.max(100, Math.round(W / 4)) } }).render();
+    const raster: Raster = { width: rendered.width, height: rendered.height, pixels: rendered.pixels };
+    let best = corners[0] ?? 'top-left';
+    let bestEnergy = Infinity;
+    for (const corner of corners) {
+      const energy = edgeEnergy(raster, cornerBox(box, corner));
+      if (energy < bestEnergy) {
+        bestEnergy = energy;
+        best = corner;
+      }
+    }
+    return cornerBox(box, best);
+  } catch {
+    return box;
+  }
 }
 
 // Renders the layout to PNG. Any failure is the fixed compose_failed code —

@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { renderPoster } from './compose.js';
+import { imageDims, renderPoster } from './compose.js';
 import type {
   CheckFinding,
   ImageAsset,
   ImageJobRequest,
   ImageMime,
+  ImageSuggestion,
   PictureCheck,
   PictureVersionRecord,
+  QualityRow,
   Provider,
   Stage,
 } from './contract.js';
@@ -15,7 +17,8 @@ import { DEFAULT_FORMAT_ID, FORMATS, type PosterFormat } from './formats.js';
 import { resolveJobLayout, type Template } from './templates.js';
 import { splitChanges, tooManyChanges } from './changes.js';
 import { isComplexScene, referenceLimit, type ImageModel, type Picture } from './imagemodels.js';
-import { PICTURE_GUIDE } from './pictureguide.js';
+import { imageSuggestions } from './changemenu.js';
+import { askedAspect, PICTURE_GUIDE } from './pictureguide.js';
 import { logLine, type PosterLogSink } from './log.js';
 import { buildImagePrompt, PICTURE_PROMPT_VERSION } from './imageprompt.js';
 import {
@@ -50,8 +53,12 @@ export interface ImageJobResult {
   // the previous version's record.
   picture_prompt_version?: PictureVersionRecord;
   // The post-generation check (#159): absent when no photo is paired with a
-  // contents description. The page shows a remaining mismatch, never blocks.
+  // contents description and no quality row ran. The page shows a remaining
+  // mismatch, never blocks.
   check?: PictureCheck;
+  // The three numbered picture changes the menu offers (IM-17), beside the
+  // free-text comment.
+  suggestions?: ImageSuggestion[];
   width: number;
   height: number;
   // Template variables with no data (their zones stay reserved and empty).
@@ -114,6 +121,64 @@ interface CheckJob {
   targets: CheckTarget[];
   picture: Picture;
   apiKey: string;
+}
+
+// The named tiers the judge answers its hierarchy question with (IM-12,
+// IM-21): the first product that carries tenant hierarchy data.
+function hierarchyOf(request: ImageJobRequest): { hero: string; secondary: string[] } | undefined {
+  for (const product of request.brand_profile?.products ?? []) {
+    if (product.hierarchy?.hero !== undefined) {
+      return { hero: product.hierarchy.hero, secondary: product.hierarchy.secondary ?? [] };
+    }
+  }
+  return undefined;
+}
+
+// The per-run quality rows (IM-06, IM-21): product fidelity from the paired
+// check, the delivered-vs-asked ratio, the logo, the drawn text against the
+// approved lines and the parent binding — each PASS, FAIL, NEEDS_REVIEW or
+// NOT_RUN.
+function qualityRows(input: {
+  provider: Provider;
+  aspect: [number, number];
+  asked: [number, number];
+  dims: { width: number; height: number };
+  roles: readonly PhotoRole[];
+  check: PictureCheck | undefined;
+  hasLogo: boolean;
+  textMode: 'compose' | 'model';
+  boundPrevious: boolean;
+}): QualityRow[] {
+  const rows: QualityRow[] = [];
+  const productRefs = input.roles.some((r) => r.role !== 'style');
+  const checked = input.check !== undefined && input.check.status !== 'unchecked';
+  if (!productRefs) rows.push({ id: 'PRODUCT_FIDELITY', state: 'NEEDS_REVIEW' });
+  else if (checked) rows.push({ id: 'PRODUCT_FIDELITY', state: input.check?.status === 'clean' ? 'PASS' : 'FAIL' });
+  else rows.push({ id: 'PRODUCT_FIDELITY', state: 'NOT_RUN' });
+  rows.push({ id: 'MANDATORY_BRAND_ELEMENTS', state: input.hasLogo ? 'PASS' : 'NEEDS_REVIEW' });
+  // The drawn type against the approved lines: compose sets it by code; in
+  // model mode the judge's poster-text finding is the evidence.
+  if (input.textMode === 'compose') {
+    rows.push({ id: 'TEXT_FIDELITY', state: 'PASS' });
+    rows.push({ id: 'LANGUAGE_COMPLIANCE', state: 'PASS' });
+  } else if (checked) {
+    rows.push({ id: 'TEXT_FIDELITY', state: input.check?.status === 'clean' ? 'PASS' : 'FAIL' });
+    rows.push({ id: 'LANGUAGE_COMPLIANCE', state: input.check?.status === 'clean' ? 'PASS' : 'FAIL' });
+  } else {
+    rows.push({ id: 'TEXT_FIDELITY', state: 'NOT_RUN' });
+    rows.push({ id: 'LANGUAGE_COMPLIANCE', state: 'NOT_RUN' });
+  }
+  if (checked) {
+    const marked = (input.check?.findings ?? []).some((f) => f.extra.some((e) => e.toLowerCase().startsWith('visible text or mark')));
+    rows.push({ id: 'FORBIDDEN_ELEMENTS', state: marked ? 'FAIL' : 'PASS' });
+  } else rows.push({ id: 'FORBIDDEN_ELEMENTS', state: 'NOT_RUN' });
+  // The delivered ratio against what the provider was asked to draw (not the
+  // requested aspect — xAI answers 4:5 with 3:4, then code crops).
+  const [aw, ah] = input.asked;
+  const ok = Math.abs(input.dims.width / input.dims.height - aw / ah) <= 0.02;
+  rows.push({ id: 'FORMAT_COMPLIANCE', state: ok ? 'PASS' : 'FAIL' });
+  rows.push({ id: 'PARENT_IMAGE_BINDING', state: input.boundPrevious ? 'PASS' : 'NOT_RUN' });
+  return rows;
 }
 
 export class ImageJobStore {
@@ -191,6 +256,7 @@ export class ImageJobStore {
       let generated: Picture;
       let promptVersion: PictureVersionRecord | undefined;
       let check: PictureCheck | undefined;
+      let roles: PhotoRole[] = [];
       if (request.previous !== undefined && recompose) {
         // Text/layout revision: recompose on the stored picture bytes. Zero
         // model calls — there is no picture node.
@@ -205,7 +271,7 @@ export class ImageJobStore {
         // the photos that are sent, in the same order.
         const slots = referenceLimit(request.provider) - (sourcePrevious ? 1 : 0);
         const refs = decodeRefs(request).slice(0, slots);
-        const roles = photoRoles(request).slice(0, slots);
+        roles = photoRoles(request).slice(0, slots);
         const complex = isComplexScene(
           refs.length + (sourcePrevious ? 1 : 0),
           roles.reduce((n, r) => n + (r.contents?.length ?? 0), 0),
@@ -269,6 +335,19 @@ export class ImageJobStore {
           generated = outcome.picture;
           check = outcome.check;
         }
+        // The per-run quality rows ride on the check record (IM-06, IM-21).
+        const quality = qualityRows({
+          provider: request.provider,
+          aspect: [0, 0],
+          asked: askedAspect(request.provider, format.picture.aspect),
+          dims: imageDims(generated.data),
+          roles,
+          check,
+          hasLogo: request.logo !== undefined,
+          textMode,
+          boundPrevious: request.previous !== undefined && sourcePrevious,
+        });
+        check = { status: 'unchecked', corrected: false, findings: [], ...check, quality };
       }
       // compose: code places the logo and (in compose mode) the text.
       const compose = node('compose');
@@ -282,6 +361,7 @@ export class ImageJobStore {
           text_mode: textMode,
           format,
           template,
+          colours: request.brand_profile?.colours,
           // Regions the member asked to keep pixel-identical come back from the
           // picture before this revision, never from the model's redraw.
           ...(sourcePrevious && request.previous !== undefined && request.fixed_regions !== undefined && !recompose
@@ -313,6 +393,7 @@ export class ImageJobStore {
         height: poster.height,
         gaps: [...new Set([...gaps, ...poster.gaps])],
         ...(poster.flags.length === 0 ? {} : { flags: poster.flags }),
+        suggestions: imageSuggestions(template, format.id, request, roles),
       };
       record.status = 'done';
       logLine(this.deps.logSink, 'job_done', { job_id: id, provider: request.provider });
@@ -340,7 +421,7 @@ export class ImageJobStore {
       if (vision === undefined) throw new PosterError('internal_error');
       const text = await vision({
         system: JUDGE_SYSTEM,
-        prompt: buildJudgePrompt(input.targets, input.textMode, input.refs.length),
+        prompt: buildJudgePrompt(input.targets, input.textMode, input.refs.length, hierarchyOf(input.request)),
         // The reference photos follow the generated picture, so the judge can
         // tell a label the product already carries from one the model added.
         images: [picture, ...input.refs],

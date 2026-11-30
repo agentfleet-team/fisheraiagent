@@ -2,7 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { FORMATS, SLUG } from './formats.js';
+import { FORMATS, SLUG, type PosterFormat } from './formats.js';
+import { COMPOSITION_IDS } from './expertguide.js';
 
 // Poster templates are versioned data (#136, intent rules 36-40). One JSON
 // file per template in templates/ is shared by every tenant; both engines
@@ -65,13 +66,22 @@ const backingSchema = z
   .strict();
 export type Backing = z.infer<typeof backingSchema>;
 
+const cornerId = z.enum(['top-left', 'top-right', 'bottom-left', 'bottom-right']);
+
 const formatZonesSchema = z
   .object({
     zones: z.array(zoneSchema).min(1).max(24),
     backings: z.record(z.string().regex(SLUG).max(40), backingSchema).default({}),
+    // Corners the logo may take (#183, IM-18): compose picks the lowest-detail
+    // one among the allowed corners; absent, the logo zone's box is used.
+    logo_corners: z.array(cornerId).min(1).max(4).optional(),
   })
   .strict();
 export type FormatZones = z.infer<typeof formatZonesSchema>;
+export type LogoCorner = z.infer<typeof cornerId>;
+
+// A composition preset id from the expert guide's list (section 2.20).
+const compositionId = z.string().min(1).max(40).refine((v) => COMPOSITION_IDS.includes(v), 'unknown composition preset');
 
 const variableSchema = z
   .object({
@@ -97,9 +107,45 @@ const pictureSchema = z
     empty_area: z.object({ position: z.enum(['upper', 'lower']), share: z.number().gt(0).lt(1) }).strict(),
     light: z.string().min(1).max(300).optional(),
     text_in_picture: z.literal(false),
+    // The default composition preset (guides/expert/section-2-20.md, IM-03);
+    // the change menu offers another.
+    composition: compositionId.optional(),
+    // Which member colour leads this poster (IM-13: one brand colour
+    // dominant per poster, chosen per poster).
+    dominant: z.enum(['brand.primary', 'brand.secondary', 'brand.third']).optional(),
+    // Per-format overrides: a story layout places the subject lower and the
+    // type in the placement's safe strip, for instance.
+    per_format: z
+      .record(
+        z.string().regex(SLUG).max(40),
+        z
+          .object({
+            frame_share: z.number().gt(0).lte(1).optional(),
+            position: z.enum(['upper', 'lower']).optional(),
+            empty_area: z.object({ position: z.enum(['upper', 'lower']), share: z.number().gt(0).lt(1) }).strict().optional(),
+            light: z.string().min(1).max(300).optional(),
+            composition: compositionId.optional(),
+          })
+          .strict(),
+      )
+      .optional(),
   })
   .strict();
 export type TemplatePicture = z.infer<typeof pictureSchema>;
+
+// The picture spec for one format: the format's overrides win.
+export function pictureFor(t: Template, formatId: string): TemplatePicture {
+  const over = t.picture.per_format?.[formatId];
+  if (over === undefined) return t.picture;
+  return {
+    ...t.picture,
+    ...(over.frame_share === undefined ? {} : { frame_share: over.frame_share }),
+    ...(over.position === undefined ? {} : { position: over.position }),
+    ...(over.empty_area === undefined ? {} : { empty_area: over.empty_area }),
+    ...(over.light === undefined ? {} : { light: over.light }),
+    ...(over.composition === undefined ? {} : { composition: over.composition }),
+  };
+}
 
 const localName = z.object({ 'zh-TW': z.string().min(1).max(60), en: z.string().min(1).max(80) }).strict();
 
@@ -136,11 +182,20 @@ const inside = (inner: Box, outer: Box): boolean =>
   inner[0] + inner[2] <= outer[0] + outer[2] + EPS &&
   inner[1] + inner[3] <= outer[1] + outer[3] + EPS;
 
-// The region of the frame the template leaves empty for type.
-const emptyRegion = (t: Template): Box =>
-  t.picture.empty_area.position === 'upper'
-    ? [0, 0, 1, t.picture.empty_area.share]
-    : [0, 1 - t.picture.empty_area.share, 1, t.picture.empty_area.share];
+// The region of the frame the template leaves empty for type in a format.
+const emptyRegion = (t: Template, formatId: string): Box => {
+  const pic = pictureFor(t, formatId);
+  return pic.empty_area.position === 'upper'
+    ? [0, 0, 1, pic.empty_area.share]
+    : [0, 1 - pic.empty_area.share, 1, pic.empty_area.share];
+};
+
+// The placement's safe area as a canvas box (IM-11): fractions marked
+// "roughly" — Meta's own word — never a pixel box.
+export const safeAreaBox = (f: PosterFormat | undefined): Box | undefined =>
+  f?.safe_area === undefined
+    ? undefined
+    : [f.safe_area.side, f.safe_area.top, 1 - 2 * f.safe_area.side, 1 - f.safe_area.top - f.safe_area.bottom];
 
 // The rectangle a backing paints: its box plus the fade beyond the edge that
 // does not touch the canvas edge.
@@ -167,12 +222,21 @@ function check(t: Template): void {
   if (new Set(listed).size !== listed.length) fail('a field is listed twice in required_fields and optional_fields');
   for (const f of listed) if (!names.has(f)) fail(`field "${f}" is not a declared variable`);
   for (const n of names) if (!listed.includes(n)) fail(`variable "${n}" is neither required nor optional`);
+  for (const formatId of Object.keys(t.picture.per_format ?? {})) {
+    const over = t.picture.per_format?.[formatId];
+    if (FORMATS[formatId] === undefined) fail(`picture.per_format names unknown format "${formatId}"`);
+    const pos = over?.position ?? t.picture.position;
+    const emp = over?.empty_area?.position ?? t.picture.empty_area.position;
+    if (pos === emp) fail(`picture.position and picture.empty_area.position must differ in format "${formatId}"`);
+  }
   if (t.picture.position === t.picture.empty_area.position) fail('picture.position and picture.empty_area.position must differ');
   if (t.status === 'active' && Object.keys(t.formats).length === 0) fail('an active template needs at least one format');
-  const empty = emptyRegion(t);
   for (const [formatId, fz] of Object.entries(t.formats)) {
     const at = (msg: string): never => fail(`format "${formatId}": ${msg}`);
     if (FORMATS[formatId] === undefined) at('unknown format');
+    const empty = emptyRegion(t, formatId);
+    const safe = safeAreaBox(FORMATS[formatId]);
+    const pic = pictureFor(t, formatId);
     const ids = new Set<string>();
     for (const z of fz.zones) {
       if (ids.has(z.id)) at(`zone "${z.id}" is declared twice`);
@@ -182,7 +246,7 @@ function check(t: Template): void {
     const picture = pictures[0];
     if (pictures.length !== 1 || picture === undefined) return at('needs exactly one picture zone (the product area)');
     if (overlaps(picture.box, empty)) at('the picture box overlaps the empty area');
-    if (t.picture.frame_share > picture.box[3] + EPS) at('picture.frame_share is taller than the picture box');
+    if (pic.frame_share > picture.box[3] + EPS) at('picture.frame_share is taller than the picture box');
     const canvas = FORMATS[formatId]?.canvas;
     for (const [name, b] of Object.entries(fz.backings)) {
       if (b.feather > 0 && !(Math.abs(b.box[1] + b.box[3] - 1) < EPS || b.box[1] < EPS)) at(`backing "${name}" has a feather but touches neither the top nor the bottom edge`);
@@ -196,6 +260,7 @@ function check(t: Template): void {
         if (z.min_pt > z.size_pt) at(`zone "${z.id}" min_pt is above size_pt`);
         if (overlaps(z.box, picture.box)) at(`text zone "${z.id}" overlaps the picture box`);
         if (!inside(z.box, empty)) at(`text zone "${z.id}" is outside the empty area`);
+        if (safe !== undefined && !inside(z.box, safe)) at(`text zone "${z.id}" reaches into the placement's unsafe area`);
         if (z.backing === null) {
           // Text on the bare picture is allowed only if nothing declares a backing at all.
           if (Object.keys(fz.backings).length > 0) at(`text zone "${z.id}" names no backing`);

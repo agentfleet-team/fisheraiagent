@@ -70,6 +70,16 @@ export const brandProductSchema = z
     name: z.string().trim().min(1).max(MAX_NAME_CHARS),
     // What is in or on the product, one line each.
     contents: z.array(z.string().trim().min(1).max(MAX_CONTENT_CHARS)).max(MAX_PRODUCT_CONTENTS),
+    // The three-tier visual hierarchy for this product (IM-12): the hero is
+    // the front-most item; the values are tenant data in the member's words.
+    hierarchy: z
+      .object({
+        hero: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
+        secondary: z.array(z.string().trim().min(1).max(MAX_NAME_CHARS)).max(8).optional(),
+        accent: z.array(z.string().trim().min(1).max(MAX_NAME_CHARS)).max(8).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type BrandProduct = z.infer<typeof brandProductSchema>;
@@ -95,6 +105,10 @@ export const brandPhotoSchema = assetSchema
     product: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
     // What the photo shows, in the member's words (#160).
     description: z.string().trim().min(1).max(MAX_PHOTO_DESCRIPTION_CHARS).optional(),
+    // The reference role (IM-05): 'product' governs shape, colour and
+    // arrangement; 'style' may influence lighting, framing, texture and mood
+    // but never product identity. Default 'product'.
+    role: z.enum(['product', 'style']).optional(),
   })
   .strict();
 export type BrandPhoto = z.infer<typeof brandPhotoSchema>;
@@ -290,15 +304,47 @@ export const checkFindingSchema = z
   .strict();
 export type CheckFinding = z.infer<typeof checkFindingSchema>;
 
+// The per-run quality rows of the picture check (IM-06, IM-21): each row is
+// a named profile with a state — PASS, FAIL, NEEDS_REVIEW (no trustworthy
+// product reference, for instance) or NOT_RUN (the row does not apply).
+const qualityCheckIdSchema = z.enum([
+  'PRODUCT_FIDELITY',
+  'MANDATORY_BRAND_ELEMENTS',
+  'TEXT_FIDELITY',
+  'LANGUAGE_COMPLIANCE',
+  'FORBIDDEN_ELEMENTS',
+  'FORMAT_COMPLIANCE',
+  'PARENT_IMAGE_BINDING',
+]);
+export const QUALITY_CHECK_IDS = qualityCheckIdSchema.options;
+const qualityStateSchema = z.enum(['PASS', 'FAIL', 'NEEDS_REVIEW', 'NOT_RUN']);
+export const QUALITY_STATES = qualityStateSchema.options;
+export const qualityRowSchema = z
+  .object({ id: qualityCheckIdSchema, state: qualityStateSchema })
+  .strict();
+export type QualityRow = z.infer<typeof qualityRowSchema>;
+
 export const pictureCheckSchema = z
   .object({
     status: z.enum(['clean', 'mismatch', 'unchecked']),
     // True when the picture is the one self-correction's output.
     corrected: z.boolean(),
     findings: z.array(checkFindingSchema).max(MAX_PRODUCTS),
+    quality: z.array(qualityRowSchema).max(QUALITY_CHECK_IDS.length).optional(),
   })
   .strict();
 export type PictureCheck = z.infer<typeof pictureCheckSchema>;
+
+// One of the three numbered picture changes the menu offers after a poster
+// is delivered (IM-17): each is a single variable; the member's free-text
+// comment sits beside them.
+export const imageSuggestionSchema = z
+  .object({
+    id: z.enum(['composition', 'light', 'mood']),
+    comment: z.string().min(1).max(400),
+  })
+  .strict();
+export type ImageSuggestion = z.infer<typeof imageSuggestionSchema>;
 
 const hashSchema = z.string().regex(/^[0-9a-f]{64}$/, 'a sha256 hex of the approved copy');
 
@@ -334,6 +380,9 @@ export const imageVersionSchema = z
     // The post-generation check recorded on this version (#159). Absent
     // when the picture was not checked; a recompose echoes it back.
     check: pictureCheckSchema.optional(),
+    // The change-menu suggestions the delivery carried (IM-17). Recorded so
+    // the page can echo the version round-trip untouched.
+    suggestions: z.array(imageSuggestionSchema).max(3).optional(),
   })
   .strict();
 export type ImageVersion = z.infer<typeof imageVersionSchema>;

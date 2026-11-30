@@ -67,7 +67,7 @@ test('revise contract: comment needs previous; previous needs its fields', () =>
 // --- formats are data -----------------------------------------------------
 
 test('formats: every entry in the data file renders its own canvas size', () => {
-  assert.deepEqual(Object.keys(FORMATS).sort(), ['ig-4x5', 'square-1x1', 'story-9x16']);
+  assert.deepEqual(Object.keys(FORMATS).sort(), ['gbp-square', 'ig-4x5', 'line-landscape', 'square-1x1', 'story-9x16']);
   for (const id of FORMAT_IDS) {
     const poster = renderPoster({
       picture: { data: TEST_PICTURE, mime_type: 'image/png' },
@@ -490,7 +490,7 @@ test('config: lists the active templates for the picker with purposes and a zone
     for (const required of ['full-bleed-bottom-band', 'hero-top-band']) assert.ok(body.templates.some((t: any) => t.id === required), required);
     const t = body.templates.find((x: any) => x.id === 'hero-top-band');
     assert.equal(t.purpose, 'conversion');
-    assert.deepEqual(t.formats.sort(), ['ig-4x5', 'square-1x1', 'story-9x16']);
+    assert.deepEqual(t.formats.sort(), ['gbp-square', 'ig-4x5', 'line-landscape', 'square-1x1', 'story-9x16']);
     assert.ok(t.thumb.zones.some((z: any) => z.kind === 'picture'));
     assert.equal(body.templates.find((x: any) => x.default_for_purpose).id, 'full-bleed-bottom-band');
   } finally {

@@ -15,6 +15,9 @@ export interface PhotoRole {
   contents?: string[];
   // What the photo shows, in the member's words (material, packaging, setting).
   description?: string;
+  // 'style' marks the photo as a style reference (IM-05): it may influence
+  // lighting, framing, texture and mood, never product identity.
+  role?: 'product' | 'style';
 }
 
 export interface CheckTarget {
@@ -33,6 +36,8 @@ export function photoRoles(request: ImageJobRequest): PhotoRole[] {
   return (request.photos ?? []).map((photo) => {
     const name = 'product' in photo && typeof photo.product === 'string' ? photo.product : undefined;
     const description = 'description' in photo && typeof photo.description === 'string' ? { description: photo.description } : {};
+    const style = 'role' in photo && photo.role === 'style';
+    if (style) return { role: 'style', ...description };
     if (name === undefined) return description;
     const product = products.find((p) => same(p.name, name));
     if (product === undefined || product.contents.length === 0) return description;
@@ -69,12 +74,21 @@ export const MARK_PREFIX = 'visible text or mark';
 export const JUDGE_SYSTEM =
   'You compare one picture with written contents descriptions and report differences. You answer with one JSON object and nothing else.';
 
+// The hierarchy finding's prefix (IM-21): the judge reports a supporting
+// item that blocks or out-sizes the hero as an "extra" entry on the hero's
+// product, phrased like the mark prefix.
+export const HERO_PREFIX = 'hero blocked';
+
 // `productLabels`: the job sent product photos, so the lettering a product's
 // own label already carries is allowed (the picture prompt says the same).
+// `hierarchy`: the product's named tiers (IM-12); the judge answers the
+// question that worked: is the hero the front-most item, with the secondary
+// behind it or to the side.
 export function buildJudgePrompt(
   targets: readonly CheckTarget[],
   textMode: 'compose' | 'model' = 'compose',
   referenceCount = 0,
+  hierarchy?: { hero: string; secondary: string[] },
 ): string {
   const productLabels = referenceCount > 0;
   const typed = textMode === 'model' && targets.some((t) => t.product === POSTER_TEXT);
@@ -82,6 +96,11 @@ export function buildJudgePrompt(
     `Look at the first attached picture${productLabels ? `; the ${referenceCount} attached image${referenceCount === 1 ? '' : 's'} after it ${referenceCount === 1 ? 'is a reference photo' : 'are reference photos'} of the real product, not part of the picture to judge` : ''}. For each product below, the contents description lists exactly what the product holds or shows.`,
     'Report, per product: "missing" (listed items that are not visible), "extra" (visible items that are on or in the product but are not listed), "count_issues" (an item shown with a different number than listed).',
     'Judge only the listed products. Ignore the background, the surface and props that are not part of a product. Use empty lists when nothing differs. Each entry is a short plain phrase.',
+    ...(hierarchy === undefined
+      ? []
+      : [
+          `Judge the visual hierarchy too: is ${hierarchy.hero} the front-most item, with ${hierarchy.secondary.join(' and ') || 'the supporting items'} behind it or to the side? A supporting item that covers or out-sizes ${hierarchy.hero} goes in "extra" on its product, written "${HERO_PREFIX}: <what>".`,
+        ]),
     `Also report any visible letters, numbers, stamps, embossing, labels, logos or brand marks on any object in the picture, including food and packaging. Add each as an "extra" entry of the product it is on, or of the first product when it is on no listed product, written "${MARK_PREFIX}: <what and where>". This rule overrides the limit above: it covers every object, the background and props too.${productLabels ? ' The one exception is lettering a product carries on its own label or packaging in the reference photos: when the picture shows that label unchanged, it is not a mark. A label that differs from the reference photo, or any stamp, embossing or added lettering on that product, is a mark and goes in "extra".' : ''}${typed ? ` The one exception is the type of the product named "${POSTER_TEXT}": those lines are meant to be in the picture.` : ''}`,
     ...(typed
       ? [

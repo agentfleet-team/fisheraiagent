@@ -175,6 +175,13 @@ components:
       properties:
         mime_type: { type: string, enum: [image/png, image/jpeg, image/webp] }
         data: { type: string, format: byte, description: 'Base64 of the image bytes. The decoded bytes must match mime_type by magic number. Decoded caps: 1 MB for the logo, 4 MB per photo, at most 6 photos.' }
+    ImageSuggestion:
+      type: object
+      additionalProperties: false
+      required: [id, comment]
+      properties:
+        id: { type: string, enum: [composition, light, mood] }
+        comment: { type: string, minLength: 1, maxLength: 400, description: 'The revision comment that applies this one-variable change.' }
     ImageVersion:
       type: object
       additionalProperties: false
@@ -196,6 +203,7 @@ components:
         parent: { type: integer, nullable: true, description: 'The 1-based index of the version it was based on; null on the first.' }
         picture_prompt_version: { $ref: '#/components/schemas/PicturePromptVersion' }
         check: { $ref: '#/components/schemas/PictureCheck' }
+        suggestions: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/ImageSuggestion' }, description: 'The change-menu suggestions the delivery carried.' }
     ImageJobRequest:
       type: object
       additionalProperties: false
@@ -230,6 +238,7 @@ components:
         height: { type: integer }
         gaps: { type: array, items: { type: string }, description: 'Inputs the job ran without: logo, photos, or a template variable with no data. Its zone stays reserved and empty.' }
         flags: { type: array, items: { type: string }, description: 'Copy that did not fit its zone as written: too_long:<zone>, cut:<zone>, too_many:<zone>. Absent when nothing was flagged.' }
+        suggestions: { type: array, maxItems: 3, items: { $ref: '#/components/schemas/ImageSuggestion' }, description: 'The three numbered picture changes the menu offers beside the free-text comment — each one variable (composition preset, light, mood). Logo, QR and approved text are never offered.' }
         template: { type: string }
         template_version: { type: integer, minimum: 1 }
     PictureCheck:
@@ -257,6 +266,17 @@ components:
               missing: { type: array, items: { type: string } }
               extra: { type: array, items: { type: string } }
               count_issues: { type: array, items: { type: string } }
+        quality:
+          type: array
+          maxItems: 7
+          description: 'The per-run quality rows (IM-06, IM-21): product fidelity, mandatory brand elements, text fidelity, language compliance, forbidden elements, the delivered-vs-asked format ratio, and the parent-image binding.'
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, state]
+            properties:
+              id: { type: string, enum: [PRODUCT_FIDELITY, MANDATORY_BRAND_ELEMENTS, TEXT_FIDELITY, LANGUAGE_COMPLIANCE, FORBIDDEN_ELEMENTS, FORMAT_COMPLIANCE, PARENT_IMAGE_BINDING] }
+              state: { type: string, enum: [PASS, FAIL, NEEDS_REVIEW, NOT_RUN] }
     PicturePromptVersion:
       type: object
       additionalProperties: false
@@ -299,6 +319,14 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
         contents: { type: array, maxItems: 20, items: { type: string, minLength: 1, maxLength: 200 }, description: 'What is in or on the product, one line each.' }
+        hierarchy:
+          type: object
+          additionalProperties: false
+          description: 'The three-tier visual hierarchy in the member’s words: the hero is the front-most item, secondary supports it, accents are small touches.'
+          properties:
+            hero: { type: string, minLength: 1, maxLength: 120 }
+            secondary: { type: array, maxItems: 8, items: { type: string, minLength: 1, maxLength: 120 } }
+            accent: { type: array, maxItems: 8, items: { type: string, minLength: 1, maxLength: 120 } }
     AudienceSegment:
       type: object
       additionalProperties: false
@@ -316,6 +344,7 @@ components:
         data: { type: string, format: byte, description: 'Base64 of the image bytes.' }
         product: { type: string, minLength: 1, maxLength: 120, description: 'Which product this photo shows — a products[] name.' }
         description: { type: string, minLength: 1, maxLength: 300, description: 'What the photo shows, in the member’s words.' }
+        role: { type: string, enum: [product, style], description: 'The reference role: a product photo governs identity; a style reference may influence lighting, framing, texture and mood but never product identity. Default product.' }
     CopyRequest:
       type: object
       additionalProperties: false

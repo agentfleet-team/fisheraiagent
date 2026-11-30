@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import type { Provider } from './contract.js';
+import type { PosterAspect } from './formats.js';
 
 // The picture guide is versioned shared data (agentfleet-team/fisheraiagent#182):
 // the realism and edit rules, the reference and text rules, and each image
@@ -13,8 +15,9 @@ const text = z.string().min(1).max(600);
 // A placeholder left in a prompt gets drawn (curly or square brackets).
 const PLACEHOLDER = /\{[^}]*\}|\[[^\]]*\]/;
 const prose = text.refine((s) => !PLACEHOLDER.test(s), { message: 'placeholder left in guide text' });
-const aspectKeys = z.enum(['4:5', '9:16', '1:1']);
-const byAspect = <T extends z.ZodTypeAny>(value: T) => z.object({ '4:5': value, '9:16': value, '1:1': value }).strict();
+const aspectKeys = z.enum(['4:5', '9:16', '1:1', '3:2']);
+const byAspect = <T extends z.ZodTypeAny>(value: T) =>
+  z.object({ '4:5': value, '9:16': value, '1:1': value, '3:2': value }).strict();
 const ratio = (size: string): number => {
   const [w, h] = size.split('x').map(Number);
   return (w ?? 0) / (h ?? 1);
@@ -179,3 +182,13 @@ export function loadPictureGuide(file: string = GUIDE_FILE): PictureGuide {
 }
 
 export const PICTURE_GUIDE: Readonly<PictureGuide> = loadPictureGuide();
+
+// The aspect a provider is actually asked to draw, as [width, height]
+// (IM-21: the delivered picture's ratio is compared with what was asked —
+// xAI's nearest 3:4 for a 4:5 request, not the requested 4:5).
+export function askedAspect(provider: Provider, aspect: PosterAspect): [number, number] {
+  const p = PICTURE_GUIDE.providers[provider];
+  const raw = 'sizes' in p ? p.sizes[aspect] : p.aspect_ratio[aspect];
+  const [a = 1, b = 1] = raw.split(/[x:]/).map(Number);
+  return [a, b];
+}

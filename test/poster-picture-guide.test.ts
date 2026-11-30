@@ -637,7 +637,25 @@ test('model mode checks the picture text against the approved copy and corrects 
   assert.ok(retry.prompt.includes(`headline "${TEST_DRAFT.headline}"`), retry.prompt);
   assert.ok(retry.prompt.includes('every approved line of type in this prompt must appear exactly as written there'), retry.prompt);
   assert.ok(!retry.prompt.includes('it must read exactly'), 'the correction repeats no normalized copy');
-  assert.deepEqual(job.result.check, { status: 'clean', corrected: true, findings: [] });
+  // The per-run quality rows (IM-06/IM-21): the corrected picture passes the
+  // paired-product and poster-text rows; the 2:3 fixture fails the asked 4:5.
+  assert.deepEqual(
+    job.result.check,
+    {
+      status: 'clean',
+      corrected: true,
+      findings: [],
+      quality: [
+        { id: 'PRODUCT_FIDELITY', state: 'PASS' },
+        { id: 'MANDATORY_BRAND_ELEMENTS', state: 'NEEDS_REVIEW' },
+        { id: 'TEXT_FIDELITY', state: 'PASS' },
+        { id: 'LANGUAGE_COMPLIANCE', state: 'PASS' },
+        { id: 'FORBIDDEN_ELEMENTS', state: 'PASS' },
+        { id: 'FORMAT_COMPLIANCE', state: 'FAIL' },
+        { id: 'PARENT_IMAGE_BINDING', state: 'NOT_RUN' },
+      ],
+    },
+  );
   // Compose mode makes no text check.
   const compose = await runJob('xai', {}, { judge: [wrong] });
   assert.equal(compose.visionCalls.length, 0);
