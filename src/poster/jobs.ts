@@ -170,27 +170,36 @@ function addTokens(tokens: PosterLogFields, u: { promptTokens?: number | undefin
   if (u.thoughtTokens !== undefined) tokens.thought_tokens = (tokens.thought_tokens ?? 0) + u.thoughtTokens;
 }
 
+// One provider timeout may be a slow call, not a lost one: a call that fails
+// with upstream_timeout runs once more before the job fails.
+const MAX_TIMEOUT_RETRIES = 1;
+
 // Runs one model-call node and logs node_start, then node_end or node_fail,
 // each end with the whole milliseconds the node took (never member text).
 // `run` gets the model with a usage reporter attached; the token counts the
-// provider reported (numbers only) join the node_end line.
+// provider reported (numbers only) join the node_end line. A timed-out call
+// is retried once: the retried call logs the same attempt with `retry: 1`.
 async function timed<T>(ctx: NodeLogContext, fields: PosterLogFields, model: CopyModel, run: (model: CopyModel) => Promise<T>): Promise<T> {
-  const t0 = ctx.now();
-  logLine(ctx.sink, 'node_start', fields);
   const tokens: PosterLogFields = {};
   const counted: CopyModel = (request) =>
     model({
       ...request,
       onUsage: (u) => addTokens(tokens, u),
     });
-  try {
-    const out = await run(counted);
-    logLine(ctx.sink, 'node_end', { ...fields, ...tokens, ms: ctx.now() - t0 });
-    return out;
-  } catch (err) {
-    const reason = faultOf(err);
-    logLine(ctx.sink, 'node_fail', { ...fields, code: posterCodeOf(err), ...(reason === undefined ? {} : { reason }), ms: ctx.now() - t0 });
-    throw err;
+  for (let retry = 0; ; retry += 1) {
+    const f: PosterLogFields = retry === 0 ? fields : { ...fields, retry };
+    const t0 = ctx.now();
+    logLine(ctx.sink, 'node_start', f);
+    try {
+      const out = await run(counted);
+      logLine(ctx.sink, 'node_end', { ...f, ...tokens, ms: ctx.now() - t0 });
+      return out;
+    } catch (err) {
+      const code = posterCodeOf(err);
+      const reason = faultOf(err);
+      logLine(ctx.sink, 'node_fail', { ...f, code, ...(reason === undefined ? {} : { reason }), ms: ctx.now() - t0 });
+      if (code !== 'upstream_timeout' || retry >= MAX_TIMEOUT_RETRIES) throw err;
+    }
   }
 }
 
