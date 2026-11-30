@@ -47,7 +47,7 @@ export const SCORE_SYSTEM_PROMPT = [
   'Your rules, verbatim:',
   SCORER_RULES,
   'The CHECKLIST lists more judge rows for this job, each as "id: what to check". Answer each one for every version.',
-  `Reply with one JSON object and nothing else: {"scores": [one object per version, in order]}. Each object is {"rows": {${RUBRIC_ROW_IDS.map((id) => `"${id}"`).join(', ')}: each {"pass": boolean, "reason": nonempty string}}, "pack": {one {"pass", "reason"} entry for each of ${PACK_FIELDS.join(', ')} that the version carries; the others are omitted}, "checks": {one {"pass", "reason"} entry for each id in the CHECKLIST}, "claims": {"unsupported": boolean, "reason": nonempty string}}.`,
+  `Reply with one JSON object and nothing else: {"scores": [one object per version, in order]}. Each object is {"rows": {${RUBRIC_ROW_IDS.map((id) => `"${id}"`).join(', ')}: each {"pass": boolean, "reason": nonempty string only when pass is false; leave it out when pass is true}}, "pack": {one {"pass", "reason"} entry for each of ${PACK_FIELDS.join(', ')} that the version carries; the others are omitted}, "checks": {one {"pass", "reason"} entry for each id in the CHECKLIST}, "claims": {"unsupported": boolean, "reason": nonempty string only when unsupported is true; leave it out otherwise}}.`,
   'Write each reason in the language of the BRIEF, in plain words a member of a small business understands. Never name a row id, a rubric, a framework or a code in a reason.',
 ].join('\n');
 
@@ -79,14 +79,22 @@ export function buildScorePrompt(input: ScoreInput): string {
   ].join('\n');
 }
 
-const rowSchema = z.object({ pass: z.boolean(), reason: z.string().trim().min(1).max(400) }).strict();
+// The page shows a reason only for a row that failed, so a passing row needs none.
+const reasonSchema = z.string().trim().min(1).max(400);
+const rowSchema = z
+  .object({ pass: z.boolean(), reason: reasonSchema.optional() })
+  .strict()
+  .refine((r) => r.pass || r.reason !== undefined);
 const scoreSchema = (purpose: Purpose) =>
   z
   .object({
     rows: z.object(Object.fromEntries(RUBRIC_ROW_IDS.map((id) => [id, rowSchema]))).strict(),
     checks: z.object(Object.fromEntries(scorerRowsFor(purpose).map((r) => [r.id, rowSchema]))).strict(),
     pack: z.object(Object.fromEntries(PACK_FIELDS.map((f) => [f, rowSchema.optional()]))).strict(),
-    claims: z.object({ unsupported: z.boolean(), reason: z.string().trim().min(1).max(400) }).strict(),
+    claims: z
+      .object({ unsupported: z.boolean(), reason: reasonSchema.optional() })
+      .strict()
+      .refine((c) => !c.unsupported || c.reason !== undefined),
   })
   .strict();
 
@@ -115,9 +123,9 @@ export function parseScoresOrFault(raw: string, count: number, purpose: Purpose)
   const parsed = z.object({ scores: z.array(scoreSchema(purpose)) }).strict().safeParse(json);
   if (!parsed.success) return 'wrong_shape';
   return parsed.data.scores.map((s) => ({
-    failed: [...Object.values(s.rows), ...Object.values(s.checks), ...Object.values(s.pack)].filter((r): r is z.infer<typeof rowSchema> => r !== undefined && !r.pass).map((r) => r.reason),
+    failed: [...Object.values(s.rows), ...Object.values(s.checks), ...Object.values(s.pack)].filter((r): r is z.infer<typeof rowSchema> => r !== undefined && !r.pass).map((r) => r.reason ?? ''),
     unsupported: s.claims.unsupported,
-    claimsReason: s.claims.reason,
+    claimsReason: s.claims.reason ?? '',
   }));
 }
 
@@ -127,7 +135,7 @@ export function parseScores(raw: string, count: number, purpose: Purpose): Versi
 }
 
 export async function scoreVersions(model: CopyModel, input: ScoreInput): Promise<VersionScore[]> {
-  const raw = await model({ system: SCORE_SYSTEM_PROMPT, prompt: buildScorePrompt(input) });
+  const raw = await model({ system: SCORE_SYSTEM_PROMPT, prompt: buildScorePrompt(input), thinking: 'low' });
   const scores = parseScoresOrFault(raw, input.versions.length, input.purpose);
   if (typeof scores === 'string') throw new UnreadableReplyError(scores);
   return scores;

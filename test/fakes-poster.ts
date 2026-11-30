@@ -87,10 +87,25 @@ function geminiProblem(url: URL, body: unknown, model: string): string | undefin
   if (body.generationConfig !== undefined) {
     const g = body.generationConfig;
     if (!isObject(g)) return 'bad generationConfig';
-    const bad = onlyKeys(g, ['responseMimeType', 'temperature', 'maxOutputTokens', 'topP', 'topK', 'seed']);
+    const bad = onlyKeys(g, ['responseMimeType', 'temperature', 'maxOutputTokens', 'topP', 'topK', 'seed', 'thinkingConfig']);
     if (bad) return bad;
     if (g.responseMimeType !== undefined && !['text/plain', 'application/json'].includes(String(g.responseMimeType))) {
       return 'bad responseMimeType';
+    }
+    if (g.thinkingConfig !== undefined) {
+      // generationConfig.thinkingConfig: includeThoughts, thinkingBudget, thinkingLevel
+      // (https://ai.google.dev/api/generate-content). The level is an upper-case enum;
+      // gemini-3.8-flash takes LOW, MEDIUM or HIGH and refuses MINIMAL
+      // (https://ai.google.dev/gemini-api/docs/thinking).
+      const t = g.thinkingConfig;
+      if (!isObject(t)) return 'bad thinkingConfig';
+      const unknown = onlyKeys(t, ['includeThoughts', 'thinkingBudget', 'thinkingLevel']);
+      if (unknown) return unknown;
+      if (t.includeThoughts !== undefined && typeof t.includeThoughts !== 'boolean') return 'bad includeThoughts';
+      if (t.thinkingBudget !== undefined && !Number.isInteger(t.thinkingBudget)) return 'bad thinkingBudget';
+      if (t.thinkingLevel !== undefined && !['LOW', 'MEDIUM', 'HIGH'].includes(String(t.thinkingLevel))) {
+        return `Invalid value at 'generation_config.thinking_config.thinking_level': ${JSON.stringify(t.thinkingLevel)}`;
+      }
     }
   }
   return undefined;
@@ -245,7 +260,11 @@ export function fakeProviderFetch(options: FakeProviderOptions, model: string): 
       lastWriter = text;
     }
     if (options.provider === 'gemini') {
-      return reply(200, { candidates: [{ content: { role: 'model', parts: [{ text }] }, finishReason: 'STOP' }] });
+      // Token counts the real reply carries in usageMetadata; the fixed numbers let a test read them back.
+      return reply(200, {
+        candidates: [{ content: { role: 'model', parts: [{ text }] }, finishReason: 'STOP' }],
+        usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 40, thoughtsTokenCount: 25, totalTokenCount: 165 },
+      });
     }
     return reply(200, {
       id: 'resp_fake',

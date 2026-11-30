@@ -41,7 +41,7 @@ export function parseLines(raw: string, source: readonly string[]): string[] | u
 export async function localizeLines(model: CopyModel, brief: string, lines: readonly string[]): Promise<string[] | undefined> {
   if (lines.length === 0) return [];
   try {
-    return parseLines(await model({ system: LOCALIZE_SYSTEM_PROMPT, prompt: buildLocalizePrompt(brief, lines) }), lines);
+    return parseLines(await model({ system: LOCALIZE_SYSTEM_PROMPT, prompt: buildLocalizePrompt(brief, lines), thinking: 'low' }), lines);
   } catch {
     return undefined;
   }

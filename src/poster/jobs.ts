@@ -166,12 +166,24 @@ interface NodeLogContext {
 
 // Runs one model-call node and logs node_start, then node_end or node_fail,
 // each end with the whole milliseconds the node took (never member text).
-async function timed<T>(ctx: NodeLogContext, fields: PosterLogFields, run: () => Promise<T>): Promise<T> {
+// `run` gets the model with a usage reporter attached; the token counts the
+// provider reported (numbers only) join the node_end line.
+async function timed<T>(ctx: NodeLogContext, fields: PosterLogFields, model: CopyModel, run: (model: CopyModel) => Promise<T>): Promise<T> {
   const t0 = ctx.now();
   logLine(ctx.sink, 'node_start', fields);
+  const tokens: PosterLogFields = {};
+  const counted: CopyModel = (request) =>
+    model({
+      ...request,
+      onUsage: (u) => {
+        if (u.promptTokens !== undefined) tokens.prompt_tokens = (tokens.prompt_tokens ?? 0) + u.promptTokens;
+        if (u.outputTokens !== undefined) tokens.output_tokens = (tokens.output_tokens ?? 0) + u.outputTokens;
+        if (u.thoughtTokens !== undefined) tokens.thought_tokens = (tokens.thought_tokens ?? 0) + u.thoughtTokens;
+      },
+    });
   try {
-    const out = await run();
-    logLine(ctx.sink, 'node_end', { ...fields, ms: ctx.now() - t0 });
+    const out = await run(counted);
+    logLine(ctx.sink, 'node_end', { ...fields, ...tokens, ms: ctx.now() - t0 });
     return out;
   } catch (err) {
     const reason = faultOf(err);
@@ -213,10 +225,13 @@ type Scorer = (input: ScoreInput) => Promise<VersionScore[] | undefined>;
 // `literal` marks a revision made of the member's own text only: the job makes no model call at all, so its reply lines stay in the guide's language.
 type Made = { unchecked?: true; versions: CopyVersion[]; assumptions: Assumptions; questions: Question[]; strategies: InternalStrategy[]; brief?: FrozenBrief | undefined; literal?: true };
 
+// The writer needs room to think; the checks only read and answer.
+const DRAFT_THINKING = 'medium';
+
 async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogContext): Promise<Made> {
   const call = (attempt: number, prompt: string): Promise<string> => {
     ctx.step(attempt === 0 ? 'writing' : 'improving');
-    return timed(ctx, { node: pipeline.node, job_id: ctx.job_id, provider: ctx.provider, attempt }, () => model({ system: pipeline.system, prompt }));
+    return timed(ctx, { node: pipeline.node, job_id: ctx.job_id, provider: ctx.provider, attempt }, model, (m) => m({ system: pipeline.system, prompt, thinking: DRAFT_THINKING }));
   };
   let output = await call(0, pipeline.firstPrompt);
   // The first candidate that passed every shape and fact check and carries only hints.
@@ -226,7 +241,7 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     logLine(ctx.sink, 'node_start', fields);
     ctx.step('checking');
     const checkStart = ctx.now();
-    const judge: Judge = (headlines) => timed(ctx, { node: 'judge', job_id: ctx.job_id, provider: ctx.provider, attempt }, () => judgeHeadlines(model, headlines));
+    const judge: Judge = (headlines) => timed(ctx, { node: 'judge', job_id: ctx.job_id, provider: ctx.provider, attempt }, model, (m) => judgeHeadlines(m, headlines));
     let unchecked = false;
     // An unreadable scorer reply is retried once with the same input; a second
     // unreadable reply leaves the facts unchecked instead of failing the job.
@@ -234,7 +249,7 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     const score: Scorer = async (input) => {
       for (let tries = 0; ; tries += 1) {
         try {
-          return await timed(ctx, { node: 'score', job_id: ctx.job_id, provider: ctx.provider, attempt }, () => scoreVersions(model, input));
+          return await timed(ctx, { node: 'score', job_id: ctx.job_id, provider: ctx.provider, attempt }, model, (m) => scoreVersions(m, input));
         } catch (err) {
           if (faultOf(err) === undefined) throw err;
           if (tries >= 1) {

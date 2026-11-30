@@ -11,9 +11,27 @@ import type { Provider } from './contract.js';
 //   xai     POST /v1/responses (OpenAI-compatible Responses API)
 //           https://docs.x.ai/developers/model-capabilities/text/generate-text
 
+// Whole token counts of one call (numbers only), as the provider reports them.
+export interface ModelUsage {
+  promptTokens?: number;
+  outputTokens?: number;
+  thoughtTokens?: number;
+}
+
+// Gemini `generationConfig.thinkingConfig.thinkingLevel`
+// (https://ai.google.dev/api/generate-content, GenerationConfig.ThinkingConfig;
+// levels and per-model support: https://ai.google.dev/gemini-api/docs/thinking).
+// The default model gemini-3.8-flash supports low, medium and high (default
+// medium) and refuses minimal. The field is for Gemini 3 or later; an earlier
+// model refuses it. The other providers ignore it.
+export type ThinkingLevel = 'low' | 'medium' | 'high';
+
 export interface ModelRequest {
   system: string;
   prompt: string;
+  thinking?: ThinkingLevel;
+  // Called once with the token counts of a successful call.
+  onUsage?: (usage: ModelUsage) => void;
 }
 
 export type CopyModel = (request: ModelRequest) => Promise<string>;
@@ -82,7 +100,25 @@ interface Call {
   headers: Record<string, string>;
   body: unknown;
   read: (body: unknown) => string;
+  usage: (body: unknown) => ModelUsage;
 }
+
+const count = (value: unknown): number | undefined => (typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined);
+
+// Gemini `usageMetadata`: promptTokenCount, candidatesTokenCount, thoughtsTokenCount.
+function geminiUsage(body: unknown): ModelUsage {
+  const meta = field(body, 'usageMetadata');
+  const out: ModelUsage = {};
+  const prompt = count(field(meta, 'promptTokenCount'));
+  const output = count(field(meta, 'candidatesTokenCount'));
+  const thought = count(field(meta, 'thoughtsTokenCount'));
+  if (prompt !== undefined) out.promptTokens = prompt;
+  if (output !== undefined) out.outputTokens = output;
+  if (thought !== undefined) out.thoughtTokens = thought;
+  return out;
+}
+
+const noUsage = (): ModelUsage => ({});
 
 function buildCall(options: ModelFactoryOptions, request: ModelRequest): Call {
   const base = BASE_URLS[options.provider];
@@ -94,9 +130,13 @@ function buildCall(options: ModelFactoryOptions, request: ModelRequest): Call {
         body: {
           systemInstruction: { parts: [{ text: request.system }] },
           contents: [{ role: 'user', parts: [{ text: request.prompt }] }],
-          generationConfig: { responseMimeType: 'application/json' },
+          generationConfig: {
+            responseMimeType: 'application/json',
+            ...(request.thinking === undefined ? {} : { thinkingConfig: { thinkingLevel: request.thinking.toUpperCase() } }),
+          },
         },
         read: geminiText,
+        usage: geminiUsage,
       };
     case 'openai':
       return {
@@ -110,6 +150,7 @@ function buildCall(options: ModelFactoryOptions, request: ModelRequest): Call {
           store: false,
         },
         read: responsesText,
+        usage: noUsage,
       };
     case 'xai':
       return {
@@ -124,6 +165,7 @@ function buildCall(options: ModelFactoryOptions, request: ModelRequest): Call {
           store: false,
         },
         read: responsesText,
+        usage: noUsage,
       };
   }
 }
@@ -153,6 +195,7 @@ export function createCopyModel(options: ModelFactoryOptions): CopyModel {
     }
     const out = call.read(parsed);
     if (out.trim() === '') throw new UnreadableReplyError('not_json');
+    request.onUsage?.(call.usage(parsed));
     return out;
   };
 }
