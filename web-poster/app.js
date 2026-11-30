@@ -57,8 +57,14 @@
       copyFailed: 'Copy failed. Select the text and copy it manually.',
       commentLabel: 'Revision comment',
       basedOn: 'based on',
-      strategyLabel: 'Strategy',
-      lifeForces: ['survival and enjoyment of life', 'food and drink', 'freedom from fear and pain', 'romance', 'comfortable living', 'being superior or winning', 'care for loved ones', 'social approval'],
+      reviseThis: 'Revise this version',
+      assumptionsPurpose: 'Purpose',
+      assumptionsAudience: 'Audience',
+      assumptionsPlatform: 'Platform',
+      youSaid: 'you said',
+      assumed: 'assumed',
+      purposeValues: { conversion: 'to bring buyers', social: 'a social post', brand: 'the brand spirit' },
+      questionsIntro: 'A few questions — answer by number or free text in the comment box:',
       revise: 'Revise',
       revising: 'Revising the draft…',
       approve: 'Approve this version',
@@ -167,8 +173,14 @@
       copyFailed: '複製失敗，請選取文字後手動複製。',
       commentLabel: '修改意見',
       basedOn: '基於',
-      strategyLabel: '策略',
-      lifeForces: ['生存與享受生活', '飲食', '免於恐懼與痛苦', '愛情', '舒適的生活', '優越或獲勝', '關愛親人', '社會認同'],
+      reviseThis: '修改此版本',
+      assumptionsPurpose: '用途',
+      assumptionsAudience: '對象',
+      assumptionsPlatform: '平台',
+      youSaid: '你提供的',
+      assumed: '推測',
+      purposeValues: { conversion: '導購', social: '社群貼文', brand: '品牌精神' },
+      questionsIntro: '幾個問題——可在修改意見中用編號或自由文字回答：',
       revise: '修改',
       revising: '正在修改草稿……',
       approve: '定稿此版本',
@@ -255,6 +267,8 @@
   const LS_BRIEF = 'poster.brief';
   const LS_VERSIONS = 'poster.versions';
   const LS_APPROVED = 'poster.approved';
+  const LS_ASSUMPTIONS = 'poster.assumptions';
+  const LS_QUESTIONS = 'poster.questions';
   const LS_LOGO = 'poster.logo';
   const LS_PHOTOS = 'poster.photos';
   const LS_TEXT_MODE = 'poster.textMode';
@@ -331,7 +345,9 @@
   }
 
   let config = { providers: [], limits: { max_brand_text_chars: 50000, max_comment_chars: 1000 } };
-  let versions = []; // [{draft, comment, from}] — comment and the 1-based parent version, null for a fresh draft
+  let versions = []; // [{draft, angle, feeling, comment, from}] — comment and the 1-based parent version, null for a fresh draft
+  let assumptions = null; // {purpose, audience, platform: {value, given}}
+  let questions = []; // [{n, text}]
   let selected = -1;
   let approved = -1;
   let busy = false;
@@ -625,6 +641,8 @@
     localStorage.removeItem(LS_BRIEF);
     localStorage.removeItem(LS_VERSIONS);
     localStorage.removeItem(LS_APPROVED);
+    localStorage.removeItem(LS_ASSUMPTIONS);
+    localStorage.removeItem(LS_QUESTIONS);
     localStorage.removeItem(LS_LOGO);
     localStorage.removeItem(LS_PHOTOS);
     localStorage.removeItem(LS_IVERSIONS);
@@ -798,12 +816,15 @@
     if (lastFormat && (config.formats ?? []).some((f) => f.id === lastFormat)) formatSelect.value = lastFormat;
     briefInput.value = localStorage.getItem(LS_BRIEF) || '';
     versions = loadVersions();
+    assumptions = loadAssumptions();
+    questions = loadQuestions();
     approved = loadApproved();
     if (versions.length > 0) {
       selected = versions.length - 1;
       renderVersions();
-      renderDraft(versions[selected].draft);
-      renderStrategy(versions[selected].strategy);
+      renderAssumptions();
+      renderQuestions();
+      resultBox.hidden = false;
     }
     imageVersions = loadImageVersions();
     adopted = loadAdopted();
@@ -849,10 +870,29 @@
     return n >= 1 && n <= versions.length ? n - 1 : -1;
   }
 
+  const isGivenValue = (x) =>
+    x && typeof x === 'object' && typeof x.value === 'string' && typeof x.given === 'boolean';
+
+  function loadAssumptions() {
+    const a = loadJson(LS_ASSUMPTIONS, null);
+    return a && isGivenValue(a.purpose) && isGivenValue(a.audience) && isGivenValue(a.platform) ? a : null;
+  }
+
+  function loadQuestions() {
+    const qs = loadJson(LS_QUESTIONS, []);
+    return Array.isArray(qs) ? qs.filter((q) => q && typeof q.text === 'string') : [];
+  }
+
   const saveVersions = () => localStorage.setItem(LS_VERSIONS, JSON.stringify(versions));
+  const saveMeta = () => {
+    localStorage.setItem(LS_ASSUMPTIONS, JSON.stringify(assumptions));
+    localStorage.setItem(LS_QUESTIONS, JSON.stringify(questions));
+  };
 
   function resetSession() {
     versions = [];
+    assumptions = null;
+    questions = [];
     selected = -1;
     approved = -1;
     briefInput.value = '';
@@ -862,6 +902,10 @@
     clearPoster();
     setStage('empty');
     $('versions').replaceChildren();
+    $('assumptions').hidden = true;
+    $('questions').replaceChildren();
+    $('questions').hidden = true;
+    $('questions-intro').hidden = true;
     $('revise-target').textContent = '';
   }
 
@@ -879,72 +923,143 @@
     }
   }
 
+  // The three copy versions render as cards, each with its plain-language
+  // angle label, the five copy fields and Copy / Revise / Approve actions.
   function renderVersions() {
-    const nav = $('versions');
-    nav.replaceChildren();
+    const wrap = $('versions');
+    wrap.replaceChildren();
     versions.forEach((v, i) => {
-      const tab = document.createElement('button');
-      tab.type = 'button';
-      tab.className = 'version-tab';
-      tab.textContent = `v${i + 1}${i === approved ? ` (${t('approvedTag')})` : ''}`;
-      if (v.comment) tab.title = v.comment;
-      if (i === selected) {
-        tab.classList.add('selected');
-        tab.setAttribute('aria-current', 'true');
+      const card = document.createElement('div');
+      card.className = 'version-card';
+      if (i === selected) card.classList.add('selected');
+      const label = document.createElement('p');
+      label.className = 'v-label';
+      label.textContent = `v${i + 1}${v.angle ? ` · ${v.angle}` : ''}${i === approved ? ` (${t('approvedTag')})` : ''}`;
+      card.append(label);
+      if (v.feeling) {
+        const f = document.createElement('p');
+        f.className = 'v-feeling hint';
+        f.textContent = v.feeling;
+        card.append(f);
       }
-      tab.addEventListener('click', () => selectVersion(i));
-      nav.append(tab);
+      const h = document.createElement('h2');
+      h.textContent = v.draft.headline;
+      const sub = document.createElement('p');
+      sub.className = 'sub';
+      sub.textContent = v.draft.sub;
+      const body = document.createElement('p');
+      body.textContent = v.draft.body;
+      const points = document.createElement('ul');
+      for (const point of v.draft.selling_points) {
+        const li = document.createElement('li');
+        li.textContent = point;
+        points.append(li);
+      }
+      const cta = document.createElement('p');
+      cta.className = 'cta';
+      const ctaSpan = document.createElement('span');
+      ctaSpan.textContent = v.draft.cta;
+      cta.append(ctaSpan);
+      const row = document.createElement('div');
+      row.className = 'form-row';
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'v-copy';
+      copyBtn.textContent = t('copy');
+      copyBtn.addEventListener('click', () => void copyText(draftAsMarkdown(v.draft)));
+      const cardRevise = document.createElement('button');
+      cardRevise.type = 'button';
+      cardRevise.className = 'v-revise';
+      cardRevise.textContent = t('reviseThis');
+      cardRevise.addEventListener('click', () => selectVersion(i));
+      const cardApprove = document.createElement('button');
+      cardApprove.type = 'button';
+      cardApprove.className = 'primary v-approve';
+      cardApprove.textContent = t('approve');
+      cardApprove.addEventListener('click', () => approveVersion(i));
+      row.append(copyBtn, cardRevise, cardApprove);
+      card.append(h, sub, body, points, cta, row);
+      wrap.append(card);
     });
-    $('revise-target').textContent = selected >= 0 ? `(${t('basedOn')} v${selected + 1})` : '';
+    const base = selected >= 0 ? versions[selected] : null;
+    $('revise-target').textContent = base
+      ? `(${t('basedOn')} v${selected + 1}${base.angle ? ` · ${base.angle}` : ''})`
+      : '';
   }
 
+  // Picking Revise on a card marks it as the comment's base version.
   function selectVersion(i) {
     selected = i;
     renderVersions();
-    renderDraft(versions[i].draft);
-    renderStrategy(versions[i].strategy);
+    commentInput.focus();
   }
 
-  function renderDraft(d) {
-    $('r-headline').textContent = d.headline;
-    $('r-sub').textContent = d.sub;
-    $('r-body').textContent = d.body;
-    const list = $('r-points');
-    list.replaceChildren();
-    for (const point of d.selling_points) {
-      const li = document.createElement('li');
-      li.textContent = point;
-      list.append(li);
-    }
-    $('r-cta').textContent = d.cta;
-    resultBox.hidden = false;
+  // Approve: no model call — the final copy is that version as is.
+  function approveVersion(i) {
+    approved = i;
+    localStorage.setItem(LS_APPROVED, String(approved + 1));
+    renderVersions();
+    renderFinal();
+    setStage('approved');
+    hideStatus();
   }
 
-  // One muted line under the version tabs: the framework, the Life Force 8
-  // drivers and the reason. A version made before the strategy field has none.
-  function renderStrategy(s) {
-    const line = $('r-strategy');
-    if (!s || !Array.isArray(s.life_forces)) {
+  // One muted line: what the service assumed about purpose, audience and
+  // platform — member-given values marked "you said", the rest "assumed".
+  function renderAssumptions() {
+    const line = $('assumptions');
+    if (!assumptions) {
       line.hidden = true;
       line.textContent = '';
       return;
     }
-    const names = s.life_forces.map((n) => t('lifeForces')[n - 1]).filter(Boolean).join(', ');
-    line.textContent = `${t('strategyLabel')}: ${s.framework} · ${names} — ${s.rationale}`;
-    line.hidden = false;
+    const fields = [
+      ['assumptionsPurpose', assumptions.purpose],
+      ['assumptionsAudience', assumptions.audience],
+      ['assumptionsPlatform', assumptions.platform],
+    ];
+    const parts = [];
+    for (const [labelKey, field] of fields) {
+      if (!isGivenValue(field)) continue;
+      const value =
+        labelKey === 'assumptionsPurpose' ? (t('purposeValues')[field.value] ?? field.value) : field.value;
+      parts.push(`${t(labelKey)}: ${value} (${field.given ? t('youSaid') : t('assumed')})`);
+    }
+    line.textContent = parts.join(' · ');
+    line.hidden = parts.length === 0;
   }
 
-  // The job result holds the five copy fields plus strategy and prompt_version.
-  // The copy fields stay the version's draft (approval and image jobs take
-  // those only); the strategy is kept beside them.
-  function addVersion(result, comment, from) {
-    const { strategy = null, prompt_version = null, ...draft } = result;
-    versions.push({ draft, strategy, prompt_version, comment, from });
+  // The pending questions, numbered — the member answers "1. …" in the
+  // comment box and the service applies the answer on the next revise.
+  function renderQuestions() {
+    const list = $('questions');
+    list.replaceChildren();
+    for (const q of questions) {
+      const li = document.createElement('li');
+      li.textContent = q.text;
+      list.append(li);
+    }
+    list.hidden = questions.length === 0;
+    $('questions-intro').hidden = questions.length === 0;
+  }
+
+  // The job result holds {versions, assumptions, questions, prompt_version}.
+  // A draft returns three versions, a revision one; each becomes a card whose
+  // five copy fields are the draft that approval and image jobs take.
+  function addVersions(result, comment, from) {
+    for (const v of result.versions ?? []) {
+      const { angle = null, feeling = null, ...draft } = v;
+      versions.push({ draft, angle, feeling, comment, from });
+    }
+    if (result.assumptions) assumptions = result.assumptions;
+    if (Array.isArray(result.questions)) questions = result.questions;
     selected = versions.length - 1;
     saveVersions();
+    saveMeta();
     renderVersions();
-    renderDraft(draft);
-    renderStrategy(strategy);
+    renderAssumptions();
+    renderQuestions();
+    resultBox.hidden = false;
   }
 
   // Copy job ---------------------------------------------------------
@@ -1007,7 +1122,7 @@
         auth,
       );
       if (job.status === 'done' && job.result) {
-        addVersion(job.result, null, null);
+        addVersions(job.result, null, null);
         setStage('copy');
         hideStatus();
       } else {
@@ -1033,19 +1148,29 @@
     const auth = providerAuth();
     if (!auth) return;
     const brief = briefInput.value.trim();
-    const previous = versions[selected].draft;
-    const strategy = versions[selected].strategy;
+    const v = versions[selected];
     const from = selected + 1;
     const profile = brandProfile(false);
     setBusy(true);
     showStatus(t('queued'));
     try {
       const job = await submitJob(
-        { brief, brand_text: brandText(), provider: auth.provider, previous, ...(strategy ? { strategy } : {}), comment, ...(profile ? { brand_profile: profile } : {}) },
+        {
+          brief,
+          brand_text: brandText(),
+          provider: auth.provider,
+          previous: v.draft,
+          ...(v.angle ? { angle: v.angle } : {}),
+          ...(v.feeling ? { feeling: v.feeling } : {}),
+          ...(assumptions ? { assumptions } : {}),
+          ...(questions.length ? { questions } : {}),
+          comment,
+          ...(profile ? { brand_profile: profile } : {}),
+        },
         auth,
       );
       if (job.status === 'done' && job.result) {
-        addVersion(job.result, comment, from);
+        addVersions(job.result, comment, from);
         commentInput.value = '';
         setStage('copy');
         hideStatus();
@@ -1057,17 +1182,6 @@
     } finally {
       setBusy(false);
     }
-  });
-
-  // Approve: no model call — the final copy is the selected version as is.
-  $('approve-btn').addEventListener('click', () => {
-    if (selected < 0) return;
-    approved = selected;
-    localStorage.setItem(LS_APPROVED, String(approved + 1));
-    renderVersions();
-    renderFinal();
-    setStage('approved');
-    hideStatus();
   });
 
   const draftAsMarkdown = (d) =>
@@ -1092,9 +1206,6 @@
     }
   };
 
-  $('copy-btn').addEventListener('click', () => {
-    if (selected >= 0) void copyText(draftAsMarkdown(versions[selected].draft));
-  });
   $('final-copy').addEventListener('click', () => {
     if (approved >= 0) void copyText(draftAsMarkdown(versions[approved].draft));
   });

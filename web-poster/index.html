@@ -101,17 +101,10 @@
       </form>
       <div id="status" role="status" aria-live="polite" hidden></div>
       <section id="result" hidden>
-        <nav id="versions" aria-label="Versions"></nav>
-        <p id="r-strategy" class="hint" hidden></p>
-        <h2 id="r-headline"></h2>
-        <p id="r-sub" class="sub"></p>
-        <p id="r-body"></p>
-        <ul id="r-points"></ul>
-        <p class="cta"><span id="r-cta"></span></p>
-        <div class="form-row">
-          <button id="copy-btn" type="button" data-i18n="copy">Copy</button>
-          <button id="approve-btn" type="button" class="primary" data-i18n="approve">Approve this version</button>
-        </div>
+        <div id="versions"></div>
+        <p id="assumptions" class="hint" hidden></p>
+        <p id="questions-intro" class="hint" data-i18n="questionsIntro" hidden>A few questions — answer by number or free text in the comment box:</p>
+        <ol id="questions" hidden></ol>
         <form id="revise-form">
           <label for="comment-input"><span data-i18n="commentLabel">Revision comment</span> <span id="revise-target" class="hint"></span></label>
           <textarea id="comment-input" rows="2" maxlength="1000"></textarea>
