@@ -821,14 +821,26 @@ interface ReviseOptions {
   note_facts?: unknown;
   comment: string;
   changes?: Record<string, unknown>;
+  // A full model_output reply: an answers-only comment regenerates through
+  // the draft node (#210), which expects three versions, not a changes patch.
+  draft?: string;
   brief?: string;
 }
 
 async function reviseJob(o: ReviseOptions): Promise<CopyJobView | undefined> {
+  const calls: FakeCall[] = [];
   const store = new CopyJobStore({
     logSink: () => undefined,
-    modelFactory: () => async (req) =>
-      req.system === SCORE_SYSTEM_PROMPT ? JSON.stringify({ scores: [passingScore()] }) : JSON.stringify({ changes: o.changes ?? { headline: '冬季茶罐溫暖上市' } }),
+    modelFactory: (provider, apiKey) =>
+      createCopyModel({
+        provider,
+        apiKey,
+        model: 'gem-model',
+        fetchImpl: fakeProviderFetch(
+          { provider: 'gemini', apiKey: KEY, texts: [o.draft ?? JSON.stringify({ changes: o.changes ?? { headline: '冬季茶罐溫暖上市' } })], calls },
+          'gem-model',
+        ),
+      }),
   });
   const request = {
     brief: o.brief ?? CJK_BRIEF,
@@ -861,12 +873,13 @@ test('menus: a draft returns numbered choices and the next comment "N: M" record
   const questionNumber = questions.findIndex((q) => q.field === 'platform') + 1;
   const choiceNumber = (platform?.options ?? []).indexOf('Instagram') + 1;
   assert.ok(questionNumber > 0 && choiceNumber > 0);
-  const revised = await reviseJob({ assumptions: drafted.view?.result?.assumptions, questions, comment: `${questionNumber}: ${choiceNumber}` });
+  const revised = await reviseJob({ assumptions: drafted.view?.result?.assumptions, questions, comment: `${questionNumber}: ${choiceNumber}`, draft: cjkDraft() });
   assert.equal(revised?.status, 'done', JSON.stringify(revised?.error));
   assert.deepEqual(revised?.result?.assumptions.platform, { value: 'Instagram', given: true });
+  assert.equal(revised?.result?.versions.length, 3, 'the answer regenerates three versions through the draft node');
   assert.ok(!revised?.result?.questions.some((q) => q.field === 'platform'), 'the answered question leaves the list');
   // The same number without a pending choice list stays text, so the control can fail.
-  const plain = await reviseJob({ assumptions: drafted.view?.result?.assumptions, questions: questions.map(({ options: _o, ...q }) => q), comment: `${questionNumber}: ${choiceNumber}` });
+  const plain = await reviseJob({ assumptions: drafted.view?.result?.assumptions, questions: questions.map(({ options: _o, ...q }) => q), comment: `${questionNumber}: ${choiceNumber}`, draft: cjkDraft() });
   assert.equal(plain?.result?.assumptions.platform.value, String(choiceNumber));
 });
 
@@ -886,6 +899,7 @@ test('revision: the echoed note facts recompute the page notes; the answered pla
     questions,
     note_facts: noteFacts,
     comment: `${questionNumber}: ${choiceNumber}`,
+    draft: cjkDraft(),
   });
   assert.equal(revised?.status, 'done', JSON.stringify(revised?.error));
   assert.ok(revised?.result?.reminders !== undefined, 'the reminders always travel on a revision, empty or not');

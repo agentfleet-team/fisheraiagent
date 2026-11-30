@@ -46,9 +46,11 @@ test('1 numbered open-choice answer reaches writer', async () => {
   const action = { field: 'action', text: 'Where should they go?', options: menuOptions('action', 'conversion') };
   assert.ok(action.options[1]);
   assert.equal(parseComment('1: 2', [action]).openAnswers.get('action'), action.options[1]);
-  const actionJob = await run({ ...input, previous, questions: [action], comment: '1: 2' }, [JSON.stringify({ changes: { headline: 'A warmer winter cup' } })]);
+  const actionJob = await run({ ...input, previous, questions: [action], comment: '1: 2' }, [JSON.stringify(original)]);
   assert.equal(actionJob.view.status, 'done');
   assert.ok(actionJob.writer[0].includes(action.options[1]), 'writer must receive the selected destination');
+  assert.ok(!actionJob.writer[0].includes('<previous_draft>'), 'an answers-only comment regenerates through the draft node');
+  assert.equal(actionJob.view.result.versions.length, 3);
   assert.ok(!actionJob.view.result.questions.some(q => q.field === 'action'));
 });
 

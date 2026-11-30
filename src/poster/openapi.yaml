@@ -369,6 +369,9 @@ components:
         feeling, the current assumptions and the pending questions travel
         with it (the service stores nothing). A comment of only literal
         "field: text" lines is applied verbatim with no model call; a
+        comment of only numbered answers to the pending questions
+        regenerates through the draft pipeline — the resolved answers are
+        frozen into the brief and three new versions come back; a
         direction comment goes to the model, which answers {"changes": {...}}
         merged onto `previous`, so every field the comment does not name
         keeps its previous text byte for byte.

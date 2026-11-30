@@ -5,7 +5,7 @@ import { scoreVersions, type ScoreInput, type VersionScore } from './score.js';
 import { BLOCK_ORDER, FIELD_ORDER, NOTES_TITLE, SUGGESTIONS_TITLE, assumptionsLine, noteBlocks, normalizeQuestions, packFor, scopeLine } from './guide/checks.js';
 import { localizeLines } from './localize.js';
 import { isCjkBrief } from './guide/expert.js';
-import { applyAnswers, applyReplacements, parseComment } from './comment.js';
+import { applyAnswers, applyReplacements, parseComment, type ParsedComment } from './comment.js';
 import { menuLabel } from './guide/menulabels.js';
 import { COPY_PROMPT_VERSION, FRAME_OF } from './copyprompt.js';
 import { isOpenField, isReviseRequest, type Assumptions, type CopyDraft, type CopyResult, type CopyVersion, type CopyJobRequest, type CopyRequest, type Provider, type Purpose, type Question, type ReviseRequest, type Stage } from './contract.js';
@@ -282,6 +282,10 @@ type Made = {
   strategies: InternalStrategy[];
   brief?: FrozenBrief | undefined;
   literal?: true;
+  // The comment only answered the pending questions and the draft node wrote
+  // a new round of three versions (#210): the result presents like a fresh
+  // draft — no "changed only" scope line.
+  redraft?: true;
   // The note facts a revision echoes forward (the draft's own facts come from
   // `brief`): updated when the comment's answers supply a proof or a period.
   noteFacts?: { proof_supplied: boolean; date_named: boolean } | undefined;
@@ -449,10 +453,45 @@ function defaultAssumptions(purpose: Purpose | undefined): Assumptions {
 
 const FALLBACK_ANGLE = 'updated draft';
 
+// A comment that only answers the pending questions regenerates through the
+// draft node (#210): the answers settle the strategy, so three new versions
+// come back under the draft limit — a full-field revise costs far more for
+// the same end. The resolved answers are frozen into the brief the draft
+// reads, so they count as member-given facts; a stated purpose travels as the
+// request's own and the answered fields come back marked given.
+async function redraftAndCheck(model: CopyModel, request: ReviseRequest, parsed: ParsedComment, pending: readonly Question[], ctx: NodeLogContext): Promise<Made> {
+  const prior = request.assumptions ?? defaultAssumptions(request.purpose);
+  const resolved = applyAnswers(prior, parsed.answers);
+  const lines = pending.flatMap((q) => {
+    const said = isOpenField(q.field) ? parsed.openAnswers.get(q.field) : parsed.answers.get(q.field);
+    return said === undefined ? [] : [`- ${q.text}: ${said}`];
+  });
+  const effective: CopyRequest = {
+    brief: `${request.brief}\n\nThe member already answered:\n${lines.join('\n')}`,
+    brand_text: request.brand_text,
+    provider: request.provider,
+    ...(request.brand_profile === undefined ? {} : { brand_profile: request.brand_profile }),
+    ...(resolved.purpose.given ? { purpose: resolved.purpose.value } : {}),
+  };
+  const made = await draftAndCheck(model, effective, ctx);
+  made.redraft = true;
+  made.assumptions = applyAnswers(made.assumptions, parsed.answers);
+  made.questions = normalizeQuestions(
+    made.questions.filter((q) => !(isOpenField(q.field) && parsed.openAnswers.has(q.field))),
+    made.assumptions,
+  );
+  made.noteFacts = {
+    proof_supplied: (request.note_facts?.proof_supplied ?? false) || parsed.openAnswers.has('proof') || (made.brief?.proof.items.length ?? 0) > 0,
+    date_named: (request.note_facts?.date_named ?? false) || parsed.openAnswers.has('period') || (made.brief?.period.given ?? false),
+  };
+  return made;
+}
+
 async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: NodeLogContext): Promise<Made> {
   const prior = request.assumptions ?? defaultAssumptions(request.purpose);
   const pending = request.questions ?? [];
   const parsed = parseComment(request.comment, pending);
+  if (parsed.answersOnly) return redraftAndCheck(model, request, parsed, pending, ctx);
   // A numbered answer marks its field given before the model sees the job.
   let assumptions = applyAnswers(prior, parsed.answers);
   if (request.purpose !== undefined) assumptions = { ...assumptions, purpose: { value: request.purpose, given: true } };
@@ -619,7 +658,7 @@ async function resultOf(made: Made, request: CopyJobRequest, model: CopyModel, c
     prompt_version: COPY_PROMPT_VERSION,
   };
   const guide: GuideLines = { assumptions: assumptionsLine(made.assumptions), notes: [], suggestions: [] };
-  if (revising) {
+  if (revising && made.redraft !== true) {
     const changed = changedFields(made, request);
     const line = scopeLine(changed);
     if (line !== undefined) guide.scope = line;
