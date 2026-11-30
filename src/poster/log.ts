@@ -25,6 +25,8 @@ export interface PosterLogFields {
   purpose?: string;
   frames?: string;
   picture_prompt_version?: string;
+  // The count of listed mismatches a check node found (a number only).
+  mismatches?: number;
 }
 
 export type PosterLogSink = (line: string) => void;
@@ -45,6 +47,7 @@ export function logLine(sink: PosterLogSink, event: PosterLogEvent, fields: Post
   if (fields.attempt !== undefined && Number.isInteger(fields.attempt) && fields.attempt >= 0) safe.attempt = fields.attempt;
   if (fields.purpose !== undefined && /^(conversion|social|brand)$/.test(fields.purpose)) safe.purpose = fields.purpose;
   if (fields.frames !== undefined && /^[a-z0-9_|,.:-]{1,160}$/.test(fields.frames)) safe.frames = fields.frames;
+  if (fields.mismatches !== undefined && Number.isInteger(fields.mismatches) && fields.mismatches >= 0) safe.mismatches = fields.mismatches;
   if (fields.picture_prompt_version !== undefined && /^[a-z0-9.-]{1,40}$/.test(fields.picture_prompt_version)) {
     safe.picture_prompt_version = fields.picture_prompt_version;
   }

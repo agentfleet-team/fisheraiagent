@@ -1,12 +1,34 @@
 import { randomUUID } from 'node:crypto';
 import { renderPoster } from './compose.js';
-import type { ImageAsset, ImageJobRequest, ImageMime, PictureVersionRecord, Provider, Stage } from './contract.js';
-import { errorView, posterCodeOf, type PosterErrorView } from './errors.js';
-import { DEFAULT_FORMAT_ID, FORMATS, getFormat } from './formats.js';
+import type {
+  CheckFinding,
+  ImageAsset,
+  ImageJobRequest,
+  ImageMime,
+  PictureCheck,
+  PictureVersionRecord,
+  Provider,
+  Stage,
+} from './contract.js';
+import { errorView, PosterError, posterCodeOf, type PosterErrorView } from './errors.js';
+import { DEFAULT_FORMAT_ID, FORMATS, getFormat, type PosterFormat } from './formats.js';
 import type { ImageModel, Picture } from './imagemodels.js';
 import { logLine, type PosterLogSink } from './log.js';
 import { buildImagePrompt, PICTURE_PROMPT_VERSION } from './imageprompt.js';
+import {
+  buildJudgePrompt,
+  checkTargets,
+  correctionComment,
+  JUDGE_SYSTEM,
+  mismatchCount,
+  parseJudgement,
+  photoRoles,
+  withIssues,
+  type PhotoRole,
+  type CheckTarget,
+} from './imagecheck.js';
 import type { JobStatus, SubmitOutcome } from './jobs.js';
+import type { VisionModel } from './visionmodels.js';
 
 export interface ImageJobResult {
   mime_type: 'image/png';
@@ -20,6 +42,9 @@ export interface ImageJobResult {
   // The picture prompt that drew the picture (rule 28). A recompose keeps
   // the previous version's record.
   picture_prompt_version?: PictureVersionRecord;
+  // The post-generation check (#159): absent when no photo is paired with a
+  // contents description. The page shows a remaining mismatch, never blocks.
+  check?: PictureCheck;
   width: number;
   height: number;
   gaps: string[];
@@ -40,6 +65,8 @@ export interface ImageJobStoreDeps {
   // Builds the provider call for one job. The key lives only in this call's
   // closure; the store never holds it.
   modelFactory: (provider: Provider, apiKey: string) => ImageModel;
+  // The vision call of the check node; without it no picture is checked.
+  visionFactory?: (provider: Provider, apiKey: string) => VisionModel;
   logSink: PosterLogSink;
   now?: () => number;
 }
@@ -59,6 +86,22 @@ interface ImageJobRecord {
   finishedAt?: number;
   result?: ImageJobResult;
   error?: PosterErrorView;
+}
+
+type NodeLog = (
+  name: 'picture' | 'compose' | 'check',
+  attempt?: number,
+) => { start: (v?: string) => void; end: (mismatches?: number) => void; fail: (err: unknown) => void };
+
+interface CheckJob {
+  request: ImageJobRequest;
+  format: PosterFormat;
+  textMode: 'compose' | 'model';
+  refs: Picture[];
+  roles: PhotoRole[];
+  targets: CheckTarget[];
+  picture: Picture;
+  apiKey: string;
 }
 
 export class ImageJobStore {
@@ -109,12 +152,13 @@ export class ImageJobStore {
     if (!record) return;
     record.status = 'running';
     const ctx = { job_id: id, provider: request.provider };
-    const node = (name: 'picture' | 'compose') => {
-      const fields = { node: name, ...ctx };
+    const node = (name: 'picture' | 'compose' | 'check', attempt?: number) => {
+      const fields = { node: name, ...ctx, ...(attempt === undefined ? {} : { attempt }) };
       return {
         start: (pictureVersion?: string) =>
           logLine(this.deps.logSink, 'node_start', pictureVersion === undefined ? fields : { ...fields, picture_prompt_version: pictureVersion }),
-        end: () => logLine(this.deps.logSink, 'node_end', fields),
+        end: (mismatches?: number) =>
+          logLine(this.deps.logSink, 'node_end', mismatches === undefined ? fields : { ...fields, mismatches }),
         fail: (err: unknown) => logLine(this.deps.logSink, 'node_fail', { ...fields, code: posterCodeOf(err) }),
       };
     };
@@ -126,13 +170,17 @@ export class ImageJobStore {
       const format = getFormat(request.format ?? request.previous?.format) ?? FORMATS[DEFAULT_FORMAT_ID];
       let generated: Picture;
       let promptVersion: PictureVersionRecord | undefined;
+      let check: PictureCheck | undefined;
       if (request.previous !== undefined && request.comment === undefined) {
         // Text/layout revision: recompose on the stored picture bytes. Zero
         // model calls — there is no picture node.
         generated = decodeAsset(request.previous.picture);
         promptVersion = request.previous.picture_prompt_version;
+        // The same picture, so its recorded check still holds.
+        check = request.previous.check;
       } else {
         const refs = decodeRefs(request);
+        const roles = photoRoles(request);
         // A picture revision puts the previous picture first on the edit
         // route; a fresh job gets only the brand references.
         const references =
@@ -143,6 +191,7 @@ export class ImageJobStore {
           textMode,
           hasPrevious: request.previous !== undefined,
           photoCount: refs.length,
+          photoRoles: roles,
           ...(request.comment === undefined ? {} : { comment: request.comment }),
         });
         // picture: the model draws only the picture; the copy text enters the
@@ -157,6 +206,17 @@ export class ImageJobStore {
         } catch (err) {
           picture.fail(err);
           throw err;
+        }
+        // check: compare the picture with the contents descriptions of the
+        // paired products; one self-correction at most, then stop.
+        const targets = checkTargets(roles);
+        if (targets.length > 0 && this.deps.visionFactory !== undefined) {
+          const outcome = await this.checkAndCorrect(
+            { request, format, textMode, refs, roles, targets, picture: generated, apiKey },
+            node,
+          );
+          generated = outcome.picture;
+          check = outcome.check;
         }
       }
       // compose: code places the logo and (in compose mode) the text.
@@ -189,6 +249,7 @@ export class ImageJobStore {
         format: format.id,
         layout: format.layout,
         ...(promptVersion === undefined ? {} : { picture_prompt_version: promptVersion }),
+        ...(check === undefined ? {} : { check }),
         width: poster.width,
         height: poster.height,
         gaps,
@@ -202,6 +263,79 @@ export class ImageJobStore {
       logLine(this.deps.logSink, 'job_failed', { job_id: id, provider: request.provider, code });
     }
     record.finishedAt = this.now();
+  }
+
+  // One vision call: the typed findings, or undefined when the call or its
+  // reply failed. A failed check never fails the job (show, never block).
+  private async judge(
+    input: CheckJob,
+    picture: Picture,
+    node: NodeLog,
+    attempt: number,
+  ): Promise<CheckFinding[] | undefined> {
+    const log = node('check', attempt);
+    log.start();
+    try {
+      const vision = this.deps.visionFactory?.(input.request.provider, input.apiKey);
+      if (vision === undefined) throw new PosterError('internal_error');
+      const text = await vision({
+        system: JUDGE_SYSTEM,
+        prompt: buildJudgePrompt(input.targets),
+        images: [picture],
+      });
+      const findings = parseJudgement(text, input.targets);
+      if (findings === undefined) throw new PosterError('bad_model_output');
+      log.end(mismatchCount(findings));
+      return withIssues(findings);
+    } catch (err) {
+      log.fail(err);
+      return undefined;
+    }
+  }
+
+  // The check node and its one self-correction. Code decides: any non-empty
+  // list triggers exactly one regeneration whose prompt names the mismatch;
+  // the corrected picture is judged once more only to report what remains.
+  private async checkAndCorrect(
+    input: CheckJob,
+    node: NodeLog,
+  ): Promise<{ picture: Picture; check: PictureCheck }> {
+    const first = await this.judge(input, input.picture, node, 0);
+    if (first === undefined) return { picture: input.picture, check: { status: 'unchecked', corrected: false, findings: [] } };
+    if (first.length === 0) return { picture: input.picture, check: { status: 'clean', corrected: false, findings: [] } };
+    const mismatch: PictureCheck = { status: 'mismatch', corrected: false, findings: first };
+    // The one regeneration: the first picture goes in as the previous picture
+    // (first image input), the photos follow, and the comment names the fix.
+    const prompt = buildImagePrompt({
+      request: input.request,
+      format: input.format,
+      textMode: input.textMode,
+      hasPrevious: true,
+      photoCount: input.refs.length,
+      photoRoles: input.roles,
+      comment: correctionComment(first),
+    });
+    const retry = node('picture', 1);
+    retry.start(PICTURE_PROMPT_VERSION.id);
+    let second: Picture;
+    try {
+      const model = this.deps.modelFactory(input.request.provider, input.apiKey);
+      second = await model({
+        prompt,
+        references: [input.picture, ...input.refs],
+        aspect: input.format.picture.aspect,
+      });
+      retry.end();
+    } catch (err) {
+      retry.fail(err);
+      return { picture: input.picture, check: mismatch };
+    }
+    const after = await this.judge(input, second, node, 1);
+    if (after === undefined) return { picture: second, check: { status: 'unchecked', corrected: true, findings: [] } };
+    return {
+      picture: second,
+      check: { status: after.length === 0 ? 'clean' : 'mismatch', corrected: true, findings: after },
+    };
   }
 
   private prune(): void {

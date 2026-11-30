@@ -99,6 +99,10 @@
       drawing: 'Drawing the poster…',
       posterTitle: 'Poster',
       posterGaps: 'Missing inputs (the poster still renders): ',
+      posterCheck: 'May not match: ',
+      checkExtra: 'extra',
+      checkMissing: 'missing',
+      checkCount: 'count',
       downloadPng: 'Download PNG',
       adopt: 'Adopt this version',
       adoptedTag: 'adopted',
@@ -236,6 +240,10 @@
       drawing: '海報產生中……',
       posterTitle: '海報',
       posterGaps: '缺少的素材（海報仍會產生）：',
+      posterCheck: '可能與產品不符：',
+      checkExtra: '多出',
+      checkMissing: '缺少',
+      checkCount: '數量',
       downloadPng: '下載 PNG',
       adopt: '採用此版本',
       adoptedTag: '已採用',
@@ -347,6 +355,7 @@
   const posterBox = $('poster');
   const posterImg = $('poster-img');
   const posterGaps = $('poster-gaps');
+  const posterCheck = $('poster-check');
   const textModeSelect = $('text-mode-select');
   const formatSelect = $('format-select');
   const eFormat = $('e-format');
@@ -1511,6 +1520,8 @@
     // Which picture prompt drew this version's picture — the service echoes it
     // back on a recompose and the next zone sets it on picture revisions.
     ...(v.picture_prompt_version ? { picture_prompt_version: v.picture_prompt_version } : {}),
+    // The recorded check of this picture; a recompose echoes it back.
+    ...(v.check ? { check: v.check } : {}),
   });
 
   const EDIT_FIELDS = ['e-headline', 'e-sub', 'e-points', 'e-body', 'e-cta'];
@@ -1533,6 +1544,17 @@
     });
   }
 
+  function mismatchLine(check) {
+    if (!check || check.status !== 'mismatch' || !Array.isArray(check.findings)) return '';
+    const parts = [];
+    for (const f of check.findings) {
+      for (const x of f.extra || []) parts.push(`${t('checkExtra')} ${x}`);
+      for (const x of f.missing || []) parts.push(`${t('checkMissing')} ${x}`);
+      for (const x of f.count_issues || []) parts.push(`${t('checkCount')} ${x}`);
+    }
+    return parts.length ? t('posterCheck') + parts.join(', ') : '';
+  }
+
   function showImageVersion(i) {
     iselected = i;
     renderIVersions();
@@ -1549,6 +1571,11 @@
     } else {
       posterGaps.hidden = true;
     }
+    // One plain line for a mismatch that remains after the one
+    // self-correction; it never blocks anything.
+    const checkLine = mismatchLine(v.check);
+    posterCheck.hidden = checkLine === '';
+    posterCheck.textContent = checkLine;
     $('e-headline').value = v.copy.headline;
     $('e-sub').value = v.copy.sub;
     $('e-points').value = v.copy.selling_points.join('\n');
@@ -1595,6 +1622,7 @@
       comment: meta.comment,
       parent: meta.parent,
       ...(result.picture_prompt_version ? { picture_prompt_version: result.picture_prompt_version } : {}),
+      ...(result.check ? { check: result.check } : {}),
     });
     iselected = imageVersions.length - 1;
     saveImageVersions();

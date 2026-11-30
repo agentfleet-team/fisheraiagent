@@ -243,6 +243,33 @@ export function approvedCopyHash(d: CopyDraft): string {
 export type TextMode = 'compose' | 'model';
 export const TEXT_MODES: readonly TextMode[] = ['compose', 'model'];
 
+// The post-generation check of a picture against the contents descriptions
+// of the products the photos show (intent rule 32, #159). Only products with
+// a finding are kept. `status` is code's verdict: clean (nothing found),
+// mismatch (something remains after the one self-correction), or unchecked
+// (the check call failed or the page never had descriptions to check).
+export const MAX_FINDINGS = 20;
+const findingTextSchema = z.string().trim().min(1).max(MAX_CONTENT_CHARS);
+export const checkFindingSchema = z
+  .object({
+    product: z.string().trim().min(1).max(MAX_NAME_CHARS),
+    missing: z.array(findingTextSchema).max(MAX_FINDINGS),
+    extra: z.array(findingTextSchema).max(MAX_FINDINGS),
+    count_issues: z.array(findingTextSchema).max(MAX_FINDINGS),
+  })
+  .strict();
+export type CheckFinding = z.infer<typeof checkFindingSchema>;
+
+export const pictureCheckSchema = z
+  .object({
+    status: z.enum(['clean', 'mismatch', 'unchecked']),
+    // True when the picture is the one self-correction's output.
+    corrected: z.boolean(),
+    findings: z.array(checkFindingSchema).max(MAX_PRODUCTS),
+  })
+  .strict();
+export type PictureCheck = z.infer<typeof pictureCheckSchema>;
+
 const hashSchema = z.string().regex(/^[0-9a-f]{64}$/, 'a sha256 hex of the approved copy');
 
 // One poster version as the page holds it (the version chain lives in the
@@ -270,6 +297,9 @@ export const imageVersionSchema = z
     // Which picture prompt drew this version (rule 28). Absent on versions
     // made before the field existed.
     picture_prompt_version: pictureVersionSchema.optional(),
+    // The post-generation check recorded on this version (#159). Absent
+    // when the picture was not checked; a recompose echoes it back.
+    check: pictureCheckSchema.optional(),
   })
   .strict();
 export type ImageVersion = z.infer<typeof imageVersionSchema>;

@@ -87,6 +87,21 @@ git tags on `main`.
   to the copy the member approved; anything else is `unapproved_copy`. No
   new server storage: assets and the PNG live only in the job.
 
+- Poster picture pairing and self-check (agentfleet-team/fisheraiagent#159):
+  an image job's photo that links to a brand-profile product with a contents
+  description reaches the image model with the fixed role line "Reference N
+  is <product>. It contains exactly: <items>. Show only these items, in
+  these proportions; add nothing else." A new `check` node sends the
+  generated picture and those descriptions to a vision call on the member's
+  provider (its text model, new `visionmodels.ts` adapter) and reads
+  `{product, missing, extra, count_issues}` per product. Code regenerates
+  once with the mismatch named when any list is non-empty, then judges the
+  corrected picture only to report what remains; a job makes at most one
+  correction, and a failed check or correction never blocks. The result and
+  the version record gain an optional `check`; the page shows a remaining
+  mismatch as one line under the poster. Check log events carry node,
+  attempt and a mismatch count only.
+
 ### Changed
 
 - Poster pictures look like photographs (agentfleet-team/fisheraiagent#152).
