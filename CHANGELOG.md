@@ -9,6 +9,14 @@ git tags on `main`.
 
 ### Added
 
+- Poster picture: no text or marks on objects (agentfleet-team/fisheraiagent#168):
+  the picture prompt now names the risk (no letters, numbers, stamps,
+  embossing, engraving, labels or brand marks on any object, food and
+  packaging included; picture prompt version `photo-2`), and the #159
+  check also reports any visible text or mark as a mismatch, so the one
+  self-correction asks the model to remove it. Text and logo still come
+  from code only.
+
 - Poster brand profile (agentfleet-team/fisheraiagent#157): both job
   contracts gain an optional, strict `brand_profile` — the member's tenant
   data as structured fields (`story`, `products` with `contents`,
