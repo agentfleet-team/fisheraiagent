@@ -2,14 +2,18 @@
 // the brand profile's position block, the position -> purpose -> appeal -> frame order,
 // the drift hint and the rank-claim proof rule.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { checkDraft, checkRevision, memberTextProblem, parseRevision } from '../src/poster/check.js';
 import { brandProfileSchema, positionSchema } from '../src/poster/contract.js';
 import { COPY_GUIDE_BLOCK } from '../src/poster/copyprompt.js';
 import { expertSection } from '../src/poster/guide/expert.js';
 import { POSITION_ROW_KEY, memberHint } from '../src/poster/guide/memberhints.js';
-import { POSITION_GUIDE_LINES, positionPromptLines, rankClaimsIn, rejectedWordsIn } from '../src/poster/guide/position.js';
+import { POSITION_GUIDE_LINES, positionPromptLines, RANK_TERMS_VERSION, rankClaimsIn, rejectedWordsIn } from '../src/poster/guide/position.js';
 import { CopyJobStore } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { brandSourceText, buildDraftPrompt, buildRevisePrompt } from '../src/poster/prompt.js';
@@ -280,5 +284,47 @@ test('job: a position that is passed, empty or absent never blocks and shows no 
     assert.equal(view.status, 'done', JSON.stringify(profile));
     for (const v of view.result?.versions ?? []) assert.ok(!(v.hints ?? []).includes(hint));
     assert.equal(scoreCalls.some((c) => c.body.includes('position_word: smoky')), profile?.position?.word !== undefined);
+  }
+});
+
+test('rank words are versioned data: a term added to the data file is found by unchanged code (seeded failure proves the check can fail)', () => {
+  const file = fileURLToPath(new URL('../guides/data/rank-terms.json', import.meta.url));
+  const data = JSON.parse(readFileSync(file, 'utf8')) as { id: string; version: number; words: string[]; patterns: string[] };
+  assert.equal(data.id, 'rank-terms');
+  assert.equal(RANK_TERMS_VERSION, `rank-terms-v${data.version}`);
+  assert.deepEqual(rankClaimsIn('a zzseededterm tea'), []);
+  const dir = mkdtempSync(join(tmpdir(), 'rank-terms-'));
+  try {
+    const root = fileURLToPath(new URL('..', import.meta.url));
+    // The module loads its data relative to its own path, so a disposable copy
+    // of the source and guide trees reads the edited data.
+    cpSync(join(root, 'src'), join(dir, 'src'), { recursive: true });
+    cpSync(join(root, 'guides'), join(dir, 'guides'), { recursive: true });
+    for (const d of ['formats', 'templates', 'fonts']) cpSync(join(root, d), join(dir, d), { recursive: true });
+    symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'));
+    writeFileSync(join(dir, 'guides', 'data', 'rank-terms.json'), JSON.stringify({ ...data, words: [...data.words, 'zzseededterm'] }));
+    const probe = join(dir, 'probe.mjs');
+    writeFileSync(probe, `import { rankClaimsIn } from './src/poster/guide/position.ts'; console.log(JSON.stringify(rankClaimsIn('a zzseededterm tea')));`);
+    const out = spawnSync(process.execPath, ['--import', 'tsx', probe], { cwd: dir, encoding: 'utf8' });
+    assert.equal(out.status, 0, out.stderr);
+    assert.deepEqual(JSON.parse(out.stdout), ['zzseededterm']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('method labels: a label after a prefix or colon is refused in each member-visible field; ordinary uses pass', () => {
+  const resultFor = (field: 'headline' | 'angle', text: string): string => {
+    const output = structuredClone(GOLDEN.model_output);
+    output.versions[0][field] = text;
+    const result = checkDraft(JSON.stringify(output), SOURCES);
+    return result.ok ? 'accepted' : result.kind;
+  };
+  const labels = ['Method: Positioning', '行銷方法：定位', '策略：定位', 'Positioning', '定位'];
+  for (const field of ['headline', 'angle'] as const) {
+    assert.deepEqual(labels.map((t) => resultFor(field, t)), labels.map(() => 'unreadable'));
+  }
+  for (const text of ['Positioning for chilly evenings', 'A ladder for the pantry', '重新定位你的茶櫃', '在木階梯上喝茶', 'Note: positioning your tea cabinet is easy']) {
+    assert.ok(['accepted', 'advisory'].includes(resultFor('headline', text)), text);
   }
 });

@@ -10,6 +10,9 @@
 // the member's position and the code checks (an unproven rank claim, a
 // rejected word).
 
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
 import type { BrandPosition, BrandProfile } from '../contract.js';
 import { expertSection } from './expert.js';
 
@@ -70,30 +73,30 @@ export function positionPromptLines(position: BrandPosition | undefined): string
 
 // --- the claims check: a rank claim needs a proof item --------------------
 
-// The words of a rank claim. Latin words need a whole-word edge. A phrase of
-// ordinary use ("the first trial lesson", "only in March") is not a rank claim.
-const RANK_SOURCE = [
-  '第一(?![次口眼天步印個杯])',
-  '唯一',
-  '最強',
-  '最棒',
-  '最佳',
-  '最優',
-  '最大',
-  '最好(?!是|先|別|不要|能|可以|在)',
-  String.raw`(?<![a-z0-9])(?:no\.?\s?1|number\s+(?:one|1))(?![a-z0-9])`,
-  String.raw`#1(?![0-9])`,
-  String.raw`(?<![a-z])the\s+(?:best|only|top|leading)(?![a-z])`,
-  String.raw`(?<![a-z])the\s+first(?:\s+[a-z]+){0,3}\s+(?:in|on)(?![a-z])|(?<![a-z])the\s+first\s+(?:to|and\s+only|choice)(?![a-z])`,
-  String.raw`(?<![a-z])(?:best|first)\s+in\s+(?:the\s+)?[a-z]+`,
-  String.raw`(?<![a-z])world'?s\s+(?:best|first|only|leading)(?![a-z])`,
-  // A bare "best" and a superlative of size or age ("Second-largest tea shop")
-  // claim a rank too; "only" before a noun phrase and a place does.
-  String.raw`(?<![a-z])best(?![a-z])`,
-  String.raw`(?<![a-z])(?:(?:second|third|fourth|fifth)[-\s]+)?(?:largest|biggest|oldest|fastest|smallest|cheapest)(?![a-z])`,
-  String.raw`(?<![a-z])(?:second|third|fourth|fifth)[-\s]+(?:best|top)(?![a-z])`,
-  String.raw`(?<![a-z])only(?:\s+[a-z]+){1,3}\s+(?:in|on|of|around|near)\s+(?:the|our|this|town|[a-z]+\s+(?:town|city|street|area))(?![a-z])`,
-];
+// The words of a rank claim are versioned data (guides/data/rank-terms.json):
+// plain words and patterns for terms with an ordinary-use exception ("the first
+// trial lesson", "only in March" are not rank claims). A term is added to the
+// file, never to this module.
+const rankTermsSchema = z.strictObject({
+  id: z.literal('rank-terms'),
+  version: z.number().int().min(1),
+  date: z.string().min(1),
+  note: z.string().min(1),
+  words: z.array(z.string().min(1)),
+  patterns: z.array(z.string().min(1)),
+});
+const RANK_FILE = fileURLToPath(new URL('../../../guides/data/rank-terms.json', import.meta.url));
+const RANK_TERMS = rankTermsSchema.parse(JSON.parse(readFileSync(RANK_FILE, 'utf8')));
+export const RANK_TERMS_VERSION = `${RANK_TERMS.id}-v${RANK_TERMS.version}`;
+const escapeWord = (w: string): string => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// A Latin word is bounded by Latin letters and digits; a CJK word needs no edge.
+const wordSource = (w: string): string => {
+  const ascii = (c: string | undefined): boolean => c !== undefined && /[A-Za-z0-9]/.test(c);
+  return `${ascii(w.at(0)) ? '(?<![A-Za-z0-9])' : ''}${escapeWord(w)}${ascii(w.at(-1)) ? '(?![A-Za-z0-9])' : ''}`;
+};
+const RANK_SOURCE = [...RANK_TERMS.patterns, ...RANK_TERMS.words.map(wordSource)];
+// Fail at load on a pattern that does not compile.
+new RegExp(RANK_SOURCE.join('|'), 'giu');
 const rankPattern = (): RegExp => new RegExp(RANK_SOURCE.join('|'), 'giu');
 
 // The rank claims a text makes, each phrase once. Whether a proof item supports

@@ -89,9 +89,12 @@ const HARD_LABEL_PATTERNS = [
   ...CODE_PATTERNS.map(ASCII_BOUND),
 ];
 // The method terms of the position base are strategy labels. A generated
-// member-visible string that IS such a label ("Positioning", "Ladder", "定位")
-// is refused; the same word inside a sentence is ordinary copy.
-const methodLabelPattern = `^\\s*[\\p{P}\\s]*(?:${METHOD_TERMS.map(escape).join('|')})[\\p{P}\\s]*$`;
+// member-visible string that IS such a label ("Positioning", "Ladder", "定位"),
+// or names one after a prefix and a separator ("Method: Positioning",
+// "行銷方法：定位", "策略 - 定位"), is refused; the same word inside a sentence
+// is ordinary copy. The terms are read from the guide (METHOD_TERMS).
+const methodTerm = `(?:${METHOD_TERMS.map(escape).join('|')})`;
+const methodLabelPattern = `^[\\p{P}\\s]*(?:[^:：=|｜–—\\-\\n]{1,30}[:：=|｜–—\\-]\\s*)?${methodTerm}[\\p{P}\\s]*$`;
 export const methodLabelProblem = (text: string): string | undefined => {
   const t = text.normalize('NFKC').trim();
   return new RegExp(methodLabelPattern, 'iu').test(t) ? `"${t}" is internal vocabulary — use plain words` : undefined;
