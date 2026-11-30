@@ -2,6 +2,7 @@ import {
   MAX_ANGLE_CHARS,
   MAX_FEELING_CHARS,
   draftSchema,
+  OPEN_FIELDS,
   normalizeQuestions,
   purposeSchema,
   questionSchema,
@@ -149,6 +150,10 @@ const purposeInputSchema = z
   .object({ value: purposeSchema, given: z.boolean() })
   .strict();
 
+const openQuestionSchema = z
+  .object({ field: z.enum(OPEN_FIELDS), text: z.string().trim().min(1).max(240) })
+  .strict();
+
 const modelDraftSchema = z
   .object({
     purpose: purposeInputSchema,
@@ -156,6 +161,9 @@ const modelDraftSchema = z
     platform: stringAssumptionSchema,
     brief: frozenBriefSchema,
     questions: z.array(questionSchema).max(3),
+    // Consultant duty 2: offer details, price and period the sources lack are
+    // asked, never invented. They reach the member as plain questions.
+    open_questions: z.array(openQuestionSchema).max(3).optional(),
     versions: z.array(versionInputSchema).length(3),
   })
   .strict();
@@ -316,9 +324,13 @@ function briefProblems(brief: FrozenBrief, sourceText: string): string[] {
   return out;
 }
 
-// The three versions take three different formulas (variant slots).
-function slotProblems(versions: readonly { formula: string }[]): string[] {
-  return new Set(versions.map((v) => v.formula)).size === versions.length ? [] : ['the three versions must take three different formulas'];
+// The three versions take three different formulas and three different hooks
+// (variant slots).
+function slotProblems(versions: readonly { formula: string; hook: string }[]): string[] {
+  const out: string[] = [];
+  if (new Set(versions.map((v) => v.formula)).size !== versions.length) out.push('the three versions must take three different formulas');
+  if (new Set(versions.map((v) => v.hook)).size !== versions.length) out.push('the three versions must take three different hooks');
+  return out;
 }
 
 export interface DraftSources {
@@ -379,7 +391,9 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     audience: parsed.audience,
     platform: parsed.platform,
   };
-  const questions = normalizeQuestions(parsed.questions, assumptions);
+  // An offer or period the member gave needs no question.
+  const open = (parsed.open_questions ?? []).filter((q) => !(q.field === 'offer' && parsed.brief.offer.given) && !(q.field === 'period' && parsed.brief.period.given));
+  const questions = normalizeQuestions([...parsed.questions, ...open], assumptions);
   const problems = [...labelProblems(parsed.versions), ...questionProblems(questions)];
   const own = `${sources.brief}\n${sources.brandText}`;
   problems.push(...briefProblems(parsed.brief, own), ...slotProblems(parsed.versions));

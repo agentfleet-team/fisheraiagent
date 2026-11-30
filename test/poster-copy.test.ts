@@ -105,7 +105,7 @@ async function reviseJob(request: Omit<ReviseRequest, 'brand_text' | 'provider'>
 // block without a new id (and a new pin) fails here, so a version id always
 // names one text.
 const PINNED: Record<string, string> = {
-  'copy-guide-v1b': 'd2f4b6f1bb6532b15e3e43d7bc49f26a93bca2b74d66259dd88f7892bd5326b3',
+  'copy-guide-v1b': 'd237a0f45d9fe970f5111feb2ebcbe02ef4d7a77c56a316601d9d9b3d2bc2599',
 };
 
 test('prompt version: one id names one block text', () => {

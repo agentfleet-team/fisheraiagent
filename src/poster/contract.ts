@@ -202,26 +202,35 @@ export const assumptionsSchema = z
   .strict();
 export type Assumptions = z.infer<typeof assumptionsSchema>;
 
-// One numbered question for a field still assumed. The member answers by
-// number or free text in the comment box.
+// Open details the sources lack (guide: consultant duty 2): the offer, the
+// price and the period are asked, never invented.
+export const OPEN_FIELDS: readonly ['offer', 'price', 'period'] = ['offer', 'price', 'period'];
+export type OpenField = (typeof OPEN_FIELDS)[number];
+
+// One numbered question for a field still assumed, or for an open detail. The
+// member answers by number or free text in the comment box.
 export const questionSchema = z
   .object({
-    field: z.enum(ASSUMPTION_FIELDS),
+    field: z.enum([...ASSUMPTION_FIELDS, ...OPEN_FIELDS]),
     text: z.string().trim().min(1).max(240),
   })
   .strict();
 export type Question = z.infer<typeof questionSchema>;
 
-// Questions in canonical field order, only for fields still assumed, at most
-// three (lesson: questions only after the draft, at most three).
+export const isOpenField = (f: Question['field']): f is OpenField => OPEN_FIELDS.some((o) => o === f);
+
+// Questions in canonical field order, only for fields still assumed, then the
+// open details, at most three together (lesson: questions only after the
+// draft, at most three).
 export function normalizeQuestions(questions: readonly Question[], assumptions: Assumptions): Question[] {
-  const seen = new Set<AssumptionField>();
+  const seen = new Set<Question['field']>();
   const kept = questions.filter((q) => {
-    if (seen.has(q.field) || assumptions[q.field].given) return false;
+    if (seen.has(q.field) || (!isOpenField(q.field) && assumptions[q.field].given)) return false;
     seen.add(q.field);
     return true;
   });
-  return ASSUMPTION_FIELDS.map((f) => kept.find((q) => q.field === f))
+  return [...ASSUMPTION_FIELDS, ...OPEN_FIELDS]
+    .map((f) => kept.find((q) => q.field === f))
     .filter((q): q is Question => q !== undefined)
     .slice(0, 3);
 }

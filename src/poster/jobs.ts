@@ -3,7 +3,7 @@ import { checkDraft, checkRevision, parseDraft, parseRevision, type CheckResult,
 import { judgeHeadlines } from './judge.js';
 import { applyAnswers, applyReplacements, parseComment } from './comment.js';
 import { COPY_PROMPT_VERSION, FRAME_OF } from './copyprompt.js';
-import { isReviseRequest, normalizeQuestions, type Assumptions, type CopyResult, type CopyVersion, type CopyJobRequest, type CopyRequest, type Provider, type Purpose, type Question, type ReviseRequest, type Stage } from './contract.js';
+import { isOpenField, isReviseRequest, normalizeQuestions, type Assumptions, type CopyResult, type CopyVersion, type CopyJobRequest, type CopyRequest, type Provider, type Purpose, type Question, type ReviseRequest, type Stage } from './contract.js';
 import { errorView, PosterError, posterCodeOf, type PosterErrorCode, type PosterErrorView } from './errors.js';
 import { logLine, type PosterLogFields, type PosterLogSink, type PosterNode } from './log.js';
 import type { CopyModel } from './models.js';
@@ -267,7 +267,10 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
   // A numbered answer marks its field given before the model sees the job.
   let assumptions = applyAnswers(prior, parsed.answers);
   if (request.purpose !== undefined) assumptions = { ...assumptions, purpose: { value: request.purpose, given: true } };
-  const questions = normalizeQuestions(pending, assumptions);
+  const questions = normalizeQuestions(
+    pending.filter((q) => !isOpenField(q.field) || !parsed.openAnswers.has(q.field)),
+    assumptions,
+  );
 
   // Only literal replacements ("headline: X"): the member's text is applied
   // verbatim and the job makes no model call at all.

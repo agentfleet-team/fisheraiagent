@@ -1,4 +1,5 @@
 import { COPY_GUIDE_BLOCK } from './copyprompt.js';
+import { MAX_FAB } from './guide/expert.js';
 import type { Assumptions, BrandProfile, CopyRequest, ReviseRequest } from './contract.js';
 
 export const SYSTEM_PROMPT = [
@@ -17,7 +18,8 @@ export const SYSTEM_PROMPT = [
   '"platform" ({"value": string, "given": boolean}),',
   '"brief" ({"proposition": {"value": string, "given": boolean}, "offer": {"value": string, "given": boolean}, "period": {"value": string, "given": boolean}, "proof": {"items": array of strings, "given": boolean}}),',
   '"questions" (array of {"field": "purpose"|"audience"|"platform", "text": string}; empty when every field is given),',
-  '"versions" (array of exactly 3 objects): each "headline" (string), "sub" (string), "body" (string), "selling_points" (array of 0 to 3 objects {"feature": string, "benefit": string, "source": "REQUEST"|"BRAND", "quote": string}), "cta" (string), "angle" (string), "feeling" (string), "hook" (one of the hook menu), "formula" (one of the variant formulas; the three differ), "life_forces" (array of 1 or 2 driver numbers), "considered" (array of the 3 driver numbers you weighed; every number in "life_forces" comes from it), "headline_leads" (the driver number the headline leads with; it equals the first number in "life_forces").',
+  '"open_questions" (optional array of {"field": "offer"|"price"|"period", "text": string}; the offer details, price or period the sources lack; with "questions" at most three),',
+  `"versions" (array of exactly 3 objects): each "headline" (string), "sub" (string), "body" (string), "selling_points" (array of 0 to ${MAX_FAB} objects {"feature": string, "benefit": string, "source": "REQUEST"|"BRAND", "quote": string}), "cta" (string), "angle" (string), "feeling" (string), "hook" (one of the hook menu; the three differ), "formula" (one of the variant formulas; the three differ), "life_forces" (array of 1 or 2 driver numbers), "considered" (array of the 3 driver numbers you weighed; every number in "life_forces" comes from it), "headline_leads" (the driver number the headline leads with; it equals the first number in "life_forces").`,
 ].join('\n');
 
 // The audience the brand profile names, with what each segment cares about and
@@ -31,8 +33,15 @@ export function audienceLines(profile: BrandProfile | undefined): string[] {
   );
 }
 
+// The products the brand profile names, one line each with what each holds.
+// A product fact is a brand fact: the prompt carries it and the fact check and
+// the quote check count it with the BRAND TEXT.
+export function productLines(profile: BrandProfile | undefined): string[] {
+  return (profile?.products ?? []).map((p) => [p.name, p.contents.length === 0 ? '' : `contains: ${p.contents.join('; ')}`].filter((t) => t !== '').join('; '));
+}
+
 export function brandSourceText(request: Pick<CopyRequest, 'brand_text' | 'brand_profile'>): string {
-  return [request.brand_text, ...audienceLines(request.brand_profile)].filter((t) => t !== '').join('\n');
+  return [request.brand_text, ...productLines(request.brand_profile), ...audienceLines(request.brand_profile)].filter((t) => t !== '').join('\n');
 }
 
 type PromptRequest = Pick<CopyRequest, 'brief' | 'brand_text' | 'purpose' | 'brand_profile'>;
@@ -40,15 +49,9 @@ type PromptRequest = Pick<CopyRequest, 'brief' | 'brand_text' | 'purpose' | 'bra
 export function buildDraftPrompt(request: PromptRequest): string {
   const audience = audienceLines(request.brand_profile);
   return [
-    '<brief>',
-    request.brief,
-    '</brief>',
-    '<brand_text>',
-    request.brand_text === '' ? '(none given)' : request.brand_text,
-    '</brand_text>',
-    ...(audience.length === 0
-      ? []
-      : ['<audience>', ...audience.map((a) => `- ${a}`), '</audience>', 'The AUDIENCE lines are brand facts: write to the pain or fear they name, and use their words as BRAND quotes.']),
+    ...sources(request),
+    ...(audience.length === 0 ? [] : ['The AUDIENCE lines are brand facts: write to the pain or fear they name, and use their words as BRAND quotes.']),
+    ...(productLines(request.brand_profile).length === 0 ? [] : ['The PRODUCTS lines are brand facts: use their words as BRAND quotes.']),
     request.purpose === undefined
       ? 'The member did not state a purpose. Infer it from the BRIEF and mark it given=false.'
       : `The member states the purpose: ${request.purpose}.`,
@@ -81,7 +84,7 @@ export const SYSTEM_PROMPT_REVISE = [
   'Write in the language of the BRIEF. Use sentence case: capitalize only the first word of a sentence and proper names that appear in the sources.',
   COPY_GUIDE_BLOCK,
   'Reply with one JSON object and nothing else, with the key "changes" and these optional keys:',
-  '"changes" (object, required): the fields the comment names, each with its complete new text. Valid fields: "headline" (string), "sub" (string), "body" (string), "selling_points" (array of 0 to 3 objects {"feature", "benefit", "source", "quote"}), "cta" (string). Name at least one.',
+  `"changes" (object, required): the fields the comment names, each with its complete new text. Valid fields: "headline" (string), "sub" (string), "body" (string), "selling_points" (array of 0 to ${MAX_FAB} objects {"feature", "benefit", "source", "quote"}), "cta" (string). Name at least one.`,
   '"angle" (string): a new plain-language label, only when the approach changed.',
   '"feeling" (string): a new plain phrase, only when it changed.',
   '"life_forces" (array of 1 or 2 driver numbers): the drivers the revision leans on. With it, send "considered" (the 3 driver numbers weighed; "life_forces" comes from them) and "headline_leads" (the first number in "life_forces").',
@@ -89,8 +92,9 @@ export const SYSTEM_PROMPT_REVISE = [
   '"questions" (array): updated [{"field", "text"}] for fields still assumed; omit to keep the current ones.',
 ].join('\n');
 
-const sources = (request: Pick<CopyRequest, 'brief' | 'brand_text' | 'brand_profile'>): string[] => {
+function sources(request: Pick<CopyRequest, 'brief' | 'brand_text' | 'brand_profile'>): string[] {
   const audience = audienceLines(request.brand_profile);
+  const products = productLines(request.brand_profile);
   return [
     '<brief>',
     request.brief,
@@ -98,9 +102,10 @@ const sources = (request: Pick<CopyRequest, 'brief' | 'brand_text' | 'brand_prof
     '<brand_text>',
     request.brand_text === '' ? '(none given)' : request.brand_text,
     '</brand_text>',
+    ...(products.length === 0 ? [] : ['<products>', ...products.map((a) => `- ${a}`), '</products>']),
     ...(audience.length === 0 ? [] : ['<audience>', ...audience.map((a) => `- ${a}`), '</audience>']),
   ];
-};
+}
 
 export function buildRevisePrompt(request: ReviseRequest, assumptions: Assumptions): string {
   return [

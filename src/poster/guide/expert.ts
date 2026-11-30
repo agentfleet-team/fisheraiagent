@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { PURPOSES, type Purpose } from '../contract.js';
+import { LATIN_GUIDE } from './latin.js';
 
 export const EXPERT_VERSION = 'expert-guide-v1';
 
@@ -235,7 +236,9 @@ export function fieldRuleProblems(copy: FieldLike, purpose: Purpose, brief: stri
   if (FIELD_RULES.propositionPattern.test(NFKC(copy.headline))) {
     out.push('the headline joins a second offer to the first');
   }
-  // The body never holds the verb of the CTA.
+  // The body never holds the verb of the CTA, in any script: the CJK verbs
+  // from the guide rows, the Latin verbs from the character guides, and the
+  // whole CTA text.
   let cta = NFKC(copy.cta).trim();
   for (const prefix of [...NINE.ctaPrefixes].sort((a, b) => b.length - a.length)) {
     if (prefix !== '' && cta.startsWith(prefix)) {
@@ -243,8 +246,15 @@ export function fieldRuleProblems(copy: FieldLike, purpose: Purpose, brief: stri
       break;
     }
   }
+  const body = NFKC(copy.body);
+  const before = out.length;
   const verb = NINE.ctaVerbs[purpose].find((v) => cta.startsWith(v));
-  if (verb !== undefined && NFKC(copy.body).includes(verb)) out.push(`the body holds the CTA verb "${verb}"`);
+  if (verb !== undefined && body.includes(verb)) out.push(`the body holds the CTA verb "${verb}"`);
+  const word = /^\p{L}+/u.exec(cta.toLowerCase())?.[0];
+  if (word !== undefined && LATIN_GUIDE[purpose].cta_verbs.includes(word) && new RegExp(`(?<![\\p{L}])${word}(?![\\p{L}])`, 'iu').test(body)) {
+    out.push(`the body holds the CTA verb "${word}"`);
+  }
+  if (out.length === before && /\s/u.test(cta) && body.toLowerCase().includes(cta.toLowerCase())) out.push('the body holds the CTA text');
   return out;
 }
 
@@ -260,9 +270,10 @@ export function propositionProblems(proposition: PropositionLike): string[] {
   return out;
 }
 
-// A quote is a verbatim fragment of a source: NFKC, lower case, spaces folded.
-const fold = (s: string): string => NFKC(s).toLowerCase().replace(/\s+/gu, ' ').trim();
+// A quote is a verbatim fragment of a source: the same bytes, no folding of
+// case, spaces or width. The fragment is trimmed at its ends only (the schema
+// trims it too).
 export const isFragmentOf = (fragment: string, source: string): boolean => {
-  const f = fold(fragment);
-  return f !== '' && fold(source).includes(f);
+  const f = fragment.trim();
+  return f !== '' && source.includes(f);
 };

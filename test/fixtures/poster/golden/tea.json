@@ -50,10 +50,10 @@
         "body": "Tidewater Tea blends smoked black tea with orange peel and packs it in a reusable tin. Each tin holds 12 tea bags, and the tin keeps the tea fresh.",
         "selling_points": [
           {
-            "feature": "Smoked black tea with orange peel",
+            "feature": "smoked black tea with orange peel",
             "benefit": "something you can count on",
             "source": "BRAND",
-            "quote": "Smoked black tea with orange peel"
+            "quote": "smoked black tea with orange peel"
           },
           {
             "feature": "12 tea bags in each tin",
@@ -90,16 +90,16 @@
         "body": "Give a tin of smoked black tea with orange peel. It holds 12 tea bags, keeps the tea fresh, and is made to be refilled.",
         "selling_points": [
           {
-            "feature": "A reusable tin",
+            "feature": "a reusable tin",
             "benefit": "something you can count on",
             "source": "BRAND",
-            "quote": "A reusable tin"
+            "quote": "a reusable tin"
           },
           {
-            "feature": "Smoked black tea with orange peel",
+            "feature": "smoked black tea with orange peel",
             "benefit": "something you can count on",
             "source": "BRAND",
-            "quote": "Smoked black tea with orange peel"
+            "quote": "smoked black tea with orange peel"
           },
           {
             "feature": "12 tea bags",
@@ -141,10 +141,10 @@
             "quote": "The tin keeps the tea fresh"
           },
           {
-            "feature": "Made to be refilled",
+            "feature": "made to be refilled",
             "benefit": "something you can count on",
             "source": "BRAND",
-            "quote": "Made to be refilled"
+            "quote": "made to be refilled"
           }
         ],
         "cta": "Pick up your tin",

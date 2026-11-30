@@ -19,8 +19,20 @@ import { fakeImageProviderFetch, fakeProviderFetch, fakeVisionProviderFetch, typ
 import { FakeOidcProvider, freePort } from '../fakes.js';
 import { TEST_PICTURE, TEST_PICTURE_B64 } from '../poster-image-helpers.js';
 
-const GOOD = readFileSync(new URL('../fixtures/poster/draft-good.json', import.meta.url), 'utf8');
 const BRAND = readFileSync(new URL('../fixtures/poster/brand.txt', import.meta.url), 'utf8');
+// The fake model's reply must hold for the brief and the brand each case
+// submits. Most cases send a brief without "350 ml stoneware", so the one
+// REQUEST quote of the shared draft becomes a BRAND quote the brand text holds.
+const GOOD = (() => {
+  const draft = JSON.parse(readFileSync(new URL('../fixtures/poster/draft-good.json', import.meta.url), 'utf8'));
+  for (const v of draft.versions) {
+    for (const p of v.selling_points) {
+      if (p.source === 'REQUEST') Object.assign(p, { feature: '350 ml', source: 'BRAND', quote: 'Our mugs hold 350 ml' });
+    }
+  }
+  assert.ok(BRAND.includes('Our mugs hold 350 ml'));
+  return JSON.stringify(draft);
+})();
 const KEY = 'WEB-POSTER-KEY-OPENAI-q1w2';
 const MODELS = { gemini: 'gem-model', openai: 'oai-model', xai: 'xai-model' } as const;
 const SHOTS = fileURLToPath(new URL('./out/', import.meta.url));

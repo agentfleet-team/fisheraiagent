@@ -405,7 +405,7 @@ components:
       additionalProperties: false
       required: [field, text]
       properties:
-        field: { type: string, enum: [purpose, audience, platform] }
+        field: { type: string, enum: [purpose, audience, platform, offer, price, period] }
         text: { type: string, maxLength: 240 }
     CopyResult:
       description: |

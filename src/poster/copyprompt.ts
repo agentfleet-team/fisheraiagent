@@ -8,7 +8,8 @@
 // this block to the version and fails when the text moves without a bump.
 
 import { PURPOSES } from './contract.js';
-import { EXPERT_PROMPT_LINES, EXPERT_VERSION, HOOKS, VARIANT_FORMULAS } from './guide/expert.js';
+import { EXPERT_PROMPT_LINES, EXPERT_VERSION, FRAME_OF, HOOKS, MAX_FAB, VARIANT_FORMULAS } from './guide/expert.js';
+import { LATIN_GUIDE, LATIN_VERSION } from './guide/latin.js';
 import { BLIND_SPOTS, BLIND_SPOTS_VERSION } from './guide/blindspots.js';
 import { FRAME_LIBRARY, FRAMES_VERSION } from './guide/frames.js';
 import {
@@ -30,6 +31,7 @@ export const GUIDE_DATA_VERSIONS: Readonly<Record<string, string>> = {
   frames: FRAMES_VERSION,
   blindspots: BLIND_SPOTS_VERSION,
   expert: EXPERT_VERSION,
+  latin: LATIN_VERSION,
 };
 
 export { FRAME_IDS, FRAME_OF, type FrameId } from './guide/expert.js';
@@ -40,10 +42,17 @@ export { FRAME_IDS, FRAME_OF, type FrameId } from './guide/expert.js';
 const purposeLines: readonly string[] = [
   `The purposes are ${PURPOSES.join(', ')}. The frame each purpose writes on is in the "Frame instructions" row below; the frame's definition is in the library further down.`,
   ...EXPERT_PROMPT_LINES,
+  'Latin briefs keep the character guides below. A CJK brief uses the ideograph bands in the guide data rows above:',
+  ...PURPOSES.map((id) => {
+    const g = LATIN_GUIDE[id];
+    const identity = g.identity_line ? ' Add one line in the body that says who the brand is.' : '';
+    return `- ${id}: write on ${FRAME_OF[id]}; the frame's definition is in the library below. Field map: ${g.frame_hint}.${identity} CTA verbs that fit: ${g.cta_verbs.join(', ')}. Length guide in characters, roughly: headline ${g.bands.headline}, sub ${g.bands.sub}, body ${g.bands.body}, cta ${g.bands.cta}.`;
+  }),
   `Hook menu (internal): each version names one hook from ${HOOKS.join(', ')} in "hook".`,
   `Variant slots (internal): each version names one formula from ${VARIANT_FORMULAS.join(', ')} in "formula", and the three formulas differ. The formula shapes the approach, never a fact.`,
   'Brief: the reply holds a "brief" object with "proposition", "offer" and "period" (each {"value", "given"}; empty "value" with given=false when the sources lack it) and "proof" ({"items": [], "given"}; every item is a verbatim fragment of the BRIEF or the BRAND TEXT, and the list is empty when no proof was supplied).',
-  'Selling points: each version holds up to three {"feature", "benefit", "source", "quote"} objects. "source" is REQUEST when the quote is in the BRIEF and BRAND when it is in the BRAND TEXT. "quote" is a verbatim fragment of that source and "feature" is a verbatim fragment of the quote. Give none when the sources hold nothing to quote.',
+  `Selling points: each version holds up to ${MAX_FAB} {"feature", "benefit", "source", "quote"} objects. "source" is REQUEST when the quote is in the BRIEF and BRAND when it is in the BRAND TEXT. "quote" is a verbatim fragment of that source and "feature" is a verbatim fragment of the quote. Give none when the sources hold nothing to quote. A quote matches the source byte for byte: same letters, same case, same spaces.`,
+  'Open questions (internal): when the sources lack offer details, the price or the period, never invent them. List each as an entry of "open_questions" with "field" (offer, price or period) and one short "text" the member can answer. Together with "questions" there are at most three.',
 ];
 
 const lifeForceLines: readonly string[] = LIFE_FORCE_8.map(

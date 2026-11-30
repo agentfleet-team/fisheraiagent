@@ -1,5 +1,6 @@
 import { FRAME_IDS } from './copyprompt.js';
 import { BLIND_SPOTS } from './guide/blindspots.js';
+import { HOOKS, VARIANT_FORMULAS } from './guide/expert.js';
 import { FRAME_LIBRARY } from './guide/frames.js';
 import { LIFE_FORCE_8 } from './guide/lf8.js';
 
@@ -29,6 +30,12 @@ export const frameNames = (id: string): string[] => {
   return [...new Set([id.toLowerCase(), words, ...(id === '4Ps' ? ['4ps', "4p's"] : [])])];
 };
 
+// A hook code and a variant formula code is internal too. The hook words that
+// are also plain words ("question", "ease") are refused only when written as
+// the code: "<hook> hook". A hook written with a hyphen and a formula code are
+// refused as written, and with the hyphen read as a space.
+const hookTerms = (h: string): string[] => [...new Set([`${h} hook`, `${h.replace(/-/g, ' ')} hook`, ...(h.includes('-') ? [h, h.replace(/-/g, ' ')] : [])])];
+
 export const INTERNAL_TERMS: readonly string[] = [
   ...new Set(
     [
@@ -36,6 +43,8 @@ export const INTERNAL_TERMS: readonly string[] = [
       ...FRAME_LIBRARY.flatMap((f) => [...frameNames(f.id), ...f.hidden]),
       ...BLIND_SPOTS.map((b) => b.id.toLowerCase()),
       ...LIFE_FORCE_8.map((f) => f.name.toLowerCase()),
+      ...HOOKS.flatMap((h) => hookTerms(h.toLowerCase())),
+      ...VARIANT_FORMULAS.map((f) => f.toLowerCase()),
       ...RUBRIC_TERMS,
     ].map((t) => t.trim()),
   ),
