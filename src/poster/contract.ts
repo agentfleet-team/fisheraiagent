@@ -137,6 +137,9 @@ export const joinLinkSchema = z.string().trim().refine(isJoinLink, { error: 'a j
 
 export const brandProfileSchema = z
   .strictObject({
+    // The shop name, in the member's words: the QR template prints it beside
+    // the card as the join identity (template 1.4).
+    name: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
     story: z.string().max(MAX_BRAND_TEXT_CHARS).optional(),
     position: positionSchema.optional(),
     // The two words that select a prohibited-claim pack (guide: jurisdiction
@@ -495,6 +498,13 @@ export const imageJobRequestSchema = z
     // may stay empty; every other field is still required.
     const r = ctx.value;
     const { template } = resolveJobLayout(r, DEFAULT_FORMAT_ID);
+    // A code-text-only template (compose_only, template 1.4) draws its own
+    // text: its treatment and safe bands exist only in the compose path, so
+    // model-text mode is refused plainly rather than silently degrading.
+    const mode = r.text_mode ?? r.previous?.text_mode ?? 'compose';
+    if (template.compose_only && mode !== 'compose') {
+      ctx.issues.push({ code: 'custom', path: ['text_mode'], input: mode, message: 'this template draws its own text' });
+    }
     const optional = new Set(template.optional_fields);
     const check = (copy: z.infer<typeof jobCopySchema>, path: (string | number)[]): void => {
       for (const f of COPY_OPTIONAL_CAPABLE) {

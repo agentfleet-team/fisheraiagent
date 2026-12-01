@@ -53,6 +53,10 @@
       coloursTitle: 'Brand colours',
       coloursHint: 'Up to three: one main colour plus tints and one accent.',
       colourAdd: 'Add a colour',
+      brandNameLabel: 'Shop name (printed on the poster)',
+      joinLinkTitle: 'Join link',
+      joinLinkHint: 'The web address a QR poster sends customers to — a LINE official account, an Instagram page or a group link. Starts with http:// or https://.',
+      joinLinkLabel: 'Join link (http:// or https://)',
       photoLinkLabel: 'Which product this photo shows',
       photoNoProduct: 'not linked',
       photoRoleLabel: 'How the photo is used',
@@ -87,6 +91,8 @@
       knowPositionProof: 'Facts that back your word',
       knowPositionRejected: 'Ideas you will not claim',
       knowColours: 'Colours',
+      knowBrandName: 'Shop name',
+      knowJoinLink: 'Join link',
       knowLogo: 'Logo',
       knowPhotos: 'Photos',
       knowNone: 'none yet',
@@ -97,7 +103,7 @@
       knowHistory: 'Version history',
       knowChangeStart: 'first save',
       knowChangeNone: 'no count change',
-      knowField: { story: 'story', products: 'products', audience: 'segments', position: 'one-word details', colours: 'colours', logo: 'logo', photos: 'photos' },
+      knowField: { story: 'story', products: 'products', audience: 'segments', position: 'one-word details', colours: 'colours', logo: 'logo', photos: 'photos', name: 'shop name', join_link: 'join link' },
       exportProfile: 'Export profile',
       importProfile: 'Import profile',
       importDone: 'Profile imported.',
@@ -136,6 +142,8 @@
       posterTitle: 'Poster',
       posterGaps: 'Good to know (the poster is still made): ',
       noteNoLogo: 'no logo added yet',
+      noteNoName: 'no shop name added yet',
+      noteNoJoin: 'no join link added yet',
       noteNoPhotos: 'no product photos added yet',
       noteNoProduct: 'only style photos were added, so the product itself was not shown to the picture maker',
       noteTooMany: '{zone}: only some fit this template, the rest were left out',
@@ -146,6 +154,7 @@
       zonePoints: 'Selling points',
       zoneBody: 'Body text',
       zoneCta: 'Call to action',
+      zoneShopName: 'Shop name',
       zoneOther: 'Text',
       posterNotKept: 'This poster version could not be kept in this browser. It will be gone after you reload.',
       posterCheck: 'May not match: ',
@@ -259,6 +268,10 @@
       coloursTitle: '品牌色',
       coloursHint: '至多三色：一個主色加淺色與一個強調色。',
       colourAdd: '新增顏色',
+      brandNameLabel: '店名（會印在海報上）',
+      joinLinkTitle: '加入連結',
+      joinLinkHint: '掃碼海報要帶客人去的網址——LINE 官方帳號、Instagram 專頁或群組連結，以 http:// 或 https:// 開頭。',
+      joinLinkLabel: '加入連結（http:// 或 https://）',
       photoLinkLabel: '這張照片是哪個產品',
       photoNoProduct: '未連結',
       photoRoleLabel: '這張照片的用途',
@@ -293,6 +306,8 @@
       knowPositionProof: '支持這個詞的事實',
       knowPositionRejected: '你不想主打的說法',
       knowColours: '品牌色',
+      knowBrandName: '店名',
+      knowJoinLink: '加入連結',
       knowLogo: '標誌',
       knowPhotos: '照片',
       knowNone: '尚無',
@@ -303,7 +318,7 @@
       knowHistory: '版本紀錄',
       knowChangeStart: '第一次儲存',
       knowChangeNone: '數量沒有變化',
-      knowField: { story: '故事', products: '產品', audience: '客群', position: '那個詞的內容', colours: '顏色', logo: '標誌', photos: '照片' },
+      knowField: { story: '故事', products: '產品', audience: '客群', position: '那個詞的內容', colours: '顏色', logo: '標誌', photos: '照片', name: '店名', join_link: '加入連結' },
       exportProfile: '匯出品牌檔',
       importProfile: '匯入品牌檔',
       importDone: '品牌檔已匯入。',
@@ -342,6 +357,8 @@
       posterTitle: '海報',
       posterGaps: '提醒（海報仍會產生）：',
       noteNoLogo: '尚未加入標誌',
+      noteNoName: '尚未填店名',
+      noteNoJoin: '尚未填入加入連結',
       noteNoPhotos: '尚未加入產品照片',
       noteNoProduct: '只加入了風格參考照片，圖片中的產品並未依照實物呈現',
       noteTooMany: '{zone}：此版型放不下全部，多的已略過',
@@ -352,6 +369,7 @@
       zonePoints: '賣點',
       zoneBody: '內文',
       zoneCta: '行動呼籲',
+      zoneShopName: '店名',
       zoneOther: '文字',
       posterNotKept: '這個海報版本無法保存在此瀏覽器，重新整理後會消失。',
       posterCheck: '可能與產品不符：',
@@ -462,6 +480,8 @@
   const LS_AUDIENCE = 'poster.audience';
   const LS_POSITION = 'poster.position';
   const LS_COLOURS = 'poster.colours';
+  const LS_BRAND_NAME = 'poster.brandName';
+  const LS_JOIN_LINK = 'poster.joinLink';
   const LS_BRAND_STORE = 'poster.brandVersions';
   const LS_JOB_LOG = 'poster.jobLog';
   const LS_WELCOME_DISMISSED = 'poster.welcomeDismissed';
@@ -713,6 +733,8 @@
   let audience = cleanAudience(loadJson(LS_AUDIENCE, []));
   let colours = cleanColours(loadJson(LS_COLOURS, []));
   let position = cleanPosition(loadJson(LS_POSITION, null));
+  let brandName = cleanText(localStorage.getItem(LS_BRAND_NAME) ?? '', 120) ?? '';
+  let joinLink = cleanText(localStorage.getItem(LS_JOIN_LINK) ?? '', 200) ?? '';
   const persistProfile = () => {
     try {
       localStorage.setItem(LS_PRODUCTS, JSON.stringify(products));
@@ -720,6 +742,10 @@
       localStorage.setItem(LS_COLOURS, JSON.stringify(colours));
       if (position === undefined) localStorage.removeItem(LS_POSITION);
       else localStorage.setItem(LS_POSITION, JSON.stringify(position));
+      if (brandName === '') localStorage.removeItem(LS_BRAND_NAME);
+      else localStorage.setItem(LS_BRAND_NAME, brandName);
+      if (joinLink === '') localStorage.removeItem(LS_JOIN_LINK);
+      else localStorage.setItem(LS_JOIN_LINK, joinLink);
     } catch {
       // Quota exceeded: the profile still works for this session.
     }
@@ -850,7 +876,13 @@
   for (const name of POSITION_INPUTS) {
     $(`position-${name}`).addEventListener('input', () => { position = readPosition(); persistProfile(); });
   }
-  const renderProfile = () => { renderProducts(); renderAudience(); renderPosition(); renderColours(); };
+  const renderBasics = () => {
+    $('brand-name').value = brandName;
+    $('join-link').value = joinLink;
+  };
+  $('brand-name').addEventListener('input', () => { brandName = $('brand-name').value.trim().slice(0, 120); persistProfile(); });
+  $('join-link').addEventListener('input', () => { joinLink = $('join-link').value.trim().slice(0, 200); persistProfile(); });
+  const renderProfile = () => { renderBasics(); renderProducts(); renderAudience(); renderPosition(); renderColours(); };
   $('product-add').addEventListener('click', () => { products.push({ name: '', contents: [] }); renderProducts(); });
   $('audience-add').addEventListener('click', () => { audience.push({ name: '' }); renderAudience(); });
   $('colour-add').addEventListener('click', () => { colours.push('#0b2d50'); persistProfile(); renderColours(); });
@@ -858,9 +890,22 @@
   // lives on the photo); copy jobs carry the text fields. Top-level logo and
   // photos stay unset — the profile is the carrier and wins nothing a job
   // already named.
+  // A join link is a web address a phone opens: http or https, with a host —
+  // the same rule the contract's joinLinkSchema applies. An invalid value
+  // stays typed in the field but never reaches the wire.
+  const isJoinLink = (v) => {
+    if (v.length === 0 || v.length > 200 || /\s/.test(v)) return false;
+    try {
+      const url = new URL(v);
+      return (url.protocol === 'https:' || url.protocol === 'http:') && url.hostname !== '';
+    } catch {
+      return false;
+    }
+  };
   const brandProfile = (withAssets) => {
     const p = {};
     const story = brandText();
+    if (brandName !== '') p.name = brandName;
     if (story) p.story = story;
     const ps = cleanProducts(products);
     if (ps.length) p.products = ps;
@@ -868,6 +913,7 @@
     if (as.length) p.audience = as;
     if (position !== undefined) p.position = { ...position };
     if (colours.length) p.colours = [...colours];
+    if (isJoinLink(joinLink)) p.join_link = joinLink;
     if (withAssets) {
       if (logo) p.logo = logo;
       if (photos.length) p.photos = photos;
@@ -1191,6 +1237,8 @@
     $('know-version').textContent = fmt('knowVersion', { v: s.version, d: dateLabel(s.saved_at) });
     const none = t('knowNone');
     counts.append(
+      knowRow(t('knowBrandName'), s.name ?? none),
+      knowRow(t('knowJoinLink'), s.join_link ?? none),
       knowRow(t('knowStory'), s.story_chars ? fmt('knowStoryValue', { n: s.story_chars }) : none),
       knowRow(`${t('knowProducts')} (${s.products.length})`, s.products.length ? s.products.map((p) => p.name).join(', ') : none),
       knowRow(`${t('knowAudience')} (${s.audience.length})`, s.audience.length ? s.audience.join(', ') : none),
@@ -1289,6 +1337,8 @@
     localStorage.removeItem(LS_AUDIENCE);
     localStorage.removeItem(LS_POSITION);
     localStorage.removeItem(LS_COLOURS);
+    localStorage.removeItem(LS_BRAND_NAME);
+    localStorage.removeItem(LS_JOIN_LINK);
     localStorage.removeItem(LS_BRAND_STORE);
     localStorage.removeItem(LS_JOB_LOG);
     localStorage.removeItem(LS_WELCOME_DISMISSED);
@@ -1307,6 +1357,8 @@
     audience = [];
     position = undefined;
     colours = [];
+    brandName = '';
+    joinLink = '';
     brandInput.value = '';
     refreshSettingsState();
     renderAssets();
@@ -1351,6 +1403,8 @@
     audience = cleanAudience(data.audience);
     position = cleanPosition(data.position);
     colours = cleanColours(data.colours);
+    brandName = cleanText(data.name, 120) ?? '';
+    joinLink = typeof data.join_link === 'string' && isJoinLink(data.join_link.trim()) ? data.join_link.trim() : '';
     persistProfile();
     if (isAsset(data.logo)) logo = data.logo;
     if (Array.isArray(data.photos)) {
@@ -1574,8 +1628,26 @@
         selectedTemplate = tpl.id;
         localStorage.setItem(LS_TEMPLATE, tpl.id);
         renderTemplateGrid();
+        syncTextModeOffer();
       });
       templateGrid.append(card);
+    }
+  }
+
+  // A code-text-only template (compose_only, template 1.4) draws its own
+  // text: the picker offers no model-text mode for it, and a stored model
+  // choice falls back to compose while it is selected.
+  const selectedTemplateRecord = () => (config.templates ?? []).find((x) => x.id === selectedTemplate);
+  function syncTextModeOffer() {
+    const only = selectedTemplateRecord()?.compose_only === true;
+    const opt = textModeSelect.querySelector('option[value="model"]');
+    if (opt) {
+      opt.hidden = only;
+      opt.disabled = only;
+    }
+    if (only && textModeSelect.value === 'model') {
+      textModeSelect.value = 'compose';
+      localStorage.setItem(LS_TEXT_MODE, 'compose');
     }
   }
 
@@ -1607,11 +1679,13 @@
     const last = localStorage.getItem(LS_TEMPLATE);
     selectedTemplate = list.some((x) => x.id === last) ? last : (defaultFor('conversion') ?? list[0])?.id ?? '';
     renderTemplateGrid();
+    syncTextModeOffer();
   }
   purposeSelect.addEventListener('change', () => {
     const d = purposeSelect.value ? defaultFor(purposeSelect.value) : undefined;
     if (d) selectedTemplate = d.id;
     renderTemplateGrid();
+    syncTextModeOffer();
   });
   categorySelect.addEventListener('change', renderTemplateGrid);
 
@@ -2324,11 +2398,13 @@
 
   // The page and the service speak in codes (`too_many:points`); a member
   // reads plain words. Unknown codes are left out rather than shown raw.
-  const ZONE_KEYS = { headline: 'zoneHeadline', sub: 'zoneSub', points: 'zonePoints', body: 'zoneBody', cta: 'zoneCta' };
+  const ZONE_KEYS = { headline: 'zoneHeadline', sub: 'zoneSub', points: 'zonePoints', benefits: 'zonePoints', body: 'zoneBody', cta: 'zoneCta', 'shop-name': 'zoneShopName' };
   function plainNotes(gaps, flags) {
     const out = [];
     for (const g of Array.isArray(gaps) ? gaps : []) {
       if (g === 'logo') out.push(t('noteNoLogo'));
+      else if (g === 'shop_name') out.push(t('noteNoName'));
+      else if (g === 'join_link') out.push(t('noteNoJoin'));
       else if (g === 'photos') out.push(t('noteNoPhotos'));
       else if (g === 'product') out.push(t('noteNoProduct'));
     }

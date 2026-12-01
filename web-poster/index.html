@@ -52,6 +52,8 @@
     <textarea id="brand-input" rows="8" spellcheck="false"></textarea>
     <label for="brand-file" data-i18n="brandFile">Or load a .txt or .md file</label>
     <input id="brand-file" type="file" accept=".txt,.md,text/plain,text/markdown">
+    <label for="brand-name" data-i18n="brandNameLabel">Shop name (printed on the poster)</label>
+    <input id="brand-name" type="text" maxlength="120">
     <p id="brand-state" class="hint"></p>
 
     <h3 data-i18n="productsTitle">Products</h3>
@@ -79,6 +81,11 @@
     <p class="hint" data-i18n="coloursHint">Up to three: one main colour plus tints and one accent.</p>
     <div id="colours-list"></div>
     <button id="colour-add" type="button" data-i18n="colourAdd">Add a colour</button>
+
+    <h3 data-i18n="joinLinkTitle">Join link</h3>
+    <p class="hint" data-i18n="joinLinkHint">The web address a QR poster sends customers to — a LINE official account, an Instagram page or a group link. Starts with http:// or https://.</p>
+    <label for="join-link" data-i18n="joinLinkLabel">Join link (http:// or https://)</label>
+    <input id="join-link" type="url" maxlength="200" inputmode="url" spellcheck="false">
 
     <h3 data-i18n="assetsTitle">Logo and photos</h3>
     <label for="logo-input" data-i18n="logoLabel">Logo (PNG, JPEG or WebP)</label>

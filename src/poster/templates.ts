@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { FORMATS, SLUG, type PosterFormat } from './formats.js';
 import { COMPOSITION_IDS, EXPERT_GUIDE } from './expertguide.js';
+import { QUIET_MODULES } from './qr.js';
 
 // Poster templates are versioned data (#136, intent rules 36-40). One JSON
 // file per template in templates/ is shared by every tenant; both engines
@@ -20,7 +21,8 @@ const COPY_FIELDS: readonly string[] = ['headline', 'sub', 'body', 'selling_poin
 
 const EPS = 1e-6;
 // A scan code is at least this share of the canvas width (template 1.4
-// research: about 240 px on a 1080 px canvas) on its white quiet-zone card.
+// research: about 240 px on a 1080 px canvas) — measured on the dark symbol
+// itself; the 4-module quiet zone sits outside it on the white card.
 export const MIN_QR_WIDTH = 0.22;
 const fraction = z.number().min(0).max(1);
 const boxSchema = z
@@ -50,6 +52,9 @@ const textZoneSchema = z
     // Where the lines sit across the box: from its left edge, or centred on
     // it (a centred layout, template 1.4 Story).
     align: z.enum(['left', 'center']).default('left'),
+    // One line per row, never two (template 1.4 benefits): an over-wide row
+    // shrinks to min_pt and then cuts with an ellipsis instead of wrapping.
+    one_line: z.boolean().default(false),
     // The named backing of the format this text sits on, or null.
     backing: z.string().regex(SLUG).max(40).nullable().default(null),
   });
@@ -180,6 +185,10 @@ const templateSchema = z
     // The template the picker preselects for its purpose (at most one per
     // purpose among active templates).
     default_for_purpose: z.boolean().default(false),
+    // Code-text only (template 1.4): the layout's treatment and safe bands
+    // exist only in the compose path, so model-text mode is never offered
+    // for this template and the job contract refuses it.
+    compose_only: z.boolean().default(false),
     formats: z.record(z.string().regex(SLUG).max(40), formatZonesSchema),
     variables: z.array(variableSchema).min(1).max(24),
     picture: pictureSchema,
@@ -314,7 +323,15 @@ function check(t: Template): void {
       }
       if (z.kind === 'qr' && canvas !== undefined) {
         if (v?.source !== 'tenant') at(`qr zone "${z.id}" must read a tenant variable`);
-        if (z.box[2] < MIN_QR_WIDTH - EPS) at(`qr zone "${z.id}" is ${(z.box[2] * 100).toFixed(1)}% of the canvas width (at least ${MIN_QR_WIDTH * 100}%)`);
+        // The card's own width is not the size rule — the dark symbol is:
+        // the smallest code (21 modules) must reach MIN_QR_WIDTH of the
+        // canvas width on its own, the 4-module quiet zone excluded (qr.ts
+        // bumps the module when the card's fit would fall short).
+        const sidePx = z.box[2] * canvas.width;
+        const minSymbol = Math.ceil(MIN_QR_WIDTH * canvas.width);
+        if (Math.ceil(minSymbol / 21) * (21 + 2 * QUIET_MODULES) > sidePx + EPS) {
+          at(`qr zone "${z.id}" is ${(z.box[2] * 100).toFixed(1)}% of the canvas width and cannot hold a ${MIN_QR_WIDTH * 100}%-wide code plus its quiet zone`);
+        }
         if (Math.abs(z.box[2] * canvas.width - z.box[3] * canvas.height) > 1) at(`qr zone "${z.id}" is not square in pixels`);
         if (overlaps(z.box, picture.box)) at(`qr zone "${z.id}" overlaps the picture box`);
         if (!inside(z.box, empty)) at(`qr zone "${z.id}" is outside the empty area`);
@@ -450,6 +467,7 @@ export function pickerView(t: Template): Record<string, unknown> {
     version: t.version,
     formats: formatIds,
     default_for_purpose: t.default_for_purpose,
+    compose_only: t.compose_only,
     required_fields: t.required_fields,
     optional_fields: t.optional_fields,
     ...(thumb === undefined ? {} : { thumb }),

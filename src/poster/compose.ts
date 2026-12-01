@@ -6,7 +6,7 @@ import { PosterError } from './errors.js';
 import { qrCardSvg } from './qr.js';
 import { selectLeadColours } from './leadcolour.js';
 import type { PosterFormat } from './formats.js';
-import { backingPaint, type Backing, type Box, type LogoCorner, type TextZone, type Template } from './templates.js';
+import { backingPaint, MIN_QR_WIDTH, type Backing, type Box, type LogoCorner, type TextZone, type Template } from './templates.js';
 
 // The compose node: one SVG layout rendered to PNG by resvg — the renderer
 // runs in the Linux ARM64 container through the @resvg/resvg-js prebuilt
@@ -228,7 +228,8 @@ interface Paint {
   // light text needs for 4.5:1 contrast (the dark tint when no colour).
   panel: string;
   text: string;
-  accent: string;
+  // The CTA chip's fill and ink (chipPaint).
+  chip: string;
   chipText: string;
 }
 
@@ -268,7 +269,7 @@ function hslToHex({ h, s, l }: { h: number; s: number; l: number }): string {
 }
 
 function paintOf(input: ComposeInput): Paint {
-  const fallback: Paint = { backing: BACKING, panel: BACKING, text: TEXT_FILL, accent: CTA_FILL, chipText: BACKING };
+  const fallback: Paint = { backing: BACKING, panel: BACKING, text: TEXT_FILL, ...chipPaint(CTA_FILL, BACKING) };
   const picked = selectLeadColours(input.colours ?? [], input.template.picture.dominant);
   const lead = picked === undefined ? undefined : hexToHsl(picked.lead);
   if (picked === undefined || lead === undefined) return fallback;
@@ -279,7 +280,7 @@ function paintOf(input: ComposeInput): Paint {
   const own = picked.accent === undefined ? undefined : hexToHsl(picked.accent);
   const accentHsl = own === undefined ? { h: lead.h + 180, s: 0.62, l: 0.6 } : { ...own, l: clamp(own.l, 0.55, 0.68) };
   const accent = hslToHex({ h: accentHsl.h, s: accentHsl.s, l: accentHsl.l });
-  return { backing, panel: panelColour(lead), text: TEXT_FILL, accent, chipText: backing };
+  return { backing, panel: panelColour(lead), text: TEXT_FILL, ...chipPaint(accent, backing) };
 }
 
 const channel = (c: number): number => {
@@ -292,6 +293,16 @@ export const contrastRatio = (a: string, b: string): number => {
   const [hi, lo] = [luminanceOf(a), luminanceOf(b)].sort((p, q) => q - p);
   return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
 };
+
+// The CTA chip's paint by contrast (WCAG AA 4.5:1): the accent colour keeps
+// the chip when the dark backing ink or the light text reads on it; when
+// neither does, the chip falls back to the neutral dark backing with light
+// ink rather than sit under text nobody can read.
+function chipPaint(accent: string, backing: string): { chip: string; chipText: string } {
+  if (contrastRatio(accent, backing) >= 4.5) return { chip: accent, chipText: backing };
+  if (contrastRatio(accent, TEXT_FILL) >= 4.5) return { chip: accent, chipText: TEXT_FILL };
+  return { chip: backing, chipText: TEXT_FILL };
+}
 
 // The lead colour as a panel: hue and saturation kept, lightness lowered in
 // steps until the light text reads on it at 4.8:1 (a margin over 4.5:1 for
@@ -350,21 +361,38 @@ interface Placed {
   cut: boolean;
 }
 
+// One line that stays inside a width, cut with an ellipsis when it does
+// not fit (the one-line zone rule: a row is truncated, never wrapped).
+const ellipsize = (text: string, size: number, maxWidth: number): string => {
+  if (textWidth(text, size) <= maxWidth) return text;
+  let t = text.trimEnd();
+  while (t !== '' && textWidth(t + ELLIPSIS, size) > maxWidth) t = t.slice(0, -1);
+  return t === '' ? ELLIPSIS : t + ELLIPSIS;
+};
+
 // Fits rows of text into a pixel box: the largest whole-pixel size between
-// the zone's size and min_pt at which every wrapped line fits. At min_pt a
-// remaining overflow is cut with an ellipsis, never drawn outside the box.
+// the zone's size and min_pt at which every line fits. A `one_line` zone
+// keeps one visual line per row — a row too wide shrinks and then cuts with
+// an ellipsis rather than wrapping to a second line. At min_pt a remaining
+// overflow is cut with an ellipsis, never drawn outside the box.
 function fitRows(rows: string[], zone: TextZone, boxW: number, boxH: number): Placed {
   const chip = zone.style === 'chip';
   const padX = (size: number): number => (chip ? size * CTA_PAD_X : 0);
   const lineH = (size: number): number => size * (chip ? 1.4 : zone.line_height);
   const extra = (size: number): number => (chip ? size * CTA_PAD_Y : 0);
-  const wrap = (size: number): string[] => rows.flatMap((r) => wrapText(r, size, boxW - 2 * padX(size)));
+  const wrap = (size: number): string[] => (zone.one_line ? rows.slice() : rows.flatMap((r) => wrapText(r, size, boxW - 2 * padX(size))));
   const fits = (n: number, size: number): boolean => n * lineH(size) + extra(size) <= boxH + 1e-6;
+  const wide = (size: number): boolean => !zone.one_line || rows.every((r) => textWidth(r.trimEnd(), size) <= boxW - 2 * padX(size));
   const top = Math.floor(zone.size_pt);
   const bottom = Math.min(top, Math.ceil(zone.min_pt));
   for (let size = top; size >= bottom; size -= 1) {
     const lines = wrap(size);
-    if (fits(lines.length, size)) return { lines, size, cut: false };
+    if (fits(lines.length, size) && wide(size)) return { lines, size, cut: false };
+  }
+  if (zone.one_line) {
+    const room = Math.max(0, Math.floor((boxH - extra(bottom)) / lineH(bottom)));
+    const lines = rows.slice(0, room).map((r) => ellipsize(r, bottom, boxW - 2 * padX(bottom)));
+    return { lines, size: bottom, cut: true };
   }
   const lines = wrap(bottom);
   let keep = lines.slice(0, Math.max(0, Math.floor((boxH - extra(bottom)) / lineH(bottom))));
@@ -422,6 +450,7 @@ function joinNoteSvg(cjk: boolean, x: number, y: number, w: number, h: number): 
     line_height: 1.3,
     style: 'plain',
     align: 'center',
+    one_line: false,
     backing: null,
   };
   const pad = w * 0.08;
@@ -487,6 +516,10 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
   const { width: W, height: H } = input.format.canvas;
   const zones = input.template.formats[input.format.id];
   if (zones === undefined) throw new PosterError('compose_failed');
+  // A code-text-only template's layout (treatment, safe bands, zone inks)
+  // exists only in the compose path; the job contract already refuses model
+  // mode for it, so reaching it here is a caller error.
+  if (input.template.compose_only && input.text_mode !== 'compose') throw new PosterError('invalid_request');
   const gaps: string[] = [];
   const flags: string[] = [];
   const composing = input.text_mode === 'compose';
@@ -567,7 +600,9 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
         missing(zone.var);
         parts.push(...joinNoteSvg(copyIsCjk(input.copy), x * W, y * H, w * W, h * H));
       } else {
-        parts.push(...qrCardSvg(link, x * W, y * H, w * W));
+        // The symbol's own width carries the size rule (MIN_QR_WIDTH of the
+        // canvas), the quiet zone excluded.
+        parts.push(...qrCardSvg(link, x * W, y * H, w * W, Math.ceil(MIN_QR_WIDTH * W)));
         qrDrawn = true;
       }
     } else if (zone.kind === 'image') {
@@ -588,7 +623,11 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
       const boxW = w * W;
       const boxH = h * H;
       const placed = fitRows(rows, zone, boxW, boxH);
-      if (placed.cut) flags.push(`cut:${zone.id}`);
+      if (placed.cut) {
+        // A one-line zone's truncation is a too-long row, not a cut block.
+        const flag = `${zone.one_line ? 'too_long' : 'cut'}:${zone.id}`;
+        if (!flags.includes(flag)) flags.push(flag);
+      }
       const chip = zone.style === 'chip';
       const lineH = placed.size * (chip ? 1.4 : zone.line_height);
       const padX = chip ? placed.size * CTA_PAD_X : 0;
@@ -597,7 +636,7 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
       if (chip && placed.lines.length > 0) {
         const chipW = Math.min(boxW, Math.max(...placed.lines.map((l) => textWidth(l, placed.size))) + 2 * padX);
         parts.push(
-          `<rect x="${num(centred ? x * W + (boxW - chipW) / 2 : x * W)}" y="${num(y * H)}" width="${num(chipW)}" height="${num(placed.lines.length * lineH + padY)}" rx="${num(placed.size * CTA_RADIUS)}" fill="${paint.accent}"/>`,
+          `<rect x="${num(centred ? x * W + (boxW - chipW) / 2 : x * W)}" y="${num(y * H)}" width="${num(chipW)}" height="${num(placed.lines.length * lineH + padY)}" rx="${num(placed.size * CTA_RADIUS)}" fill="${paint.chip}"/>`,
         );
       }
       placed.lines.forEach((line, i) => {
@@ -655,6 +694,7 @@ function overlayLayer(input: ComposeInput, W: number, H: number, paint: Paint, q
     line_height: 1.35,
     style: 'plain',
     align: 'left',
+    one_line: false,
     backing: null,
   };
   const placed = fitRows(rows, zone, boxW, 0.2 * H - margin);

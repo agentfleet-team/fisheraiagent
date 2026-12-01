@@ -63,6 +63,7 @@
   // Fixed key order, so two equal profiles serialise to the same text.
   function toStored(store, wire) {
     const out = {};
+    if (filledText(wire.name)) out.name = wire.name;
     if (typeof wire.story === 'string' && wire.story !== '') out.story = wire.story;
     if (Array.isArray(wire.products) && wire.products.length) {
       out.products = wire.products.map((p) => ({ name: p.name, contents: [...p.contents] }));
@@ -77,6 +78,7 @@
     const position = positionOf(wire.position);
     if (position !== null) out.position = position;
     if (Array.isArray(wire.colours) && wire.colours.length) out.colours = [...wire.colours];
+    if (filledText(wire.join_link)) out.join_link = wire.join_link;
     if (wire.logo) out.logo = intern(store, wire.logo);
     if (Array.isArray(wire.photos) && wire.photos.length) {
       out.photos = wire.photos.map((p) => ({
@@ -119,11 +121,13 @@
     if (entry === null) return null;
     const p = entry.profile;
     const out = {};
+    if (p.name !== undefined) out.name = p.name;
     if (p.story !== undefined) out.story = p.story;
     if (p.products) out.products = p.products.map((x) => ({ name: x.name, contents: [...x.contents] }));
     if (p.audience) out.audience = p.audience.map((x) => ({ ...x }));
     if (p.position) out.position = structuredClone(p.position);
     if (p.colours) out.colours = [...p.colours];
+    if (p.join_link !== undefined) out.join_link = p.join_link;
     const logo = p.logo === undefined ? null : assetOf(store, p.logo);
     if (logo) out.logo = { mime_type: logo.mime_type, data: logo.data };
     if (p.photos) {
@@ -159,10 +163,9 @@
     for (const id of Object.keys(store.assets)) if (!keep.has(id)) delete store.assets[id];
   }
 
-  const FIELDS = ['story', 'products', 'audience', 'position', 'colours', 'logo', 'photos'];
+  const FIELDS = ['name', 'story', 'products', 'audience', 'position', 'colours', 'join_link', 'logo', 'photos'];
   const countOf = (profile, field) => {
-    if (field === 'story') return profile.story ? 1 : 0;
-    if (field === 'logo') return profile.logo ? 1 : 0;
+    if (field === 'story' || field === 'name' || field === 'join_link' || field === 'logo') return profile[field] ? 1 : 0;
     if (field === 'position') return Object.keys(profile.position ?? {}).length;
     return (profile[field] ?? []).length;
   };
@@ -175,6 +178,8 @@
     return {
       version: entry.version,
       saved_at: entry.saved_at,
+      name: p.name ?? null,
+      join_link: p.join_link ?? null,
       story_chars: (p.story ?? '').length,
       products: (p.products ?? []).map((x) => ({ name: x.name, contents: x.contents.length })),
       audience: (p.audience ?? []).map((x) => x.name),

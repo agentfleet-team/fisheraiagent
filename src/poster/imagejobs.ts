@@ -15,7 +15,7 @@ import type {
 } from './contract.js';
 import { errorView, PosterError, posterCodeOf, type PosterErrorView } from './errors.js';
 import { DEFAULT_FORMAT_ID, FORMATS, type PosterFormat } from './formats.js';
-import { resolveJobLayout, type Template } from './templates.js';
+import { resolveJobLayout, type Box, type Template } from './templates.js';
 import { splitChanges, tooManyChanges } from './changes.js';
 import { isComplexScene, referenceLimit, type ImageModel, type Picture } from './imagemodels.js';
 import { imageSuggestions } from './changemenu.js';
@@ -90,9 +90,10 @@ export interface ImageJobStoreDeps {
   visionFactory?: (provider: Provider, apiKey: string) => VisionModel;
   logSink: PosterLogSink;
   now?: () => number;
-  // Reads the QR codes out of a finished poster (default: qrcheck.ts); a test
-  // swaps it to prove an unreadable code blocks the job.
-  qrReader?: (png: Buffer) => Promise<string[]>;
+  // Reads the QR codes out of the primary card's box of a finished poster
+  // (default: qrcheck.ts); a test swaps it to prove an unreadable code
+  // blocks the job.
+  qrReader?: (png: Buffer, box: Box) => Promise<string[]>;
 }
 
 const MAX_RUNNING_PER_MEMBER = 2;
@@ -417,6 +418,7 @@ export class ImageJobStore {
       }
       // compose: code places the logo and (in compose mode) the text.
       const compose = node('compose');
+      const qrZone = template.formats[format.id]?.zones.find((z) => z.kind === 'qr');
       let poster;
       compose.start();
       try {
@@ -426,6 +428,9 @@ export class ImageJobStore {
           logo: request.logo === undefined ? undefined : decodeAsset(request.logo),
           ...(request.qr === undefined ? {} : { qr: decodeAsset(request.qr) }),
           ...(joinLink === undefined ? {} : { join_link: joinLink }),
+          // Tenant values for non-copy zones: the shop name the QR card's
+          // identity strip prints (template 1.4).
+          ...(request.brand_profile?.name === undefined ? {} : { values: { shop_name: request.brand_profile.name } }),
           ...(split === undefined || split.overlay.length === 0 ? {} : { overlay: split.overlay }),
           text_mode: textMode,
           format,
@@ -437,9 +442,10 @@ export class ImageJobStore {
             ? { fixed: { original: decodeAsset(request.previous.picture), regions: request.fixed_regions } }
             : {}),
         });
-        // The QR is proved on the finished PNG: it must decode to the link.
-        if (joinLink !== undefined && template.formats[format.id]?.zones.some((z) => z.kind === 'qr') === true) {
-          await assertQrReads(poster.png, joinLink, this.deps.qrReader);
+        // The QR is proved on the finished PNG, inside its own card only: it
+        // must decode to the link where the template draws it.
+        if (joinLink !== undefined && qrZone !== undefined) {
+          await assertQrReads(poster.png, joinLink, qrZone.box, this.deps.qrReader);
         }
         compose.end();
       } catch (err) {

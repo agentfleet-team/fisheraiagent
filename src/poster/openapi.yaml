@@ -308,6 +308,7 @@ components:
         story is the same text brand_text carries; logo and photos are the
         same uploads, each photo optionally linked to a product by name.
       properties:
+        name: { type: string, minLength: 1, maxLength: 120, description: 'The shop name, in the member’s words; the QR template prints it beside the card as the join identity (template 1.4).' }
         story: { type: string, maxLength: 50000, description: 'The free brand text.' }
         position: { $ref: '#/components/schemas/BrandPosition' }
         jurisdiction: { type: string, maxLength: 120, description: 'Where the brand advertises (for example TW). With industry it selects a prohibited-claim pack the guide carries; no pack applies unless both match.' }
@@ -548,6 +549,7 @@ components:
               version: { type: integer }
               formats: { type: array, items: { type: string } }
               default_for_purpose: { type: boolean }
+              compose_only: { type: boolean, description: 'True when the template draws its own text (template 1.4): model-text mode is not offered for it and image jobs with text_mode `model` are refused.' }
               required_fields: { type: array, items: { type: string } }
               optional_fields: { type: array, items: { type: string } }
               thumb: { type: object }

@@ -28,16 +28,21 @@ const fmt = (n: number): string => String(Math.round(n * 100) / 100);
 
 // The QR card as SVG: a white square of `side` pixels at (x, y) holding the
 // code with the quiet zone. The module size is a whole number of pixels when
-// the card allows it, so edges stay sharp. A link too dense for the card
-// throws `qr_unreadable`.
-export function qrCardSvg(link: string, x: number, y: number, side: number): string[] {
+// the card allows it, so edges stay sharp. `minSymbolPx` is the smallest
+// width the dark symbol itself (the modules, without the quiet zone) may
+// have: the module is bumped to a whole pixel when the card's fit would fall
+// below it. A link too dense for the card throws `qr_unreadable`.
+export function qrCardSvg(link: string, x: number, y: number, side: number, minSymbolPx = 0): string[] {
   const code = QRCode.create(link, { errorCorrectionLevel: 'M' });
   const n = code.modules.size;
   const units = n + 2 * QUIET_MODULES;
   const raw = side / units;
   if (raw < MIN_MODULE_PX) throw new PosterError('qr_unreadable');
-  // Whole-pixel modules, the code centred on the card.
-  const module = Math.floor(raw);
+  // Whole-pixel modules, the code centred on the card. The symbol's own
+  // width carries the size rule: bump the module until n modules reach
+  // minSymbolPx (the quiet zone sits outside the symbol on the card).
+  const module = Math.max(Math.floor(raw), Math.ceil(minSymbolPx / n));
+  if (module * units > side) throw new PosterError('qr_unreadable');
   const used = module * units;
   const ox = x + (side - used) / 2 + QUIET_MODULES * module;
   const oy = y + (side - used) / 2 + QUIET_MODULES * module;
