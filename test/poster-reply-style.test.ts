@@ -349,8 +349,12 @@ test('job: when the repair is unusable the failing sentence is removed; the copy
   assert.equal(view?.status, 'done');
   assert.equal(repairs.length, 1);
   assert.equal(view?.result?.versions.length, 3);
-  assert.doesNotMatch(view?.result?.reply ?? '', /As an AI/);
-  assert.ok((view?.result?.reply ?? '').includes('Tidewater Tea'));
+  const reply = view?.result?.reply ?? '';
+  assert.doesNotMatch(reply, /As an AI/);
+  assert.doesNotMatch(reply, /\bSWOT\b/i);
+  assert.ok(reply.includes('Tidewater Tea'));
+  assert.equal(reply, REPLY_EN);
+  assert.deepEqual(replyProblems(reply, inputEn()), []);
 });
 
 test('job: a reply with nothing safe left is replaced by the guide fallback; the copy still ships', async () => {

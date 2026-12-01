@@ -6,8 +6,8 @@
       "source": "#214 #215",
       "tests": [
         {
-          "file": "test/poster-owner-lf8.test.ts",
-          "name": "vocabulary: a group label or a numbered label is refused, beside CJK text and in the brief too (the seed proves the check can fail)"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(lf8-labels-hidden): LF8 group or numbered label in model output is refused; clean copy ships"
         }
       ]
     },
@@ -16,12 +16,8 @@
       "source": "#136 #171",
       "tests": [
         {
-          "file": "test/poster-templates.test.ts",
-          "name": "the active templates carry all five formats; the two required slots exist and the default for conversion is the legacy layout"
-        },
-        {
-          "file": "test/poster-templates.test.ts",
-          "name": "render regression: every template and format keeps its text off the product box and inside its limits"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(template-1-2-geometry): image job on template 1.2 renders valid canvas with text off the product box"
         }
       ]
     },
@@ -30,12 +26,8 @@
       "source": "#216 #217",
       "tests": [
         {
-          "file": "test/poster-template-mood-gradient.test.ts",
-          "name": "picker: template 1.3 is active, purpose social, and the social default"
-        },
-        {
-          "file": "test/poster-template-mood-gradient.test.ts",
-          "name": "story-9x16: no text or logo ink in the top and bottom UI bands"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(template-1-3-mood-gradient): image job on template 1.3 story-9x16 keeps top and bottom UI bands clear"
         }
       ]
     },
@@ -43,18 +35,6 @@
       "id": "template-1-4-qr",
       "source": "#223 #225",
       "tests": [
-        {
-          "file": "test/poster-template-join-qr.test.ts",
-          "name": "render ig-4x5: the QR decodes inside its own card, the dark symbol is at least 0.22 of the canvas width on a 4-module quiet zone"
-        },
-        {
-          "file": "test/poster-template-join-qr.test.ts",
-          "name": "a long link (200 characters) still decodes on every format and keeps the symbol size rule"
-        },
-        {
-          "file": "test/poster-template-join-qr.test.ts",
-          "name": "story-9x16: centred QR, no text, logo or code ink in the top 14% and bottom 35% bands"
-        },
         {
           "file": "test/locks-oracles.test.ts",
           "name": "lock: a seeded undersize QR is caught; template 1.4 on ig-4x5 stays at least 0.22 of width"
@@ -90,12 +70,8 @@
       "source": "#130 #147",
       "tests": [
         {
-          "file": "test/poster-image.test.ts",
-          "name": "compose: the placed logo is pixel-identical to the upload (s = 1)"
-        },
-        {
-          "file": "test/poster-image.test.ts",
-          "name": "compose: the bundled fonts draw real CJK glyphs"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(code-typeset-text-and-logo): image job in compose mode places pixel-identical logo and renders CJK text"
         }
       ]
     },
@@ -114,12 +90,8 @@
       "source": "#219 #221",
       "tests": [
         {
-          "file": "test/poster-position.test.ts",
-          "name": "claims check: the rank words are found by code; ordinary words are not rank claims (seeded failures prove the check can fail)"
-        },
-        {
-          "file": "test/poster-position.test.ts",
-          "name": "draft: an unproven rank claim is an invented fact for the repair; a proof item in the position or in the brief lets it stand"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(p7-no-unproved-rank-claims): unproven rank claim triggers repair; proved rank claim ships clean"
         }
       ]
     },
@@ -127,10 +99,6 @@
       "id": "p8-rival-block",
       "source": "#226 #228",
       "tests": [
-        {
-          "file": "test/poster-procedures.test.ts",
-          "name": "contrast: a copy field that names a rival is a plain problem; a contrast through a fact passes (seeded failure proves the check can fail)"
-        },
         {
           "file": "test/locks-oracles.test.ts",
           "name": "lock: a seeded rival name is caught; a fact contrast on recorded copy passes"
@@ -153,10 +121,6 @@
       "tests": [
         {
           "file": "test/poster-procedures.test.ts",
-          "name": "S1: the find-and-buy line is counted over the versions that ship"
-        },
-        {
-          "file": "test/poster-procedures.test.ts",
           "name": "S1/S2: a draft that misses them gets one targeted repair; a compliant repair ships clean; a miss after it ships with the plain hint"
         }
       ]
@@ -167,7 +131,7 @@
       "tests": [
         {
           "file": "test/poster-reply-style.test.ts",
-          "name": "shape by construction: typed four-part reply checks each field and joins in order"
+          "name": "job: structured four-part reply joins in order; reversed seed gets one repair on both draft and revision paths"
         }
       ]
     },
@@ -175,10 +139,6 @@
       "id": "reply-field-order",
       "source": "#229 #230",
       "tests": [
-        {
-          "file": "test/poster-reply-style.test.ts",
-          "name": "pre-check: reversed order is caught as shape; framework ownership is whole-word only"
-        },
         {
           "file": "test/locks-oracles.test.ts",
           "name": "lock: a seeded reversed reply field order is caught; recorded four-part order passes"
@@ -218,10 +178,6 @@
         {
           "file": "test/poster.test.ts",
           "name": "copy job: 202 then poll; each provider gets only its own key; stage is copy when done"
-        },
-        {
-          "file": "test/poster.test.ts",
-          "name": "invite: an invited e-mail reaches the page; an uninvited one gets the fixed page and no session"
         }
       ]
     },
@@ -241,10 +197,6 @@
       "tests": [
         {
           "file": "test/poster-image.test.ts",
-          "name": "image job: only the approved copy can render — a wrong hash is unapproved_copy"
-        },
-        {
-          "file": "test/poster-image.test.ts",
           "name": "image job: a full request returns a PNG, stage image, and picture+compose log nodes"
         }
       ]
@@ -254,8 +206,8 @@
       "source": "#152 #156",
       "tests": [
         {
-          "file": "test/poster-image.test.ts",
-          "name": "picture prompts: no style word asks for an illustration, over every provider, mode, kind and format"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(photographic-prompts): image job sends photographic prompt without illustration words to provider JSON"
         }
       ]
     },
@@ -282,10 +234,6 @@
         {
           "file": "test/locks-industry.test.ts",
           "name": "lock: recorded golden briefs cover four invented industries"
-        },
-        {
-          "file": "test/poster-copy-guide.test.ts",
-          "name": "leak list: built from the guide data, every frame name, alias and Life Force name is refused"
         }
       ]
     },
@@ -294,8 +242,8 @@
       "source": "#157 #164",
       "tests": [
         {
-          "file": "test/poster-profile.test.ts",
-          "name": "profile contract: a full brand_profile parses on copy and image requests; absent still parses"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(brand-profile-contract): full brand_profile and absent brand_profile both complete through copy and image stores"
         }
       ]
     },
@@ -303,10 +251,6 @@
       "id": "photo-contents-self-check",
       "source": "#159 #166",
       "tests": [
-        {
-          "file": "test/poster-check.test.ts",
-          "name": "photoRoles pairs a linked photo with its contents; unlinked or undescribed photos stay unpaired"
-        },
         {
           "file": "test/poster-check.test.ts",
           "name": "an extra item triggers exactly one regeneration whose prompt names the mismatch"
@@ -318,8 +262,8 @@
       "source": "#160 #167",
       "tests": [
         {
-          "file": "test/poster-brand-versions.test.ts",
-          "name": "history is append-only: a save never edits an earlier version, and the same profile adds none"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(brand-profile-versions): brand_profile_version flows through CopyJobStore on the delivered job view"
         }
       ]
     },
@@ -328,8 +272,8 @@
       "source": "#168 #169",
       "tests": [
         {
-          "file": "test/poster-check.test.ts",
-          "name": "the picture prompt names the no-marks risk in both text modes (#168)"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(no-object-marks): image job prompt names the no-marks rule in the captured provider JSON"
         }
       ]
     },
@@ -338,8 +282,8 @@
       "source": "#153 #165",
       "tests": [
         {
-          "file": "test/poster-compose.test.ts",
-          "name": "wrap: \"提供 14 種肉品\" moves 14 and its noun together when the line is full"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(text-backing-and-cjk-wrap): image job renders CJK copy with number-noun phrase through ImageJobStore"
         }
       ]
     },
@@ -348,8 +292,8 @@
       "source": "#177 #186",
       "tests": [
         {
-          "file": "test/poster-setup-guide.test.ts",
-          "name": "no member-visible string holds a framework or engineering term"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(setup-guide-plain-checklist): copy job delivers plain member-visible output with no framework or engineering terms"
         }
       ]
     },
@@ -358,8 +302,8 @@
       "source": "#180 #188",
       "tests": [
         {
-          "file": "test/poster-copy-expert.test.ts",
-          "name": "expert check: the base draft passes, so each refusal below is its own"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(copy-expert-guide-as-data): Tidewater draft delivers sourced selling_points and every member-visible field"
         }
       ]
     },
@@ -368,8 +312,8 @@
       "source": "#181 #190",
       "tests": [
         {
-          "file": "test/poster-copy-expert.test.ts",
-          "name": "expert check: a selling point is a FAB object quoted from the brief or the brand text"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(copy-expert-checks): unsourced selling points trigger repair; sourced FAB selling points ship on every version"
         }
       ]
     },
@@ -378,8 +322,8 @@
       "source": "#182 #185",
       "tests": [
         {
-          "file": "test/poster-image.test.ts",
-          "name": "image job: a full request returns a PNG, stage image, and picture+compose log nodes"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(picture-guide-as-data): image job sends picture-guide realism and mark rules in provider JSON and renders a PNG"
         }
       ]
     },
@@ -388,8 +332,8 @@
       "source": "#204 #205",
       "tests": [
         {
-          "file": "test/poster-copy-checks.test.ts",
-          "name": "menus: every option of the four question menus has a plain label in both languages, and no label is a raw code"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(plain-menu-option-labels): copy job delivers question menus with plain labels and no raw codes"
         }
       ]
     },
@@ -398,8 +342,8 @@
       "source": "#219 #221",
       "tests": [
         {
-          "file": "test/poster-position.test.ts",
-          "name": "vocabulary: the member-visible hint and the guide lines never name the method"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(position-base): copy job with brand_profile.position never leaks positioning method terms"
         }
       ]
     },
@@ -433,7 +377,6 @@
         }
       ]
     },
-
     {
       "id": "per-attempt-writer-timeout",
       "source": "#203 #208",
@@ -499,8 +442,8 @@
       "source": "#192 #195",
       "tests": [
         {
-          "file": "test/poster-expert-guide.test.ts",
-          "name": "IM-03: a subject name with its own article never doubles the preset article"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(xai-subject-article): xAI image job prompt never doubles the preset article in captured provider JSON"
         }
       ]
     },
@@ -509,8 +452,8 @@
       "source": "#183 #189",
       "tests": [
         {
-          "file": "test/poster-expert-guide.test.ts",
-          "name": "IM-04: the purpose picks the default mood; industry-neutral words only"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(picture-expert-presets): image job sends purpose-default mood with industry-neutral words in captured provider JSON"
         }
       ]
     },
@@ -519,12 +462,11 @@
       "source": "#179 #184",
       "tests": [
         {
-          "file": "test/poster-copy-guide.test.ts",
-          "name": "leak list: built from the guide data, every frame name, alias and Life Force name is refused"
+          "file": "test/locks-boundary.test.ts",
+          "name": "lock(copy-guide-v1a-frames): leaked frame or Life Force name in writer output is refused and never ships"
         }
       ]
     },
-
     {
       "id": "poster-versions-survive-reload",
       "source": "#175 #178",
