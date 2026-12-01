@@ -61,6 +61,24 @@ jobs:
           node-version: '22'
       - run: git diff "origin/${{ github.base_ref }}...HEAD" | node scripts/check-changelog.mjs --labels "${{ join(github.event.pull_request.labels.*.name, ',') }}"
 
+  locks:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: git fetch origin "${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}"
+      - run: npx playwright-core install --with-deps chromium
+      - run: node --import tsx --test test/locks-guard.test.ts
+      - run: node scripts/check-locks.mjs --git-ref "origin/${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}"
+
   podcast-night:
     runs-on: ubuntu-latest
     permissions:

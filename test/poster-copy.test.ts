@@ -1,7 +1,7 @@
 // Copy zone T2 (agentfleet-team/fisheraiagent#155): plain-language angle
 // labels, purpose-driven frames (internal only), three strategy versions,
 // the assumptions line plus at most three questions, literal replacement in
-// the comment, and the golden-brief regression suite — one brief per purpose.
+// the comment, and the golden-brief regression suite.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -490,7 +490,7 @@ test('revision job: one version comes back with the merged draft and the prompt 
   assert.ok((calls.at(-1)?.body ?? '').includes('<assumptions>'));
 });
 
-// --- golden briefs: the copy regression suite, one brief per purpose ---------
+// --- golden briefs: the copy regression suite --------------------------------
 
 const ACTION_VERBS = new Set([
   'order', 'book', 'bring', 'buy', 'call', 'visit', 'shop', 'try', 'join', 'start', 'get', 'reserve', 'send', 'sign', 'see', 'discover', 'claim', 'find', 'pick', 'taste',
@@ -498,8 +498,8 @@ const ACTION_VERBS = new Set([
 ]);
 export const isAction = (cta: string): boolean => ACTION_VERBS.has((cta.trim().split(/\s+/)[0] ?? '').toLowerCase());
 
-test('golden: the suite has three briefs, one per purpose', () => {
-  assert.equal(GOLDEN.length, 3);
+test('golden: the suite has four briefs across four industries', () => {
+  assert.equal(GOLDEN.length, 4);
 });
 
 test('golden: the CTA test can fail', () => {

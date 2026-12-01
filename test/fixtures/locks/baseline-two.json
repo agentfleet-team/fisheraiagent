@@ -1,0 +1,15 @@
+{
+  "schema": "locks.v1",
+  "entries": [
+    {
+      "id": "kept",
+      "source": "#237",
+      "tests": [{ "file": "test/fixtures/locks/pass.test.ts", "name": "fixture pass" }]
+    },
+    {
+      "id": "dropped",
+      "source": "#1",
+      "tests": [{ "file": "test/fixtures/locks/pass.test.ts", "name": "fixture pass" }]
+    }
+  ]
+}

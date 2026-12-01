@@ -1,0 +1,10 @@
+{
+  "schema": "locks.v1",
+  "entries": [
+    {
+      "id": "fixture-fail",
+      "source": "#237",
+      "tests": [{ "file": "test/fixtures/locks/fail.test.ts", "name": "fixture fail" }]
+    }
+  ]
+}
