@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createService, type ServiceOptions } from '../src/service.js';
 import { createDiscordApi } from '../src/deliver.js';
+import { deliverToTenant } from '../src/discord/deliver.js';
 import { TranscriptError } from '../src/errors.js';
 import type { GeminiCaller, GeminiVideoRequest } from '../src/gemini.js';
 import type { DriveStore } from '../src/drive.js';
@@ -79,18 +80,38 @@ class FakeDiscord {
     const url =
       typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     this.requests.push({ url, init: init ?? {} });
+    const headers = init?.headers;
+    const authorization =
+      headers instanceof Headers
+        ? headers.get('authorization')
+        : ((headers ?? {}) as Record<string, string>).authorization;
+    if (typeof authorization !== 'string' || !/^Bot \S/.test(authorization)) {
+      return new Response('unauthorized', { status: 401 });
+    }
     if (this.redirectTo !== undefined) {
       return new Response(null, { status: 302, headers: { location: this.redirectTo } });
     }
+    const method = (init?.method ?? 'GET').toUpperCase();
     const path = new URL(url).pathname;
     const postMatch = /^\/api\/v10\/channels\/([^/]+)\/messages$/.exec(path);
     if (postMatch) {
+      if (method !== 'POST') {
+        return new Response('method not allowed', { status: 405 });
+      }
       if (this.failPost !== undefined) {
         return new Response('server error', { status: this.failPost });
       }
       const form = init?.body instanceof FormData ? init.body : undefined;
       const raw = form?.get('payload_json');
-      const payload = typeof raw === 'string' ? JSON.parse(raw) : {};
+      if (typeof raw !== 'string') {
+        return new Response('payload_json required', { status: 400 });
+      }
+      let payload: { content?: string };
+      try {
+        payload = JSON.parse(raw);
+      } catch {
+        return new Response('invalid payload_json', { status: 400 });
+      }
       const upload = form?.get('files[0]');
       const file =
         upload instanceof File
@@ -102,6 +123,9 @@ class FakeDiscord {
     }
     const chanMatch = /^\/api\/v10\/channels\/([^/]+)$/.exec(path);
     if (chanMatch) {
+      if (method !== 'GET') {
+        return new Response('method not allowed', { status: 405 });
+      }
       const channel = this.channels.get(decodeURIComponent(chanMatch[1]));
       return channel === undefined ? new Response('not found', { status: 404 }) : jsonResponse(channel);
     }
@@ -604,6 +628,38 @@ test('D12: a long transcript keeps the source, metadata and Drive link in the bo
   } finally {
     clearTenantEnv();
     await svc.close();
+  }
+});
+
+test('D14: deliverToTenant posts a thread whose parent is listed and refuses one whose parent is not', async () => {
+  const discord = new FakeDiscord();
+  discord.channels.set(THREAD, channelInGuild(THREAD, CHAN));
+  discord.channels.set(OUTSIDE, channelInGuild(OUTSIDE, CHAN_TWO));
+  setTenantEnv();
+  const tenant = {
+    discord_guild_id: GUILD,
+    discord_channel_ids: [CHAN],
+    discord_delivery: { token_env: DELIVER_TOKEN_ENV },
+  };
+  const discordApi = (token: string) => createDiscordApi({ token, fetchImpl: discord.fetchImpl });
+  const message = { content: 'thread copy' };
+  try {
+    const refused = await deliverToTenant(tenant, OUTSIDE, message, { discord: discordApi });
+    assert.deepEqual(refused, { status: 'failed', code: 'delivery_refused' });
+    assert.equal(discord.posts.length, 0, 'a stranger parent must not be posted into');
+
+    const sent = await deliverToTenant(tenant, THREAD, message, { discord: discordApi });
+    assert.deepEqual(sent, { status: 'sent', message_id: 'discord-msg-1' });
+    assert.equal(discord.posts.length, 1);
+    assert.equal(discord.posts[0].channelId, THREAD);
+    assert.equal(discord.posts[0].payload.content, 'thread copy');
+
+    const seed = `seed-${DELIVER_TOKEN}`;
+    assert.ok(seed.includes(DELIVER_TOKEN), 'leak check must be able to fail');
+    const haystack = JSON.stringify({ refused, sent, posts: discord.posts });
+    assert.ok(!haystack.includes(DELIVER_TOKEN), `delivery token leaked: ${haystack}`);
+  } finally {
+    clearTenantEnv();
   }
 });
 
