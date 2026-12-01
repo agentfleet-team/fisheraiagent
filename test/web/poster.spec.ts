@@ -335,6 +335,13 @@ test('the drawer edits the brand profile; jobs carry it and a photo links to its
   await page.fill('#position-ladder', 'seeded comparison');
   await page.fill('#position-proof', '店內使用自熬牛油\n \n開業十年');
   await page.fill('#position-rejected', '便宜，隨便');
+  await page.fill('#position-compared', '超市火鍋料');
+  await page.fill('#position-alternatives', '巷口小火鍋，連鎖鍋物');
+  await page.fill('#position-availability-address', '海港路12號');
+  await page.fill('#position-availability-hours', '每日 17:00-23:00');
+  await page.fill('#position-availability-order', 'hotpot.example/order');
+  await page.fill('#position-distinctive-phrase', '慢熬才夠味');
+  await page.fill('#position-distinctive-marks', '紅燈籠');
   await page.click('#colour-add');
   await page.setInputFiles('#photos-input', { name: 'dish.png', mimeType: 'image/png', buffer: TEST_PICTURE });
   await page.waitForSelector('#photos-preview .photo-cell select');
@@ -343,9 +350,15 @@ test('the drawer edits the brand profile; jobs carry it and a photo links to its
   // The "what we know" view shows the one word in plain words.
   await waitText(page, '#know-counts', /Your one word.*麻辣/s);
   const summary = await page.textContent('#know-counts') ?? '';
-  for (const value of ['麻辣', '火鍋店', 'seeded comparison', '店內使用自熬牛油', '便宜']) {
+  for (const value of ['麻辣', '火鍋店', 'seeded comparison', '店內使用自熬牛油', '便宜', '超市火鍋料', '巷口小火鍋', '海港路12號', 'hotpot.example/order', '慢熬才夠味', '紅燈籠']) {
     assert.ok(summary.includes(value), 'Missing saved position detail: ' + value);
   }
+  // The two gates of the one word are asked in plain words; a "no" shows a suggestion and blocks nothing.
+  assert.equal(await page.locator('#guide-gates select').count(), 2);
+  assert.ok(!(await page.textContent('#guide-gates'))?.includes('Promise only what you can keep'));
+  await page.selectOption('#gate-delivered', 'no');
+  await waitText(page, '#guide-gates', /Promise only what you can keep every day/);
+  assert.equal(await page.inputValue('#position-word'), '麻辣', 'a failed gate never removes the word');
 
   // The link lives on the stored photo.
   const stored = (await readProfileRecord(page)).photos;
@@ -362,7 +375,18 @@ test('the drawer edits the brand profile; jobs carry it and a photo links to its
   assert.deepEqual(body.brand_profile.products, [{ name: '招牌麻辣鍋', contents: ['牛油', '花椒'] }]);
   assert.deepEqual(body.brand_profile.audience, [{ name: '上班族', cares: '快速方便', pain: '怕踩雷' }]);
   assert.deepEqual(body.brand_profile.colours, ['#0b2d50']);
-  assert.deepEqual(body.brand_profile.position, { category: '火鍋店', ladder: 'seeded comparison', word: '麻辣', proof: ['店內使用自熬牛油', '開業十年'], rejected: ['便宜', '隨便'] });
+  assert.deepEqual(body.brand_profile.position, {
+    category: '火鍋店',
+    compared: '超市火鍋料',
+    alternatives: ['巷口小火鍋', '連鎖鍋物'],
+    ladder: 'seeded comparison',
+    word: '麻辣',
+    delivered: 'no',
+    proof: ['店內使用自熬牛油', '開業十年'],
+    rejected: ['便宜', '隨便'],
+    availability: { address: '海港路12號', hours: '每日 17:00-23:00', order: 'hotpot.example/order' },
+    distinctive: { phrase: '慢熬才夠味', marks: ['紅燈籠'] },
+  });
   // A copy job carries no asset bytes; assets ride only on image jobs.
   assert.ok(!('logo' in body.brand_profile) && !('photos' in body.brand_profile));
   await page.waitForSelector('#result:not([hidden])');

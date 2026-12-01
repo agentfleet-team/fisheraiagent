@@ -47,6 +47,14 @@
 
   // The position block in a fixed key order; null when no field is filled.
   const filledText = (v) => typeof v === 'string' && v.trim() !== '';
+  // The named text fields of a small object in the given key order; null when none is filled.
+  function textFields(raw, keys) {
+    if (!isObject(raw)) return null;
+    const out = {};
+    for (const k of keys) if (filledText(raw[k])) out[k] = raw[k];
+    return Object.keys(out).length ? out : null;
+  }
+
   function positionOf(raw) {
     if (!isObject(raw)) return null;
     const out = {};
@@ -57,6 +65,17 @@
     if (proof.length) out.proof = proof;
     const rejected = Array.isArray(raw.rejected) ? raw.rejected.filter(filledText) : [];
     if (rejected.length) out.rejected = rejected;
+    if (filledText(raw.compared)) out.compared = raw.compared;
+    const alternatives = Array.isArray(raw.alternatives) ? raw.alternatives.filter(filledText) : [];
+    if (alternatives.length) out.alternatives = alternatives;
+    if (raw.wanted === 'yes' || raw.wanted === 'no') out.wanted = raw.wanted;
+    if (raw.delivered === 'yes' || raw.delivered === 'no') out.delivered = raw.delivered;
+    const availability = textFields(raw.availability, ['address', 'hours', 'order']);
+    if (availability !== null) out.availability = availability;
+    const distinctive = textFields(raw.distinctive, ['phrase']);
+    const marks = isObject(raw.distinctive) && Array.isArray(raw.distinctive.marks) ? raw.distinctive.marks.filter(filledText) : [];
+    if (marks.length) out.distinctive = { ...(distinctive ?? {}), marks };
+    else if (distinctive !== null) out.distinctive = distinctive;
     return Object.keys(out).length ? out : null;
   }
 

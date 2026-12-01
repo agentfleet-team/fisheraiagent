@@ -331,6 +331,25 @@ components:
         word: { type: string, minLength: 1, maxLength: 60, description: 'The one word or short phrase the brand wants to own.' }
         proof: { type: array, maxItems: 6, items: { type: string, minLength: 1, maxLength: 200 }, description: 'Facts that back the word, from the member’s own sources.' }
         rejected: { type: array, maxItems: 10, items: { type: string, minLength: 1, maxLength: 60 }, description: 'Ideas the brand will not claim; the copy avoids them.' }
+        compared: { type: string, minLength: 1, maxLength: 120, description: 'What customers compare the business with, in the member’s words. The writer reasons from it and never names it in the copy.' }
+        alternatives: { type: array, maxItems: 5, items: { type: string, minLength: 1, maxLength: 60 }, description: 'Alternatives the member says customers name. Reasoning only; the copy never names a rival (a copy field that does gets a plain advisory hint).' }
+        wanted: { type: string, enum: [yes, no], description: 'The member’s answer: do customers want the one word. Advice only; never blocks a job.' }
+        delivered: { type: string, enum: [yes, no], description: 'The member’s answer: can the business deliver the one word every time. Advice only; never blocks a job.' }
+        availability:
+          type: object
+          additionalProperties: false
+          description: 'How people find and buy, in the member’s words. They count as brand facts; a conversion or social version carries one find-and-buy line, and a version without one gets a plain advisory hint.'
+          properties:
+            address: { type: string, minLength: 1, maxLength: 200 }
+            hours: { type: string, minLength: 1, maxLength: 200 }
+            order: { type: string, minLength: 1, maxLength: 200, description: 'The ordering route: a link, a phone number or a message account.' }
+        distinctive:
+          type: object
+          additionalProperties: false
+          description: 'What customers already know the brand by, besides its colours and logo. A version reuses one or two of them; a version that reuses none gets a plain advisory hint.'
+          properties:
+            phrase: { type: string, minLength: 1, maxLength: 60 }
+            marks: { type: array, maxItems: 4, items: { type: string, minLength: 1, maxLength: 60 }, description: 'A mascot, a sign or another mark.' }
     BrandProduct:
       type: object
       additionalProperties: false

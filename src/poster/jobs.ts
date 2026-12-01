@@ -440,6 +440,7 @@ function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogConte
           scores,
           pack: packFor(request.brand_profile),
           position: request.brand_profile?.position,
+          audience: (request.brand_profile?.audience ?? []).map((a) => a.name),
         });
       },
     },

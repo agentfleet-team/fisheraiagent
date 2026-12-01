@@ -49,7 +49,17 @@
       positionCategory: 'What customers call your kind of business',
       positionLadder: 'Where you stand among the alternatives you name (leave empty if not yet)',
       positionProof: 'Facts that back your word, one line each',
-      positionRejected: 'Ideas you will not claim, separated by commas',
+      positionRejected: 'Three or four things your business is not, or ideas you will not claim, separated by commas (for example: not cheap, not fast food)',
+      positionCompared: 'What customers compare you with (a kind of shop, not a name)',
+      positionAlternatives: 'Three to five alternatives customers name, separated by commas',
+      availabilityTitle: 'How people find and buy from you',
+      availabilityHint: 'Optional. Posters can carry one line so people can find you and buy.',
+      availabilityAddress: 'Address',
+      availabilityHours: 'Opening hours',
+      availabilityOrder: 'How to order (a link, a phone number or a message account)',
+      distinctiveTitle: 'What people already know you by',
+      distinctivePhrase: 'A phrase that is yours',
+      distinctiveMarks: 'A mascot, sign or other mark, separated by commas',
       coloursTitle: 'Brand colours',
       coloursHint: 'Up to three: one main colour plus tints and one accent.',
       colourAdd: 'Add a colour',
@@ -69,6 +79,9 @@
       guideNextPhotoWhy: 'Your recent briefs name {p} and it has no photo yet. Add a photo and choose {p} as the product it shows.',
       guideAllDone: 'Everything on the list is done. Add more products, photos or customers any day.',
       guideLater: 'Good to gather later (not counted): ',
+      gateYes: 'Yes',
+      gateNo: 'No',
+      gateNotAnswered: 'Not answered',
       guideNoteNeeded: 'None of this is required. Every poster works without it; the more you add, the closer the poster gets to your real brand.',
       welcomeTitle: 'Welcome',
       welcomeText: 'You can make your first poster right now. To make the posters look like your brand, start with three things:',
@@ -86,6 +99,10 @@
       knowPositionLadder: 'Where you stand',
       knowPositionProof: 'Facts that back your word',
       knowPositionRejected: 'Ideas you will not claim',
+      knowPositionCompared: 'What customers compare you with',
+      knowPositionAlternatives: 'Alternatives customers name',
+      knowAvailability: 'How people find and buy',
+      knowDistinctive: 'What people know you by',
       knowColours: 'Colours',
       knowLogo: 'Logo',
       knowPhotos: 'Photos',
@@ -254,7 +271,17 @@
       positionCategory: '客人怎麼稱呼你這一類的店',
       positionLadder: '你在你所列的同類之中的位置（還沒有就留空）',
       positionProof: '支持這個詞的事實，每行一項',
-      positionRejected: '你不想主打的說法，用逗號分隔',
+      positionRejected: '你的店「不是」什麼，或你不想主打的說法，寫三、四項，用逗號分隔（例如：不是便宜、不是速食）',
+      positionCompared: '客人拿你和什麼比較（寫一類店，不用寫店名）',
+      positionAlternatives: '客人會提到的三到五個替代選擇，用逗號分隔',
+      availabilityTitle: '客人怎麼找到你、怎麼買',
+      availabilityHint: '選填。海報可以放一句，讓客人找得到你、買得到。',
+      availabilityAddress: '地址',
+      availabilityHours: '營業時間',
+      availabilityOrder: '怎麼訂購（連結、電話或訊息帳號）',
+      distinctiveTitle: '客人已經認得你的東西',
+      distinctivePhrase: '屬於你的一句話',
+      distinctiveMarks: '吉祥物、招牌或其他記號，用逗號分隔',
       coloursTitle: '品牌色',
       coloursHint: '至多三色：一個主色加淺色與一個強調色。',
       colourAdd: '新增顏色',
@@ -274,6 +301,9 @@
       guideNextPhotoWhy: '你最近的企劃提到 {p}，但還沒有它的照片。請加入照片，並選擇 {p} 作為照片中的產品。',
       guideAllDone: '清單上的項目都完成了。任何一天都能再加產品、照片或客人。',
       guideLater: '之後可以準備（不列入進度）：',
+      gateYes: '是',
+      gateNo: '不是',
+      gateNotAnswered: '還沒回答',
       guideNoteNeeded: '這些都不是必填。沒有也能做海報；加得越多，海報越貼近你真正的品牌。',
       welcomeTitle: '歡迎',
       welcomeText: '你現在就能做第一張海報。想讓海報更像你的品牌，先從這三件事開始：',
@@ -291,6 +321,10 @@
       knowPositionLadder: '你所在的位置',
       knowPositionProof: '支持這個詞的事實',
       knowPositionRejected: '你不想主打的說法',
+      knowPositionCompared: '客人拿你比較的對象',
+      knowPositionAlternatives: '客人提到的替代選擇',
+      knowAvailability: '怎麼找到你、怎麼買',
+      knowDistinctive: '客人認得你的東西',
       knowColours: '品牌色',
       knowLogo: '標誌',
       knowPhotos: '照片',
@@ -692,17 +726,34 @@
     .map((x) => cleanText(x, size))
     .filter((x) => x !== undefined)
     .slice(0, limit);
+  const cleanFields = (raw, keys, max) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    const out = {};
+    for (const k of keys) if (cleanText(raw[k], max)) out[k] = cleanText(raw[k], max);
+    return out;
+  };
   const cleanPosition = (raw) => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
     const out = {
       ...(cleanText(raw.category, 120) ? { category: cleanText(raw.category, 120) } : {}),
+      ...(cleanText(raw.compared, 120) ? { compared: cleanText(raw.compared, 120) } : {}),
       ...(cleanText(raw.ladder, 200) ? { ladder: cleanText(raw.ladder, 200) } : {}),
       ...(cleanText(raw.word, 60) ? { word: cleanText(raw.word, 60) } : {}),
+      ...(raw.wanted === 'yes' || raw.wanted === 'no' ? { wanted: raw.wanted } : {}),
+      ...(raw.delivered === 'yes' || raw.delivered === 'no' ? { delivered: raw.delivered } : {}),
     };
     const proof = cleanList(raw.proof, 200, 6);
     if (proof.length) out.proof = proof;
     const rejected = cleanList(raw.rejected, 60, 10);
     if (rejected.length) out.rejected = rejected;
+    const alternatives = cleanList(raw.alternatives, 60, 5);
+    if (alternatives.length) out.alternatives = alternatives;
+    const availability = cleanFields(raw.availability, ['address', 'hours', 'order'], 200);
+    if (availability && Object.keys(availability).length) out.availability = availability;
+    const distinctive = cleanFields(raw.distinctive, ['phrase'], 60) ?? {};
+    const marks = cleanList(raw.distinctive?.marks, 60, 4);
+    if (marks.length) distinctive.marks = marks;
+    if (Object.keys(distinctive).length) out.distinctive = distinctive;
     return Object.keys(out).length ? out : undefined;
   };
   const cleanColours = (raw) => (Array.isArray(raw) ? raw : []).filter(isColour).slice(0, maxColours());
@@ -829,20 +880,34 @@
     });
     $('colour-add').hidden = colours.length >= maxColours();
   };
-  const POSITION_INPUTS = ['word', 'category', 'ladder', 'proof', 'rejected'];
+  const POSITION_INPUTS = ['word', 'category', 'compared', 'alternatives', 'ladder', 'proof', 'rejected', 'availability-address', 'availability-hours', 'availability-order', 'distinctive-phrase', 'distinctive-marks'];
   const renderPosition = () => {
     $('position-word').value = position?.word ?? '';
     $('position-category').value = position?.category ?? '';
+    $('position-compared').value = position?.compared ?? '';
+    $('position-alternatives').value = (position?.alternatives ?? []).join(', ');
     $('position-ladder').value = position?.ladder ?? '';
     $('position-proof').value = (position?.proof ?? []).join('\n');
     $('position-rejected').value = (position?.rejected ?? []).join(', ');
+    $('position-availability-address').value = position?.availability?.address ?? '';
+    $('position-availability-hours').value = position?.availability?.hours ?? '';
+    $('position-availability-order').value = position?.availability?.order ?? '';
+    $('position-distinctive-phrase').value = position?.distinctive?.phrase ?? '';
+    $('position-distinctive-marks').value = (position?.distinctive?.marks ?? []).join(', ');
   };
+  // The two gate answers belong to the setup guide; the inputs never reset them.
   const readPosition = () => cleanPosition({
     word: $('position-word').value,
     category: $('position-category').value,
+    compared: $('position-compared').value,
+    alternatives: $('position-alternatives').value.split(/[，,、]/),
     ladder: $('position-ladder').value,
     proof: $('position-proof').value.split('\n'),
     rejected: $('position-rejected').value.split(/[，,、]/),
+    wanted: position?.wanted,
+    delivered: position?.delivered,
+    availability: { address: $('position-availability-address').value, hours: $('position-availability-hours').value, order: $('position-availability-order').value },
+    distinctive: { phrase: $('position-distinctive-phrase').value, marks: $('position-distinctive-marks').value.split(/[，,、]/) },
   });
   for (const name of POSITION_INPUTS) {
     $(`position-${name}`).addEventListener('input', () => { position = readPosition(); persistProfile(); });
@@ -1148,6 +1213,38 @@
       }
       nextBox.append(head, why, how);
     }
+    const gates = $('guide-gates');
+    gates.replaceChildren();
+    gates.hidden = g.gates === null;
+    for (const gate of g.gates ?? []) {
+      const row = document.createElement('div');
+      const label = document.createElement('label');
+      label.htmlFor = `gate-${gate.id}`;
+      label.textContent = pick(gate.question);
+      const select = document.createElement('select');
+      select.id = `gate-${gate.id}`;
+      for (const [value, key] of [['', 'gateNotAnswered'], ['yes', 'gateYes'], ['no', 'gateNo']]) {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = t(key);
+        select.append(option);
+      }
+      select.value = gate.answer ?? '';
+      select.addEventListener('change', async () => {
+        position = cleanPosition({ ...position, [gate.id]: select.value === '' ? undefined : select.value });
+        persistProfile();
+        await commitProfile();
+        renderKnow();
+      });
+      row.append(label, select);
+      if (gate.suggestion !== undefined) {
+        const hint = document.createElement('p');
+        hint.className = 'hint';
+        hint.textContent = pick(gate.suggestion);
+        row.append(hint);
+      }
+      gates.append(row);
+    }
     const note = document.createElement('p');
     note.textContent = t('guideNoteNeeded');
     nextBox.append(note);
@@ -1196,6 +1293,10 @@
       knowRow(t('knowPositionLadder'), s.position?.ladder ?? none),
       knowRow(t('knowPositionProof'), s.position?.proof?.length ? s.position.proof.join('; ') : none),
       knowRow(t('knowPositionRejected'), s.position?.rejected?.length ? s.position.rejected.join(', ') : none),
+      knowRow(t('knowPositionCompared'), s.position?.compared ?? none),
+      knowRow(t('knowPositionAlternatives'), s.position?.alternatives?.length ? s.position.alternatives.join(', ') : none),
+      knowRow(t('knowAvailability'), Object.values(s.position?.availability ?? {}).join('; ') || none),
+      knowRow(t('knowDistinctive'), [s.position?.distinctive?.phrase, ...(s.position?.distinctive?.marks ?? [])].filter(Boolean).join('; ') || none),
       knowRow(`${t('knowColours')} (${s.colours.length})`, s.colours.length ? s.colours.join(', ') : none),
       knowRow(t('knowLogo'), s.has_logo ? t('knowYes') : none),
       knowRow(t('knowPhotos'), s.photos.length ? String(s.photos.length) : none),

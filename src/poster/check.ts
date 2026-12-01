@@ -24,6 +24,7 @@ import { activeChecks, checklistFor, type CodeCheck } from './guide/copychecks.j
 import type { VersionScore } from './score.js';
 import { memberHint } from './guide/memberhints.js';
 import { rankClaimsIn, rejectedWordsIn } from './guide/position.js';
+import { positionAdviceKeys, rivalNamedIn, versionProcedureKeys } from './guide/procedures.js';
 import { hardLabelPattern, internalTermPattern, methodLabelProblem, optionLabelProblem } from './vocabulary.js';
 
 // The check node: parse the model output into the agreed JSON object, then
@@ -419,6 +420,9 @@ export interface DraftSources {
   // The member's position block (CP-23): its proof items back a rank claim
   // and its rejected words stay out of the copy.
   position?: BrandPosition | undefined;
+  // The names of the audience segments of the brand profile (CP-24): the red
+  // flags and the stop condition read them.
+  audience?: readonly string[] | undefined;
 }
 
 // The vocabulary half of the label check: a label that holds internal
@@ -613,7 +617,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     if (on('fields')) q?.push(...fieldRuleProblems(d, purpose, sources.brief));
     if (on('ctaVerb')) q?.push(...ctaVerbProblems(d, purpose, sources.brief));
     if (on('priceTalk')) q?.push(...priceTalkProblems(d, purpose));
-    q?.push(...rejectedProblems(d, sources.position?.rejected));
+    q?.push(...rejectedProblems(d, sources.position?.rejected), ...rivalProblems(d, sources.position));
   });
   const briefText = [parsed.brief.proposition.value, parsed.brief.offer.value, parsed.brief.period.value].join('\n');
   const memberText = [briefText, ...drafts.map((d) => `${draftText(d)}\n${d.note ?? ''}\n${d.angle}\n${d.feeling ?? ''}`)].join('\n');
@@ -625,15 +629,16 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     const text = `${draftText(d)}\n${d.note ?? ''}\n${d.angle}\n${d.feeling ?? ''}`;
     const c = claimProblems(pack, text, own);
     facts.push(...c.unsupported.map((u) => `version ${i + 1}: ${u}`), ...rankProblems(text, proof, sources.scores?.[i]).map((p) => `version ${i + 1}: ${p}`));
-    return c.hints;
+    return [...c.hints, ...procedureHints(`${draftText(d)}\n${d.note ?? ''}`, sources.position, purpose, languageOf(sources.brief))];
   });
+  const advice24 = adviceHints(sources, languageOf(sources.brief));
   // A vocabulary or shape problem is a bad output, not a dishonest draft —
   // 'unreadable' names it; the problems still list any fact issue beside it.
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
   const versions: CopyVersion[] = drafts.map(
     ({ life_forces: _life, considered: _considered, headline_leads: _leads, learned_want: _learned, hook: _hook, formula: _formula, ...v }, i) => {
-      const hints = versionHints(sources.scores?.[i], quality[i] ?? [], [...(codeHints[i] ?? []), ...(propositionAdvice.length > 0 ? [PROPOSITION_HINT] : [])], languageOf(sources.brief));
+      const hints = versionHints(sources.scores?.[i], quality[i] ?? [], [...(codeHints[i] ?? []), ...(propositionAdvice.length > 0 ? [PROPOSITION_HINT] : []), ...advice24], languageOf(sources.brief));
       return hints.length === 0 ? v : { ...v, hints };
     },
   );
@@ -742,6 +747,20 @@ const REJECT_FIELDS: readonly ('headline' | 'sub' | 'body' | 'cta')[] = ['headli
 const rejectedProblems = (d: FieldLike, rejected: readonly string[] | undefined): string[] =>
   REJECT_FIELDS.flatMap((f) => rejectedWordsIn(norm(d[f]), rejected).map((w) => `the ${f} uses "${w}", an idea you asked us to leave out`));
 
+// A contrast never names a rival (CP-24, P8): a rival the member named that a
+// copy field still holds is a plain problem on that field.
+const rivalProblems = (d: FieldLike, position: BrandPosition | undefined): string[] =>
+  REJECT_FIELDS.flatMap((f) => rivalNamedIn(norm(d[f]), position).map((w) => `the ${f} names "${w}", which you listed as a rival; you can compare through a fact about the usual choice instead`));
+
+// The fixed hints of the positioning procedures a version earns (find-and-buy
+// line, signature items), in the member's language.
+const procedureHints = (text: string, position: BrandPosition | undefined, purpose: Purpose, language: MemberLanguage): string[] =>
+  versionProcedureKeys(text, position, purpose).flatMap((k) => memberHint(k, language) ?? []);
+
+// The advice on the position block (red flags, stop condition), once per draft.
+const adviceHints = (sources: Pick<DraftSources, 'position' | 'audience'>, language: MemberLanguage): string[] =>
+  positionAdviceKeys({ position: sources.position, audience: sources.audience ?? [] }).flatMap((k) => memberHint(k, language) ?? []);
+
 export function checkRevision(raw: string, sources: ReviseSources): CheckResult {
   const patch = parseRevision(raw);
   if (patch === undefined) {
@@ -806,6 +825,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
       ...(on('ctaVerb') ? ctaVerbProblems(draft, purpose, sources.brief) : []),
       ...(on('priceTalk') ? priceTalkProblems(draft, purpose) : []),
       ...rejectedProblems(draft, sources.position?.rejected),
+      ...rivalProblems(draft, sources.position),
     ],
     written,
   );
@@ -834,7 +854,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
   const lead = patch.life_forces?.[0];
-  const hints = versionHints(sources.score, quality, claimed.hints, languageOf(sources.brief));
+  const hints = versionHints(sources.score, quality, [...claimed.hints, ...procedureHints(`${draftText(draft)}\n${version.note ?? ''}`, sources.position, purpose, languageOf(sources.brief))], languageOf(sources.brief));
   const unsupported = sources.score?.unsupported === true ? [0] : [];
   const named = sources.score?.unsupported === true ? namedClaims(sources.score.claimsReason, memberText) : [];
   const pass: CheckPass = {

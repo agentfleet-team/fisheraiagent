@@ -23,6 +23,7 @@ interface Checklist {
   welcome: string[];
   items: Item[];
   later: { id: string; text: Record<string, string> }[];
+  gates: { id: string; question: Record<string, string>; suggestion: Record<string, string> }[];
 }
 interface Photo {
   mime_type: string;
@@ -34,7 +35,7 @@ interface Wire {
   story?: string;
   products?: { name: string; contents: string[] }[];
   audience?: { name: string; cares?: string }[];
-  position?: { word?: string; category?: string; ladder?: string; proof?: string[]; rejected?: string[] };
+  position?: Record<string, unknown>;
   colours?: string[];
   logo?: Photo;
   photos?: Photo[];
@@ -49,6 +50,7 @@ interface Guide {
   done: number;
   items: { id: string; done: boolean }[];
   next: { id: string; product?: string } | null;
+  gates: { id: string; question: Record<string, string>; answer: string | null; suggestion?: Record<string, string> }[] | null;
 }
 const g = globalThis as unknown as {
   SetupChecklist: Checklist;
@@ -209,4 +211,55 @@ test('position item: done only with the one word; an empty block never blocks th
   assert.equal(done({ story: 'x', position: { word: 'slow' } }), true);
   const copy = SG.evaluate(saved({ story: 'x', products: [{ name: 'Tea', contents: ['leaf'] }], audience: [{ name: 'a', cares: 'b' }] }), [job('copy')]);
   assert.equal(copy.next?.id, 'position', 'the next step reaches the position item for a copy job');
+});
+
+test('position block (CP-24): the new fields are saved in a fixed order, read back and counted; empty ones drop out', () => {
+  const store = BV.emptyStore();
+  const position = {
+    word: 'slow',
+    compared: ' supermarket bread ',
+    alternatives: ['Corner Mart', ' ', 'Big Loaf'],
+    wanted: 'yes',
+    delivered: 'maybe',
+    availability: { order: 'bakery.example', address: '3 Mill Road', hours: ' ' },
+    distinctive: { marks: ['red oven', ''], phrase: 'rise slowly' },
+  };
+  assert.equal(BV.commit(store, { story: 'We bake.', position }, T0), 1);
+  const read = BV.read(store, 1) as { position: Record<string, unknown> };
+  assert.deepEqual(read.position, {
+    word: 'slow',
+    compared: ' supermarket bread ',
+    alternatives: ['Corner Mart', 'Big Loaf'],
+    wanted: 'yes',
+    availability: { address: '3 Mill Road', order: 'bakery.example' },
+    distinctive: { phrase: 'rise slowly', marks: ['red oven'] },
+  });
+  // The gate answer is data a version holds; an answer that is neither yes nor no is dropped.
+  assert.equal('delivered' in read.position, false);
+  assert.equal(BV.commit(store, { story: 'We bake.', position: { word: 'slow', availability: { address: '' }, distinctive: {} } }, T0 + 1), 2);
+  assert.deepEqual((BV.read(store, 2) as { position: unknown }).position, { word: 'slow' });
+});
+
+test('the two gates of the one word: asked once the word is set, a no shows a plain suggestion, nothing blocks', () => {
+  assert.equal(SG.evaluate(BV.emptyStore(), []).gates, null, 'no version saved');
+  assert.equal(SG.evaluate(saved({ story: 'x', position: { category: 'bakery' } }), []).gates, null, 'no word, no gates');
+  const asked = SG.evaluate(saved({ story: 'x', position: { word: 'slow' } }), []).gates ?? [];
+  assert.deepEqual(asked.map((x) => x.id), ['wanted', 'delivered']);
+  for (const gate of asked) {
+    assert.equal(gate.answer, null);
+    assert.equal(gate.suggestion, undefined, 'no suggestion before an answer');
+    for (const lang of ['en', 'zh']) assert.ok(gate.question[lang], `${gate.id} ${lang}`);
+  }
+  const mixed = SG.evaluate(saved({ story: 'x', position: { word: 'slow', wanted: 'yes', delivered: 'no' } }), []);
+  const [wanted, delivered] = mixed.gates ?? [];
+  assert.equal(wanted?.answer, 'yes');
+  assert.equal(wanted?.suggestion, undefined, 'a passed gate shows nothing');
+  assert.equal(delivered?.answer, 'no');
+  for (const lang of ['en', 'zh']) assert.ok(delivered?.suggestion?.[lang], `suggestion ${lang}`);
+  // A failed gate never removes the word or the position item's progress.
+  assert.equal(mixed.items.find((i) => i.id === 'position')?.done, true);
+  // Every gate is plain words in both languages and names no method.
+  for (const gate of CHECKLIST.gates) {
+    for (const lang of ['en', 'zh']) assert.doesNotMatch(`${gate.question[lang]} ${gate.suggestion[lang]}`, /positioning|ladder|rung|Sharp|定位|階梯|\b[PS]\d+\b/i, `${gate.id} ${lang}`);
+  }
 });
