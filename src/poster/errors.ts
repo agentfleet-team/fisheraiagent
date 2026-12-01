@@ -17,6 +17,7 @@ export type PosterErrorCode =
   | 'too_many_jobs'
   | 'unauthorized'
   | 'not_invited'
+  | 'tenant_forbidden'
   | 'not_found'
   | 'internal_error';
 
@@ -36,6 +37,7 @@ const MESSAGES: Readonly<Record<PosterErrorCode, string>> = Object.freeze({
   too_many_jobs: 'too many copy jobs are running for this member',
   unauthorized: 'sign in is required',
   not_invited: 'this account is not invited yet',
+  tenant_forbidden: 'the named tenant is unknown or this bearer token does not authorize it',
   not_found: 'unknown route or job_id',
   internal_error: 'unexpected server error',
 });

@@ -208,6 +208,21 @@ export const copyRequestSchema = z
 
 export type CopyRequest = z.infer<typeof copyRequestSchema>;
 
+// A tenant-bot copy request: no brand_text (the tenant profile supplies it),
+// optional deliver_to snowflake. Cookie requests keep copyRequestSchema.
+export const bearerCopyRequestSchema = z
+  .strictObject({
+    brief: z.string().trim().min(1).max(MAX_BRIEF_CHARS),
+    deliver_to: z.string().trim().regex(/^\d{17,20}$/).optional(),
+    purpose: purposeSchema.optional(),
+  });
+export type BearerCopyRequest = z.infer<typeof bearerCopyRequestSchema>;
+
+export function parseBearerCopyRequest(body: unknown): BearerCopyRequest | undefined {
+  const parsed = bearerCopyRequestSchema.safeParse(body);
+  return parsed.success ? parsed.data : undefined;
+}
+
 export interface CopyDraft {
   headline: string;
   sub: string;

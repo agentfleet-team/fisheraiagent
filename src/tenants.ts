@@ -100,6 +100,17 @@ export interface TenantDigest {
   closing_line?: string;
 }
 
+// Stage-1 poster block: Gemini only. brand_profile is the poster
+// brandProfileSchema shape; the poster service parses it. A malformed
+// block never fails the tenants document (FAA#96): this tenant is marked
+// invalid for poster jobs and every other tenant still loads.
+export interface TenantPoster {
+  provider: 'gemini';
+  brand_profile: unknown;
+}
+
+export type TenantPosterState = TenantPoster | { invalid: true };
+
 export interface Tenant {
   id: TenantId;
   discord_guild_id?: string;
@@ -119,6 +130,7 @@ export interface Tenant {
   destination?: TenantDestination;
   limits?: TenantLimits;
   digest?: TenantDigest;
+  poster?: TenantPosterState;
   // How this tenant's jobs treat the caption read (when the service runs
   // one): "manual", the default, takes only a human track in the spoken
   // language; "manual-or-auto" also accepts the speech-recognition track
@@ -350,6 +362,23 @@ function digestLine(value: unknown, path: string, key: string): string | undefin
   return value;
 }
 
+function parsePoster(value: unknown): TenantPosterState | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'object' || value === null) return { invalid: true };
+  const provider = field(value, 'provider');
+  const brand_profile = field(value, 'brand_profile');
+  if (
+    provider !== 'gemini' ||
+    typeof brand_profile !== 'object' ||
+    brand_profile === null ||
+    Array.isArray(brand_profile)
+  ) {
+    return { invalid: true };
+  }
+  const poster: TenantPoster = { provider: 'gemini', brand_profile };
+  return poster;
+}
+
 function parseDigest(value: unknown, path: string): TenantDigest | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'object' || value === null) {
@@ -457,6 +486,8 @@ function parseTenantsDocument(parsed: unknown, path: string): Tenant[] {
     tenant.destination = parseDestination(field(entry, 'destination'), path);
     tenant.limits = parseLimits(field(entry, 'limits'), path);
     tenant.digest = parseDigest(field(entry, 'digest'), path);
+    const poster = parsePoster(field(entry, 'poster'));
+    if (poster !== undefined) tenant.poster = poster;
     const captions = field(entry, 'captions');
     if (captions !== undefined) {
       if (!isCaptionsPolicy(captions)) {

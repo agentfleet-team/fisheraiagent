@@ -1,9 +1,13 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import type { Auth } from '../auth.js';
+import type { DiscordApiFactory } from '../discord/deliver.js';
+import { callerAuthorized, loadTenantsFile, parseTenantsJson, type Tenant } from '../tenants.js';
 import { serveWebAsset } from '../web-static.js';
 import {
   KEY_HEADERS,
+  brandProfileSchema,
+  parseBearerCopyRequest,
   parseCopyJobRequest,
   parseImageJobRequest,
   PROVIDERS,
@@ -11,6 +15,8 @@ import {
   TEXT_MODES,
   approvedCopyHash,
   sniffMime,
+  type BrandProfile,
+  type CopyJobRequest,
   MAX_BRAND_TEXT_CHARS,
   MAX_BRIEF_CHARS,
   MAX_COMMENT_CHARS,
@@ -49,6 +55,10 @@ export interface PosterServiceOptions {
   commit?: string;
   logSink?: PosterLogSink;
   webRoot?: string;
+  tenantsFile?: string;
+  tenantsJson?: string;
+  discord?: DiscordApiFactory;
+  env?: NodeJS.Dict<string>;
 }
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -73,6 +83,29 @@ export function createPosterService(options: PosterServiceOptions): Server {
     logSink: sink,
   });
   const webRoot = options.webRoot ?? fileURLToPath(new URL('../../web-poster/', import.meta.url));
+  const hasTenants = options.tenantsFile !== undefined || options.tenantsJson !== undefined;
+  const tryTenants = (): Tenant[] => {
+    if (!hasTenants) return [];
+    try {
+      return options.tenantsFile !== undefined
+        ? loadTenantsFile(options.tenantsFile)
+        : parseTenantsJson(options.tenantsJson ?? '', 'TENANTS_JSON');
+    } catch {
+      return [];
+    }
+  };
+  const bearerToken = (req: IncomingMessage): string | undefined => {
+    const header = req.headers.authorization ?? '';
+    return header.startsWith('Bearer ') ? header.slice(7).trim() || undefined : undefined;
+  };
+  const anyKeyHeader = (req: IncomingMessage): boolean =>
+    PROVIDERS.some((p) => req.headers[KEY_HEADERS[p]] !== undefined);
+  const tenantPoster = (tenant: Tenant): BrandProfile | undefined => {
+    const block = tenant.poster;
+    if (block === undefined || 'invalid' in block) return undefined;
+    const parsed = brandProfileSchema.safeParse(block.brand_profile);
+    return parsed.success ? parsed.data : undefined;
+  };
 
   const send = (res: ServerResponse, status: number, body: unknown): void => {
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
@@ -190,6 +223,64 @@ export function createPosterService(options: PosterServiceOptions): Server {
     }
     logLine(sink, 'node_end', { node: 'validate', provider: request.provider });
     const outcome = jobs.submit(owner, request, apiKey);
+    if (outcome.kind === 'too_many_jobs') {
+      sendError(res, 429, 'too_many_jobs');
+      return;
+    }
+    send(res, 202, { job_id: outcome.jobId });
+  }
+
+  async function submitBearer(req: IncomingMessage, res: ServerResponse, token: string): Promise<void> {
+    const failValidate = (code: PosterErrorCode, provider?: Provider): void => {
+      logLine(sink, 'node_fail', { node: 'validate', code, ...(provider === undefined ? {} : { provider }) });
+    };
+    logLine(sink, 'node_start', { node: 'validate' });
+    let body: unknown;
+    try {
+      body = await readJsonBody(req, MAX_BODY_BYTES);
+    } catch {
+      failValidate('invalid_request');
+      sendError(res, 400, 'invalid_request');
+      return;
+    }
+    const bearer = parseBearerCopyRequest(body);
+    if (bearer === undefined) {
+      failValidate('invalid_request');
+      sendError(res, 400, 'invalid_request');
+      return;
+    }
+    if (anyKeyHeader(req)) {
+      failValidate('invalid_request');
+      sendError(res, 400, 'invalid_request');
+      return;
+    }
+    const tenant = tryTenants().find((t) => callerAuthorized(t, token));
+    const profile = tenant === undefined ? undefined : tenantPoster(tenant);
+    if (tenant === undefined || profile === undefined) {
+      failValidate('tenant_forbidden');
+      sendError(res, 403, 'tenant_forbidden');
+      return;
+    }
+    const env = options.env ?? process.env;
+    const apiKey = tenant.gemini_key_env === undefined ? '' : (env[tenant.gemini_key_env] ?? '').trim();
+    if (apiKey === '') {
+      failValidate('missing_key', 'gemini');
+      sendError(res, 400, 'missing_key');
+      return;
+    }
+    const request: CopyJobRequest = {
+      brief: bearer.brief,
+      brand_text: profile.story ?? '',
+      provider: 'gemini',
+      brand_profile: profile,
+      ...(bearer.purpose === undefined ? {} : { purpose: bearer.purpose }),
+    };
+    logLine(sink, 'node_end', { node: 'validate', provider: 'gemini' });
+    const outcome = jobs.submit(`tenant:${tenant.id}`, request, apiKey, {
+      tenant,
+      ...(bearer.deliver_to === undefined ? {} : { deliverTo: bearer.deliver_to }),
+      ...(options.discord === undefined ? {} : { discord: options.discord }),
+    });
     if (outcome.kind === 'too_many_jobs') {
       sendError(res, 429, 'too_many_jobs');
       return;
@@ -387,6 +478,34 @@ export function createPosterService(options: PosterServiceOptions): Server {
         },
         commit: options.commit ?? 'unknown',
       });
+      return;
+    }
+    const token = bearerToken(req);
+    if (token !== undefined && (method === 'POST' && path === '/v1/copy-jobs')) {
+      await submitBearer(req, res, token);
+      return;
+    }
+    const jobMatchEarly = JOB_PATH.exec(path);
+    if (token !== undefined && method === 'GET' && jobMatchEarly) {
+      if (anyKeyHeader(req)) {
+        sendError(res, 400, 'invalid_request');
+        return;
+      }
+      const tenant = tryTenants().find((t) => callerAuthorized(t, token));
+      if (tenant === undefined || tenantPoster(tenant) === undefined) {
+        sendError(res, 403, 'tenant_forbidden');
+        return;
+      }
+      let id: string;
+      try {
+        id = decodeURIComponent(jobMatchEarly[1] ?? '');
+      } catch {
+        sendError(res, 404, 'not_found');
+        return;
+      }
+      const view = jobs.get(`tenant:${tenant.id}`, id);
+      if (view) send(res, 200, view);
+      else sendError(res, 404, 'not_found');
       return;
     }
     const owner = member(req, res);
