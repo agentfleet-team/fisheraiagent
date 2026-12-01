@@ -97,8 +97,11 @@ test('render regression: every template and format keeps its text off the produc
       assert.ok(picture);
       const poster = render(t, formatId);
       assert.deepEqual([poster.width, poster.height], [FORMATS[formatId]?.canvas.width, FORMATS[formatId]?.canvas.height]);
+      // A treated picture (template 1.4 Story: blurred, dimmed, no backing) is
+      // changed on purpose; its own test pins the treatment and the clear bands.
+      const treated = zones.treatment !== undefined;
       // The product area holds no text, backing or fade.
-      assert.equal(inkIn(poster.png, picture.box), 0, `${t.id} ${formatId}: ink on the product area`);
+      if (!treated) assert.equal(inkIn(poster.png, picture.box), 0, `${t.id} ${formatId}: ink on the product area`);
       // Geometry: each text zone is outside the picture box or on its backing.
       for (const z of zones.zones) {
         if (z.kind !== 'text') continue;
@@ -108,7 +111,7 @@ test('render regression: every template and format keeps its text off the produc
       // Normal copy fits every zone's limits: nothing flagged as cut or too long.
       assert.deepEqual(poster.flags.filter((f) => !f.startsWith('too_many:')), [], `${t.id} ${formatId}`);
       // The text really is drawn (the band has ink).
-      const band = Object.values(zones.backings)[0];
+      const band = treated ? { box: zones.zones.find((z) => z.kind === 'text')?.box ?? picture.box } : Object.values(zones.backings)[0];
       assert.ok(band && inkIn(poster.png, band.box) > 1000, `${t.id} ${formatId}: band is empty`);
     }
   }

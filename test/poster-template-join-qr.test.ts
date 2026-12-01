@@ -1,0 +1,406 @@
+// Template 1.4 (agentfleet-team/fisheraiagent#223, intent rule 50, direction B,
+// Story = centred QR): a join-our-channel poster with a QR that always scans.
+// Generic checks that hold for every template live in poster-templates.test.ts;
+// this file pins the ticket's own acceptance on rendered output: the QR decodes
+// to the member's link on every format, the card is at least 0.22 of the canvas
+// width, text stays in its boxes, contrast is at least 4.5:1, and the Story
+// keeps its bands clear. A missing link still renders, and a poster whose QR
+// does not read back is refused.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Resvg } from '@resvg/resvg-js';
+import { contrastRatio, decodeRaster, renderPoster } from '../src/poster/compose.js';
+import { approvedCopyHash, parseImageJobRequest } from '../src/poster/contract.js';
+import { PosterError } from '../src/poster/errors.js';
+import { FORMATS } from '../src/poster/formats.js';
+import { ImageJobStore } from '../src/poster/imagejobs.js';
+import { createImageModel } from '../src/poster/imagemodels.js';
+import { isJoinLink, MAX_LINK_CHARS } from '../src/poster/qr.js';
+import { assertQrReads, readQr } from '../src/poster/qrcheck.js';
+import { defaultTemplateFor, MIN_QR_WIDTH, parseTemplate, pickerView, TEMPLATES, type Box, type Zone } from '../src/poster/templates.js';
+import { fakeImageProviderFetch } from './fakes-poster.js';
+import { TEST_DRAFT, TEST_LOGO } from './poster-image-helpers.js';
+
+const T = TEMPLATES['split-panel-join-qr'];
+assert.ok(T, 'template 1.4 is loaded');
+const LINK = 'https://line.me/R/ti/p/@example-shop';
+const LONG_LINK = `https://example.com/join/${'a1b2c3d4'.repeat(25)}`.slice(0, MAX_LINK_CHARS);
+const FORMAT_IDS = ['ig-4x5', 'square-1x1', 'story-9x16'];
+
+// An ordinary phone photo with a busy, partly bright upper half: the
+// picture the panel and the Story treatment have to work with.
+const photoSvg = (w: number, h: number, bg: string): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">` +
+  `<rect width="${w}" height="${h}" fill="${bg}"/>` +
+  `<circle cx="${w * 0.3}" cy="${h * 0.3}" r="${w * 0.2}" fill="#b0d8ff"/>` +
+  `<circle cx="${w * 0.7}" cy="${h * 0.6}" r="${w * 0.25}" fill="#101010"/>` +
+  '</svg>';
+const png = (svg: string): Buffer => Buffer.from(new Resvg(svg).render().asPng());
+const PHOTO = png(photoSvg(800, 1000, '#c8ad8c'));
+const BRIGHT_PHOTO = png('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1000"><rect width="800" height="1000" fill="#ffffff"/></svg>');
+
+const COPY = {
+  headline: '加入我們的頻道',
+  sub: '',
+  body: '',
+  selling_points: ['新品先知道', '會員專屬優惠', '生日小禮'],
+  cta: '掃碼加入',
+};
+
+const render = (formatId: string, over: Record<string, unknown> = {}) => {
+  const format = FORMATS[formatId];
+  assert.ok(format, formatId);
+  return renderPoster({
+    picture: { data: PHOTO, mime_type: 'image/png' },
+    copy: COPY,
+    logo: { data: TEST_LOGO, mime_type: 'image/png' },
+    join_link: LINK,
+    text_mode: 'compose',
+    format,
+    template: T,
+    colours: ['#b5452f', '#e8b04a'],
+    ...over,
+  });
+};
+
+const zonesOf = (formatId: string): Zone[] => {
+  const z = T.formats[formatId]?.zones;
+  assert.ok(z, formatId);
+  return z;
+};
+const zone = (formatId: string, id: string): Zone => {
+  const z = zonesOf(formatId).find((x) => x.id === id);
+  assert.ok(z, `${formatId}/${id}`);
+  return z;
+};
+
+type Px = Uint8Array;
+const near = (px: Px, i: number, r: number, g: number, b: number, tol: number): boolean =>
+  Math.abs((px[i] ?? 0) - r) <= tol && Math.abs((px[i + 1] ?? 0) - g) <= tol && Math.abs((px[i + 2] ?? 0) - b) <= tol;
+const isTextPixel = (px: Px, i: number): boolean => near(px, i, 0xf5, 0xef, 0xe3, 40);
+const isWhite = (px: Px, i: number): boolean => near(px, i, 255, 255, 255, 3);
+const isLogoPixel = (px: Px, i: number): boolean =>
+  (px[i] ?? 0) >= 210 && (px[i + 1] ?? 0) <= 165 && (px[i + 2] ?? 0) <= 140 && (px[i] ?? 0) - (px[i + 1] ?? 0) >= 50;
+// The fixture logo's coral is also the CTA accent family: count only inside the logo box.
+
+function countIn(png: Buffer, region: Box, match: (px: Px, i: number) => boolean): number {
+  const out = decodeRaster(png, 'image/png');
+  let n = 0;
+  for (let y = Math.ceil(region[1] * out.height); y < Math.floor((region[1] + region[3]) * out.height); y += 1) {
+    for (let x = Math.ceil(region[0] * out.width); x < Math.floor((region[0] + region[2]) * out.width); x += 1) {
+      if (match(out.pixels, (y * out.width + x) * 4)) n += 1;
+    }
+  }
+  return n;
+}
+
+// The brightest pixel (relative luminance) in the right quarter of a text
+// box, where no glyph of a short left-aligned line reaches.
+const luminance = (hex: string): number => {
+  const c = (v: number): number => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * c(parseInt(hex.slice(1, 3), 16)) + 0.7152 * c(parseInt(hex.slice(3, 5), 16)) + 0.0722 * c(parseInt(hex.slice(5, 7), 16));
+};
+const TEXT_HEX = '#f5efe3';
+function worstBackground(png: Buffer, box: Box): number {
+  const out = decodeRaster(png, 'image/png');
+  let worst = 0;
+  for (let y = Math.ceil(box[1] * out.height); y < Math.floor((box[1] + box[3]) * out.height); y += 1) {
+    for (let x = Math.floor((box[0] + box[2] * 0.85) * out.width); x < Math.floor((box[0] + box[2]) * out.width); x += 1) {
+      const i = (y * out.width + x) * 4;
+      const hex = '#' + [0, 1, 2].map((k) => (out.pixels[i + k] ?? 0).toString(16).padStart(2, '0')).join('');
+      worst = Math.max(worst, luminance(hex));
+    }
+  }
+  return worst;
+}
+const contrastAgainstText = (bgLum: number): number => (luminance(TEXT_HEX) + 0.05) / (bgLum + 0.05);
+
+test('picker: template 1.4 is active, purpose conversion, food-beverage, and not the default', () => {
+  assert.equal(T.status, 'active');
+  assert.equal(T.purpose, 'conversion');
+  assert.equal(T.category, 'food-beverage');
+  assert.equal(T.default_for_purpose, false);
+  assert.equal(defaultTemplateFor('conversion').id, 'full-bleed-bottom-band');
+  assert.deepEqual(pickerView(T).formats, ['ig-4x5', 'square-1x1', 'story-9x16']);
+  assert.ok(!JSON.stringify(pickerView(T)).includes('http'), 'the picker view carries no link');
+});
+
+for (const formatId of FORMAT_IDS) {
+  test(`render ${formatId}: the QR decodes to the link, the card is at least 0.22 of the canvas width and sits on a white quiet zone`, async () => {
+    const format = FORMATS[formatId];
+    assert.ok(format);
+    const poster = render(formatId);
+    assert.deepEqual([poster.width, poster.height], [format.canvas.width, format.canvas.height]);
+    assert.deepEqual(poster.gaps, []);
+    assert.deepEqual(poster.flags, []);
+    assert.deepEqual(await readQr(poster.png), [LINK]);
+    await assertQrReads(poster.png, LINK);
+
+    const qr = zone(formatId, 'qr');
+    assert.ok(qr.box[2] >= MIN_QR_WIDTH, `${formatId}: card is ${qr.box[2]} of the canvas width`);
+    // The card is white, edge to edge, so the quiet zone is clean paper: a
+    // 6 px patch inside each corner of the card holds no ink.
+    const px = 6;
+    const [cw, ch] = [px / format.canvas.width, px / format.canvas.height];
+    const inset = 3;
+    for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
+      const x = qr.box[0] + (dx === 0 ? inset / format.canvas.width : qr.box[2] - (inset + px) / format.canvas.width);
+      const y = qr.box[1] + (dy === 0 ? inset / format.canvas.height : qr.box[3] - (inset + px) / format.canvas.height);
+      assert.ok(countIn(poster.png, [x, y, cw, ch], isWhite) >= (px - 1) * (px - 1), `${formatId}: quiet-zone corner ${dx},${dy}`);
+    }
+  });
+}
+
+test('a long link (200 characters) still decodes on every format', async () => {
+  assert.equal(LONG_LINK.length, MAX_LINK_CHARS);
+  for (const formatId of FORMAT_IDS) {
+    const poster = render(formatId, { join_link: LONG_LINK });
+    assert.deepEqual(await readQr(poster.png), [LONG_LINK], formatId);
+  }
+});
+
+test('the decode check can fail: a different link, a covered card and a photo with no code are all refused', async () => {
+  const poster = render('ig-4x5');
+  await assert.rejects(assertQrReads(poster.png, 'https://example.com/other'), (e) => e instanceof PosterError && e.code === 'qr_unreadable');
+  // The same poster with a grey patch over the card.
+  const qr = zone('ig-4x5', 'qr');
+  const { width: W, height: H } = FORMATS['ig-4x5']!.canvas;
+  const covered = png(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">` +
+      `<image href="data:image/png;base64,${poster.png.toString('base64')}" width="${W}" height="${H}"/>` +
+      `<rect x="${qr.box[0] * W + 40}" y="${qr.box[1] * H + 40}" width="${qr.box[2] * W - 80}" height="${qr.box[3] * H - 80}" fill="#808080"/></svg>`,
+  );
+  await assert.rejects(assertQrReads(covered, LINK), (e) => e instanceof PosterError && e.code === 'qr_unreadable');
+  // And the fixture photo alone has no code to find.
+  assert.deepEqual(await readQr(PHOTO), []);
+});
+
+for (const formatId of ['ig-4x5', 'square-1x1']) {
+  test(`render ${formatId}: photo on top, brand-colour panel below, text inside its boxes, contrast >= 4.5:1`, () => {
+    const format = FORMATS[formatId];
+    assert.ok(format);
+    const poster = render(formatId);
+    const picture = zone(formatId, 'picture');
+    const panel = T.formats[formatId]?.backings.panel;
+    assert.ok(panel && panel.tone === 'lead' && panel.opacity === 1);
+    // The picture box holds the photo only: no panel paint, no text.
+    assert.equal(countIn(poster.png, picture.box, isTextPixel), 0, `${formatId}: text over the photo`);
+    const out = decodeRaster(poster.png, 'image/png');
+    const at = (fx: number, fy: number): number => (Math.floor(fy * out.height) * out.width + Math.floor(fx * out.width)) * 4;
+    // The panel is the brand colour (reddish for the fixture lead #b5452f), not the photo.
+    const pi = at(0.5, panel.box[1] + 0.005);
+    assert.ok((out.pixels[pi] ?? 0) > (out.pixels[pi + 2] ?? 0) + 30, `${formatId}: the panel carries the lead colour`);
+
+    // Each copy zone draws light text inside its own box; nothing light sits
+    // in the rest of the panel except the QR card and the CTA chip.
+    for (const id of ['headline', 'benefits']) {
+      const z = zone(formatId, id);
+      assert.ok(countIn(poster.png, z.box, isTextPixel) > 100, `${formatId}: ${id} is drawn`);
+    }
+    const benefits = zone(formatId, 'benefits');
+    const headline = zone(formatId, 'headline');
+    const gap: Box = [headline.box[0], headline.box[1] + headline.box[3], headline.box[2], benefits.box[1] - headline.box[1] - headline.box[3]];
+    assert.equal(countIn(poster.png, gap, isTextPixel), 0, `${formatId}: ink between headline and benefits`);
+    const right: Box = [headline.box[0] + headline.box[2], headline.box[1], zone(formatId, 'qr').box[0] - headline.box[0] - headline.box[2], benefits.box[1] + benefits.box[3] - headline.box[1]];
+    assert.equal(countIn(poster.png, right, isTextPixel), 0, `${formatId}: ink between the text column and the QR`);
+
+    // Contrast of the light text on the panel, measured on the rendered pixels.
+    for (const id of ['headline', 'benefits']) {
+      const z = zone(formatId, id);
+      const ratio = contrastAgainstText(worstBackground(poster.png, z.box));
+      assert.ok(ratio >= 4.5, `${formatId}: ${id} contrast ${ratio.toFixed(2)}`);
+    }
+  });
+}
+
+test('the panel keeps 4.5:1 for light, dark, saturated and missing brand colours; the check can fail', () => {
+  for (const lead of ['#f5d142', '#ffffff', '#00ff66', '#0a1f44', '#b5452f', '#ff69b4']) {
+    const poster = render('ig-4x5', { colours: [lead] });
+    const ratio = contrastAgainstText(worstBackground(poster.png, zone('ig-4x5', 'headline').box));
+    assert.ok(ratio >= 4.5, `${lead}: ${ratio.toFixed(2)}`);
+  }
+  const none = render('ig-4x5', { colours: undefined });
+  assert.ok(contrastAgainstText(worstBackground(none.png, zone('ig-4x5', 'headline').box)) >= 4.5, 'no colours: the fixed dark panel');
+  // Negative control: the raw yellow would fail, so the check above is not vacuous.
+  assert.ok(contrastRatio('#f5d142', TEXT_HEX) < 4.5);
+});
+
+test('benefits: at most three, one line each; a fourth is dropped and flagged', () => {
+  const four = render('ig-4x5', { copy: { ...COPY, selling_points: ['一', '二', '三', '四'] } });
+  assert.deepEqual(four.flags, ['too_many:benefits']);
+  const z = zone('ig-4x5', 'benefits');
+  const lineH = 42 * 1.4;
+  // Three one-line rows fit the box at the full size: the first line sits in the top third of the box.
+  assert.ok(z.box[3] * 1350 >= 3 * lineH);
+  const long = render('ig-4x5', { copy: { ...COPY, selling_points: ['這是一句超過十二個字的很長很長的好處說明'] } });
+  assert.ok(long.flags.includes('too_long:benefits'));
+});
+
+test('the call to action defaults to the localised words when the copy has none', () => {
+  const zh = render('ig-4x5', { copy: { ...COPY, cta: '' } });
+  assert.deepEqual(zh.gaps, [], 'a default call is not a gap');
+  const withCta = render('ig-4x5');
+  // Same words in both: the default is 掃碼加入, the copy's own is 掃碼加入; the bytes match.
+  assert.deepEqual(zh.png, withCta.png);
+  const en = render('ig-4x5', { copy: { ...COPY, headline: 'Join our channel', selling_points: ['News first'], cta: '' } });
+  const enOwn = render('ig-4x5', { copy: { ...COPY, headline: 'Join our channel', selling_points: ['News first'], cta: 'Scan to join' } });
+  assert.deepEqual(en.png, enOwn.png);
+});
+
+test('story-9x16: centred QR, no text, logo or code ink in the top 14% and bottom 35% bands', async () => {
+  const poster = render('story-9x16');
+  const bands: Box[] = [[0, 0, 1, 0.14], [0, 0.65, 1, 0.35]];
+  for (const band of bands) {
+    assert.equal(countIn(poster.png, band, isTextPixel), 0, `text ink in ${band}`);
+    assert.equal(countIn(poster.png, band, isLogoPixel), 0, `logo ink in ${band}`);
+    assert.equal(countIn(poster.png, band, isWhite), 0, `QR card ink in ${band}`);
+  }
+  // The scans find what they are looking for inside the safe strip, so empty bands are a real result.
+  assert.ok(countIn(poster.png, zone('story-9x16', 'headline').box, isTextPixel) > 100, 'the text scan catches the call line');
+  assert.ok(countIn(poster.png, zone('story-9x16', 'logo').box, isLogoPixel) > 50, 'the logo scan catches the logo');
+  const qr = zone('story-9x16', 'qr');
+  assert.ok(countIn(poster.png, qr.box, isWhite) > 1000, 'the white scan catches the card');
+  assert.ok(Math.abs(qr.box[0] + qr.box[2] / 2 - 0.5) < 1e-6, 'the card is centred');
+  assert.ok(qr.box[2] >= 0.38 && qr.box[2] <= 0.44, 'research width for the centred layout');
+  assert.ok(qr.box[1] >= 0.14 && qr.box[1] + qr.box[3] <= 0.65);
+  assert.deepEqual(await readQr(poster.png), [LINK]);
+  // Contrast on the dimmed, blurred picture, even for an all-white photo.
+  for (const photo of [PHOTO, BRIGHT_PHOTO]) {
+    const p = render('story-9x16', { picture: { data: photo, mime_type: 'image/png' } });
+    const ratio = contrastAgainstText(worstBackground(p.png, zone('story-9x16', 'headline').box));
+    assert.ok(ratio >= 4.5, `story contrast ${ratio.toFixed(2)}`);
+  }
+});
+
+test('story-9x16: the picture is blurred and dimmed in compose mode only', () => {
+  const sharp = render('story-9x16', { text_mode: 'model' });
+  const soft = render('story-9x16');
+  const picture = zone('story-9x16', 'picture');
+  const edge = (png: Buffer): number => {
+    const out = decodeRaster(png, 'image/png');
+    const y = Math.floor(0.3 * out.height);
+    let sum = 0;
+    for (let x = 1; x < out.width; x += 1) sum += Math.abs((out.pixels[(y * out.width + x) * 4] ?? 0) - (out.pixels[(y * out.width + x - 1) * 4] ?? 0));
+    return sum;
+  };
+  // The fixture's white circle gives hard edges on a sharp picture; blur flattens them.
+  assert.ok(edge(sharp.png) > 4 * edge(soft.png), 'blur flattens the edges');
+  assert.ok(picture.box[1] >= 0.65 - 1e-6);
+});
+
+test('a missing join link still renders: a plain note in the card, the gap listed, no code', async () => {
+  for (const formatId of FORMAT_IDS) {
+    const poster = render(formatId, { join_link: undefined });
+    assert.deepEqual(poster.gaps, ['join_link'], formatId);
+    assert.deepEqual(await readQr(poster.png), [], `${formatId}: no code is drawn`);
+    const qr = zone(formatId, 'qr');
+    // The note's dark glyphs sit on the white card; the rest of the poster is whole.
+    const dark = countIn(poster.png, qr.box, (px, i) => (px[i] ?? 255) < 90 && (px[i + 1] ?? 255) < 90 && (px[i + 2] ?? 255) < 90);
+    assert.ok(dark > 100, `${formatId}: the add-your-link note is drawn`);
+    assert.ok(countIn(poster.png, zone(formatId, 'headline').box, isTextPixel) > 100, `${formatId}: the headline stays`);
+  }
+  const en = render('ig-4x5', { copy: { ...COPY, headline: 'Join our channel' }, join_link: undefined });
+  assert.ok(en.gaps.includes('join_link'));
+});
+
+test('model text mode keeps the QR and the logo by code and leaves the photo as drawn', async () => {
+  const poster = render('story-9x16', { text_mode: 'model' });
+  assert.deepEqual(await readQr(poster.png), [LINK]);
+  assert.equal(countIn(poster.png, zone('story-9x16', 'headline').box, isTextPixel), 0, 'the model draws its own words');
+});
+
+test('isJoinLink accepts web addresses only and the contract refuses the rest', () => {
+  for (const ok of [LINK, 'http://example.com/a?b=1&c=2', 'https://www.instagram.com/example_shop/']) assert.ok(isJoinLink(ok), ok);
+  for (const bad of ['', 'line.me/ti/p/@x', 'javascript:alert(1)', 'ftp://example.com/x', 'https://', 'https://exa mple.com', `https://example.com/${'a'.repeat(MAX_LINK_CHARS)}`, 'mailto:a@b.co']) {
+    assert.ok(!isJoinLink(bad), bad);
+  }
+  const base = { copy: COPY, approved_hash: approvedCopyHash(COPY), brand_text: '', provider: 'gemini', template: 'split-panel-join-qr' };
+  assert.ok(parseImageJobRequest({ ...base, join_link: LINK }));
+  assert.ok(parseImageJobRequest({ ...base, brand_profile: { join_link: LINK } }));
+  assert.ok(parseImageJobRequest(base), 'the link is optional');
+  assert.equal(parseImageJobRequest({ ...base, join_link: 'javascript:alert(1)' }), undefined);
+  assert.equal(parseImageJobRequest({ ...base, brand_profile: { join_link: 'nope' } }), undefined);
+});
+
+test('the loader refuses a QR card that is too small, not square, on the photo or in the Story band', () => {
+  const base = (): any => structuredClone(T);
+  assert.ok(parseTemplate(base()));
+  const cases: [string, (t: any) => void, RegExp][] = [
+    ['card narrower than 0.22', (t) => (t.formats['ig-4x5'].zones.find((z: any) => z.id === 'qr').box = [0.62, 0.58, 0.2, 0.16]), /at least 22%/],
+    ['card not square', (t) => (t.formats['ig-4x5'].zones.find((z: any) => z.id === 'qr').box = [0.62, 0.58, 0.32, 0.2]), /not square/],
+    ['card over the photo', (t) => (t.formats['ig-4x5'].zones.find((z: any) => z.id === 'qr').box = [0.62, 0.4, 0.32, 0.256]), /overlaps the picture box|outside the empty area/],
+    ['story card in the bottom band', (t) => (t.formats['story-9x16'].zones.find((z: any) => z.id === 'qr').box = [0.3, 0.05, 0.4, 0.225]), /unsafe area/],
+    ['card over the call', (t) => (t.formats['ig-4x5'].zones.find((z: any) => z.id === 'cta').box = [0.62, 0.6, 0.32, 0.075]), /overlaps zone/],
+    ['card reads a copy variable', (t) => (t.formats['ig-4x5'].zones.find((z: any) => z.id === 'qr').var = 'headline'), /tenant variable/],
+  ];
+  for (const [name, mutate, message] of cases) {
+    const t = base();
+    mutate(t);
+    assert.throws(() => parseTemplate(t), message, name);
+  }
+});
+
+// --- the job: the QR is read back from the delivered poster ---------------------
+
+const FAKE_KEY = 'SEED-GEMINI-KEY-QR';
+async function runJob(over: Record<string, unknown>, qrReader?: (png: Buffer) => Promise<string[]>, picture: Buffer = png(photoSvg(1080, 1350, '#c8ad8c'))) {
+  const calls: never[] = [];
+  const store = new ImageJobStore({
+    modelFactory: (p, key) =>
+      createImageModel({ provider: p, apiKey: key, model: 'gem-test', fetchImpl: fakeImageProviderFetch({ provider: p, apiKey: FAKE_KEY, images: [picture.toString('base64')], calls }, 'gem-test') }),
+    logSink: () => undefined,
+    ...(qrReader === undefined ? {} : { qrReader }),
+  });
+  const request = parseImageJobRequest({
+    copy: COPY,
+    approved_hash: approvedCopyHash(COPY),
+    brand_text: '',
+    provider: 'gemini',
+    template: 'split-panel-join-qr',
+    brand_profile: { colours: ['#b5452f'] },
+    ...over,
+  });
+  assert.ok(request, JSON.stringify(over).slice(0, 120));
+  const out = store.submit('alice', request, FAKE_KEY);
+  assert.equal(out.kind, 'accepted');
+  const id = out.kind === 'accepted' ? out.jobId : '';
+  for (let i = 0; i < 300; i += 1) {
+    const view = store.get('alice', id);
+    if (view?.status === 'done' || view?.status === 'failed') return view as any;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error('job did not finish');
+}
+
+test('job: the delivered PNG decodes to the job link on each format; the brand profile link is the fallback', async () => {
+  for (const format of FORMAT_IDS) {
+    const job = await runJob({ format, join_link: LINK });
+    assert.equal(job.status, 'done', JSON.stringify(job.error));
+    const out = Buffer.from(job.result.png, 'base64');
+    assert.deepEqual(await readQr(out), [LINK], format);
+    assert.ok(!job.result.gaps.includes('join_link'));
+  }
+  const viaProfile = await runJob({ format: 'ig-4x5', brand_profile: { colours: ['#b5452f'], join_link: 'https://example.com/profile' } });
+  assert.deepEqual(await readQr(Buffer.from(viaProfile.result.png, 'base64')), ['https://example.com/profile']);
+  const both = await runJob({ format: 'ig-4x5', join_link: LINK, brand_profile: { join_link: 'https://example.com/profile' } });
+  assert.deepEqual(await readQr(Buffer.from(both.result.png, 'base64')), [LINK], 'the job link wins');
+});
+
+test('job: no link renders with join_link in gaps; a QR that cannot be read fails with the plain code', async () => {
+  const noLink = await runJob({ format: 'ig-4x5' });
+  assert.equal(noLink.status, 'done');
+  assert.ok(noLink.result.gaps.includes('join_link'));
+  // A reader that finds a different code, or none, blocks the job with the plain code and no poster.
+  for (const reader of [async () => ['https://example.com/other'], async () => [] as string[]]) {
+    const blocked = await runJob({ format: 'ig-4x5', join_link: LINK }, reader);
+    assert.equal(blocked.status, 'failed');
+    assert.equal(blocked.error.code, 'qr_unreadable');
+    assert.match(blocked.error.message, /shorter link/);
+    assert.equal(blocked.result, undefined);
+  }
+  // The same reader does not block a job with no link (nothing to prove) or a template with no QR zone.
+  assert.equal((await runJob({ format: 'ig-4x5' }, async () => [])).status, 'done');
+  const other = await runJob({ format: 'ig-4x5', template: 'full-bleed-bottom-band', join_link: LINK, copy: TEST_DRAFT, approved_hash: approvedCopyHash(TEST_DRAFT) }, async () => []);
+  assert.equal(other.status, 'done', 'a template with no QR zone ignores the link');
+  assert.deepEqual(await readQr(Buffer.from(other.result.png, 'base64')), []);
+});

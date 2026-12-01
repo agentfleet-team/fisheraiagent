@@ -67,6 +67,9 @@ for (const t of activeTemplates()) {
   for (const id of Object.keys(t.formats)) {
     test(`backing (${t.id} ${id}): pixels behind the text keep WCAG AA large-text contrast on a bright busy picture`, () => {
       const f = fmt(id);
+      // A treated format (blurred, dimmed picture, no backing) has its own
+      // contrast test in the template's file.
+      if (t.formats[id]?.treatment !== undefined) return;
       const input = { picture: { data: BRIGHT, mime_type: 'image/png' as const }, copy: TEST_DRAFT, text_mode: 'compose' as const, format: f, template: t };
       // Skip the logo corner and the logo-free margin has no glyphs; the band's own left margin is pure backing.
       const worst = worstBacking(renderPoster(input).png, t, f, 0);

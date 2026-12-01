@@ -205,6 +205,7 @@
       errNotFound: 'That job is gone (the service may have restarted). Please generate again.',
       errUnapproved: 'Approve a copy version first, then generate the poster.',
       errCompose: 'The poster could not be composed. Please try again.',
+      errQr: 'The join-link QR code could not be read back from the poster. Use a shorter link and try again.',
       errInternal: 'Something went wrong on the service. Please try again.',
     },
     zh: {
@@ -410,6 +411,7 @@
       errNotFound: '該工作已不存在（服務可能重新啟動），請重新產生。',
       errUnapproved: '請先定稿一份文案，再生圖。',
       errCompose: '海報合成失敗，請再試一次。',
+      errQr: '海報上的加入連結 QR 碼讀不回來，請改用較短的連結再試一次。',
       errInternal: '服務發生錯誤，請再試一次。',
     },
   };
@@ -430,6 +432,7 @@
     not_found: 'errNotFound',
     unapproved_copy: 'errUnapproved',
     compose_failed: 'errCompose',
+    qr_unreadable: 'errQr',
     internal_error: 'errInternal',
   };
 

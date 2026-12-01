@@ -19,6 +19,9 @@ export type Purpose = z.infer<typeof purposeSchema>;
 const COPY_FIELDS: readonly string[] = ['headline', 'sub', 'body', 'selling_points', 'cta'];
 
 const EPS = 1e-6;
+// A scan code is at least this share of the canvas width (template 1.4
+// research: about 240 px on a 1080 px canvas) on its white quiet-zone card.
+export const MIN_QR_WIDTH = 0.22;
 const fraction = z.number().min(0).max(1);
 const boxSchema = z
   .tuple([fraction, fraction, fraction, fraction])
@@ -44,6 +47,9 @@ const textZoneSchema = z
     weight: z.union([z.literal(400), z.literal(700)]).default(400),
     line_height: z.number().min(1).max(2).default(1.3),
     style: z.enum(['plain', 'chip']).default('plain'),
+    // Where the lines sit across the box: from its left edge, or centred on
+    // it (a centred layout, template 1.4 Story).
+    align: z.enum(['left', 'center']).default('left'),
     // The named backing of the format this text sits on, or null.
     backing: z.string().regex(SLUG).max(40).nullable().default(null),
   });
@@ -52,7 +58,11 @@ const pictureZoneSchema = z.strictObject({ id: zoneId, kind: z.literal('picture'
 const logoZoneSchema = z.strictObject({ id: zoneId, kind: z.literal('logo'), box: boxSchema, var: varName });
 const imageZoneSchema = z.strictObject({ id: zoneId, kind: z.literal('image'), box: boxSchema, var: varName });
 
-const zoneSchema = z.discriminatedUnion('kind', [pictureZoneSchema, logoZoneSchema, imageZoneSchema, textZoneSchema]);
+// The scan-code card (template 1.4): code draws the QR of the tenant's link
+// on a white card with a 4-module quiet zone. The box is the whole card.
+const qrZoneSchema = z.strictObject({ id: zoneId, kind: z.literal('qr'), box: boxSchema, var: varName });
+
+const zoneSchema = z.discriminatedUnion('kind', [pictureZoneSchema, logoZoneSchema, imageZoneSchema, qrZoneSchema, textZoneSchema]);
 export type Zone = z.infer<typeof zoneSchema>;
 export type TextZone = z.infer<typeof textZoneSchema>;
 
@@ -60,8 +70,16 @@ export type TextZone = z.infer<typeof textZoneSchema>;
 // text at WCAG AA large-text contrast (3:1) on a white picture. `feather` is
 // the fraction of the canvas height over which the panel fades out on the
 // edge that does not touch the canvas edge.
+// `tone` is the paint: `dark` (default) is the dark tint of the lead colour;
+// `lead` is the lead colour itself, darkened only as far as the light text
+// needs for 4.5:1 contrast (a brand-colour panel, template 1.4).
 const backingSchema = z
-  .strictObject({ box: boxSchema, opacity: z.number().min(0.6).max(1), feather: z.number().min(0).max(0.2) });
+  .strictObject({
+    box: boxSchema,
+    opacity: z.number().min(0.6).max(1),
+    feather: z.number().min(0).max(0.2),
+    tone: z.enum(['dark', 'lead']).default('dark'),
+  });
 export type Backing = z.infer<typeof backingSchema>;
 
 const cornerId = z.enum(['top-left', 'top-right', 'bottom-left', 'bottom-right']);
@@ -73,6 +91,11 @@ const formatZonesSchema = z
     // Corners the logo may take (#183, IM-18): compose picks the lowest-detail
     // one among the allowed corners; absent, the logo zone's box is used.
     logo_corners: z.array(cornerId).min(1).max(4).optional(),
+    // A soft, dimmed picture under the layout (template 1.4 Story): code
+    // blurs the picture by `blur` (a fraction of the canvas width) and lays
+    // the lead dark tint over it at `dim` opacity. Compose mode only, like the
+    // backings: model mode keeps the picture as the model drew it.
+    treatment: z.strictObject({ blur: z.number().min(0).max(0.05), dim: z.number().min(0.5).max(0.9) }).optional(),
   });
 export type FormatZones = z.infer<typeof formatZonesSchema>;
 export type LogoCorner = z.infer<typeof cornerId>;
@@ -88,6 +111,9 @@ const variableSchema = z
     source: z.enum(['copy', 'tenant']),
     // Rows: the variable is a list; at most `max` rows are drawn.
     repeat: z.strictObject({ max: z.number().int().min(1).max(12) }).optional(),
+    // The words drawn when the copy leaves the field empty (the default call
+    // to action): `zh-TW` when the headline holds CJK text, else `en`.
+    fallback: z.strictObject({ 'zh-TW': z.string().min(1).max(40), en: z.string().min(1).max(60) }).optional(),
   });
 
 const pictureSchema = z
@@ -284,6 +310,17 @@ function check(t: Template): void {
           const b = fz.backings[z.backing];
           if (b === undefined) at(`text zone "${z.id}" names unknown backing "${z.backing}"`);
           else if (!inside(z.box, b.box)) at(`text zone "${z.id}" is not inside backing "${z.backing}"`);
+        }
+      }
+      if (z.kind === 'qr' && canvas !== undefined) {
+        if (v?.source !== 'tenant') at(`qr zone "${z.id}" must read a tenant variable`);
+        if (z.box[2] < MIN_QR_WIDTH - EPS) at(`qr zone "${z.id}" is ${(z.box[2] * 100).toFixed(1)}% of the canvas width (at least ${MIN_QR_WIDTH * 100}%)`);
+        if (Math.abs(z.box[2] * canvas.width - z.box[3] * canvas.height) > 1) at(`qr zone "${z.id}" is not square in pixels`);
+        if (overlaps(z.box, picture.box)) at(`qr zone "${z.id}" overlaps the picture box`);
+        if (!inside(z.box, empty)) at(`qr zone "${z.id}" is outside the empty area`);
+        if (safe !== undefined && !inside(z.box, safe)) at(`qr zone "${z.id}" reaches into the placement's unsafe area`);
+        for (const other of fz.zones) {
+          if (other !== z && other.kind !== 'picture' && overlaps(z.box, other.box)) at(`qr zone "${z.id}" overlaps zone "${other.id}"`);
         }
       }
       if (z.kind === 'logo' && canvas !== undefined) {
