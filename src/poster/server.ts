@@ -18,6 +18,8 @@ try {
     imageModelFactory: (provider, apiKey) =>
       createImageModel({ provider, apiKey, model: config.imageModels[provider] }),
     commit: config.commit,
+    ...(process.env.TENANTS_FILE ? { tenantsFile: process.env.TENANTS_FILE } : {}),
+    ...(process.env.TENANTS_JSON ? { tenantsJson: process.env.TENANTS_JSON } : {}),
   });
   server.listen(config.port, () => {
     logLine(consoleSink, 'service_listening', { port: config.port });

@@ -12,16 +12,32 @@ import { positionProof, positionWord } from './guide/position.js';
 import { applyAnswers, applyReplacements, parseComment, type ParsedComment } from './comment.js';
 import { menuLabel } from './guide/menulabels.js';
 import { COPY_PROMPT_VERSION, FRAME_OF } from './copyprompt.js';
-import { isOpenField, isReviseRequest, type Assumptions, type CopyDraft, type CopyResult, type CopyVersion, type CopyJobRequest, type CopyRequest, type Provider, type Purpose, type Question, type ReviseRequest, type Stage } from './contract.js';
+import { draftToMarkdown, isOpenField, isReviseRequest, type Assumptions, type CopyDraft, type CopyResult, type CopyVersion, type CopyJobRequest, type CopyRequest, type Provider, type Purpose, type Question, type ReviseRequest, type Stage } from './contract.js';
+import { bound, deliverToTenant, type DiscordApiFactory, type TenantDeliveryInput } from '../discord/deliver.js';
 import { errorView, faultOf, PosterError, posterCodeOf, type PosterErrorCode, type PosterErrorView } from './errors.js';
 import { logLine, type PosterLogFields, type PosterLogSink, type PosterNode } from './log.js';
 import type { CopyModel } from './models.js';
 import { brandSourceText, buildDraftPrompt, buildRepairPrompt, buildRevisePrompt, buildReviseRepairPrompt, SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE } from './prompt.js';
+import type { Tenant } from '../tenants.js';
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'failed';
 // The part of a running job: writing the draft, checking it, improving it
 // after a failed check, or putting the notes into the member's language.
 export type CopyStep = 'writing' | 'checking' | 'improving' | 'translating';
+
+export type PosterDeliveryStatus = 'sent' | 'refused' | 'failed' | 'none';
+
+export interface PosterDeliveryView {
+  status: PosterDeliveryStatus;
+  message_id?: string;
+}
+
+export const COPY_WORKING_LINE = 'Working on the copy.';
+export const COPY_MESSAGE_MAX = 2000;
+
+export function copyFailedLine(code: PosterErrorCode): string {
+  return `Copy failed: ${code}`;
+}
 
 export interface CopyJobView {
   job_id: string;
@@ -34,6 +50,13 @@ export interface CopyJobView {
   brand_profile_version?: number;
   result?: CopyResult;
   error?: PosterErrorView;
+  delivery?: PosterDeliveryView;
+}
+
+export interface CopyDeliveryOpts {
+  tenant: Tenant;
+  deliverTo?: string;
+  discord?: DiscordApiFactory;
 }
 
 export interface JobStoreDeps {
@@ -64,6 +87,7 @@ interface JobRecord {
   finishedAt?: number;
   result?: CopyResult;
   error?: PosterErrorView;
+  delivery?: PosterDeliveryView;
 }
 
 export type SubmitOutcome = { kind: 'accepted'; jobId: string } | { kind: 'too_many_jobs' };
@@ -77,7 +101,7 @@ export class CopyJobStore {
     return (this.deps.now ?? Date.now)();
   }
 
-  submit(owner: string, request: CopyJobRequest, apiKey: string): SubmitOutcome {
+  submit(owner: string, request: CopyJobRequest, apiKey: string, delivery?: CopyDeliveryOpts): SubmitOutcome {
     this.prune();
     let running = 0;
     for (const r of this.records.values()) {
@@ -90,9 +114,10 @@ export class CopyJobStore {
       provider: request.provider,
       ...(request.brand_profile_version === undefined ? {} : { brandProfileVersion: request.brand_profile_version }),
       status: 'queued',
+      ...(delivery === undefined ? {} : { delivery: { status: 'none' } }),
     });
     logLine(this.deps.logSink, 'job_submitted', { job_id: id, provider: request.provider });
-    setImmediate(() => void this.run(id, request, apiKey));
+    setImmediate(() => void this.run(id, request, apiKey, delivery));
     return { kind: 'accepted', jobId: id };
   }
 
@@ -110,13 +135,17 @@ export class CopyJobStore {
     if (record.brandProfileVersion !== undefined) view.brand_profile_version = record.brandProfileVersion;
     if (record.result !== undefined) view.result = record.result;
     if (record.error !== undefined) view.error = record.error;
+    if (record.delivery !== undefined) view.delivery = record.delivery;
     return view;
   }
 
-  private async run(id: string, request: CopyJobRequest, apiKey: string): Promise<void> {
+  private async run(id: string, request: CopyJobRequest, apiKey: string, delivery?: CopyDeliveryOpts): Promise<void> {
     const record = this.records.get(id);
     if (!record) return;
     record.status = 'running';
+    if (delivery !== undefined && delivery.deliverTo !== undefined) {
+      record.delivery = await postCopyDelivery(delivery, { content: COPY_WORKING_LINE });
+    }
     try {
       const model = this.deps.modelFactory(request.provider, apiKey);
       const ctx: NodeLogContext = {
@@ -133,20 +162,23 @@ export class CopyJobStore {
         ? await reviseAndCheck(model, request, ctx)
         : await draftAndCheck(model, request, ctx);
       record.result = await resultOf(made, request, model, ctx);
-      // The reply never holds the job: the job is done once its versions
-      // exist. A reply that is still settling (one repair call at most) lands
-      // on the stored result when it resolves; the member polls it in.
-      void settleReply(made, request, model, ctx)
-        .then((reply) => {
-          if (reply !== undefined && record.result !== undefined) record.result.reply = reply;
-        })
-        .catch(() => undefined);
-      // A reply that needs no repair is already resolved; let it land on the
-      // result before the member-visible status flips.
-      await Promise.resolve();
+      if (delivery !== undefined) {
+        // Delivery waits for the reply to settle so the thread summary
+        // never races the copy. Cookie jobs keep the fire-and-forget reply.
+        const reply = await settleReply(made, request, model, ctx).catch(() => undefined);
+        if (reply !== undefined && record.result !== undefined) record.result.reply = reply;
+        if (delivery.deliverTo !== undefined && record.delivery?.status !== 'refused') {
+          record.delivery = await postCopyDelivery(delivery, () => summaryMessage(record.result));
+        }
+      } else {
+        void settleReply(made, request, model, ctx)
+          .then((reply) => {
+            if (reply !== undefined && record.result !== undefined) record.result.reply = reply;
+          })
+          .catch(() => undefined);
+        await Promise.resolve();
+      }
       record.status = 'done';
-      // The frame and the drivers stay in the record and the logs; the
-      // member-facing result above holds none of them.
       logLine(this.deps.logSink, 'job_done', {
         job_id: id,
         provider: request.provider,
@@ -156,6 +188,9 @@ export class CopyJobStore {
     } catch (err) {
       const code = posterCodeOf(err);
       record.error = errorView(code);
+      if (delivery !== undefined && delivery.deliverTo !== undefined && record.delivery?.status !== 'refused') {
+        record.delivery = await postCopyDelivery(delivery, { content: copyFailedLine(code) });
+      }
       record.status = 'failed';
       logLine(this.deps.logSink, 'job_failed', { job_id: id, provider: request.provider, code });
     }
@@ -173,6 +208,32 @@ export class CopyJobStore {
       if (this.records.size < MAX_JOBS) return;
     }
   }
+}
+
+async function postCopyDelivery(delivery: CopyDeliveryOpts, input: TenantDeliveryInput): Promise<PosterDeliveryView> {
+  const target = delivery.deliverTo;
+  if (target === undefined) return { status: 'none' };
+  const result = await deliverToTenant(delivery.tenant, target, input, {
+    ...(delivery.discord === undefined ? {} : { discord: delivery.discord }),
+  });
+  if (result.status === 'sent') return { status: 'sent', message_id: result.message_id };
+  if (result.code === 'delivery_refused') return { status: 'refused' };
+  return { status: 'failed' };
+}
+
+function summaryMessage(result: CopyResult | undefined): { content: string; attachment?: { name: string; data: string; mimeType?: string } } {
+  const versions = result?.versions ?? [];
+  const lines = versions.map((v, i) => `${i + 1}. ${v.headline} — ${v.cta}`);
+  const content = bound(lines.join('\n') || COPY_WORKING_LINE, COPY_MESSAGE_MAX);
+  const attachment =
+    versions.length === 0
+      ? undefined
+      : {
+          name: 'copy.md',
+          data: versions.map((v, i) => `## ${i + 1}\n\n${draftToMarkdown(v)}`).join('\n'),
+          mimeType: 'text/markdown',
+        };
+  return attachment === undefined ? { content } : { content, attachment };
 }
 
 interface NodeLogContext {

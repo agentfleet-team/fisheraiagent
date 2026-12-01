@@ -19,6 +19,16 @@ Sign-in is Google OIDC through the same `auth.ts` module the transcript page use
 - `GET /v1/config` lists the stages, each provider with its model id and key header, and the input limits.
 - A job `result` is `{versions, assumptions, questions, prompt_version}` (#155): three strategy-differentiated versions for a fresh draft, one for a revision. A version is `{headline, sub, body, selling_points[3..6], cta, angle, feeling?}` — the five copy fields plus a plain-language angle label ("store visit with friends") and a feeling phrase. Only the five copy fields go on to an image job and into the approval hash.
 
+## Tenant bearer callers (#247)
+
+An OpenAB bot starts the same copy engine with `Authorization: Bearer` on `POST /v1/copy-jobs` and `GET /v1/copy-jobs/<id>`. The tenant is resolved only from that bearer (`callerAuthorized`); a miss is `403 tenant_forbidden` and no job. Cookie members are unchanged.
+
+The request omits `brand_text` and may carry `deliver_to` (a channel or thread snowflake). Brand text and `brand_profile` come from the tenant's optional `poster` block (`provider` is Gemini in stage 1; `brand_profile` is the same shape as the web job). A malformed `poster` block disables only that tenant (FAA#96).
+
+The model key is only that tenant's `gemini_key_env`. A bearer request that carries any provider key header is `400`. A tenant with no key is `400 missing_key` and makes no model call.
+
+When `deliver_to` is set, the service posts one working line through `deliverToTenant` (the same Discord client as transcripts), then after `result.reply` settles a bounded summary (each version's headline and CTA, at most 2000 code points, mentions off) with `copy.md` attached. The job view carries `delivery: {status: sent|refused|failed|none}`. A delivery failure never fails the copy. A model failure posts one fixed-code line and no remote text. No `deliver_to` leaves `delivery.status` as `none` and posts nothing.
+
 ## Purposes, frames and versions
 
 The engine acts as a marketing master and social-media expert (#155). The member's purpose picks the writing frame — `conversion` → 4Ps (Picture, Promise, Prove, Push), `social` → BAB (Before, After, Bridge), `brand` → AIDA (Attention, Interest, Desire, Action) — and the frame, the CTA verbs and the length bands come from the expert guide files (`guides/expert/`, read by `guide/expert.ts`). Each version leans on one or two Life Force 8 drivers (Drew Eric Whitman, *Cashvertising*) the brief and the brand text support.

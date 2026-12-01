@@ -13,10 +13,15 @@ info:
     `previous` + `comment` sends the previous picture to the provider's
     edit route. Adopting a version is browser-side — a download, no call.
     Sign-in is a Google session cookie (`af_session`) for an invited e-mail
-    address. Every input of a job is explicit. The service stores neither
-    the brand text, the assets nor the API key: they live only in the
-    running job, and the key is sent in the header of the chosen provider. A
-    request that carries the key header of another provider is refused.
+    address, or `Authorization: Bearer` for a tenant bot. A bearer caller is
+    resolved only from the token (`callerAuthorized`); a miss is
+    `403 tenant_forbidden`. The tenant `poster` block supplies `brand_profile`
+    and Gemini as the stage-1 provider; a bearer request omits `brand_text`
+    and may name `deliver_to`. The model key is only that tenant's
+    `gemini_key_env`. A bearer request that carries any provider key header
+    is refused. Cookie members are unchanged. Every input of a job is
+    explicit. The service stores neither the brand text, the assets nor the
+    API key: they live only in the running job.
     Versions, approval and assets live in the browser; approval makes no
     call to this API, but the image job must carry `approved_hash`, the
     sha256 hex of the canonical Markdown the page approved — a copy that
@@ -79,6 +84,7 @@ paths:
               oneOf:
                 - $ref: '#/components/schemas/CopyRequest'
                 - $ref: '#/components/schemas/ReviseRequest'
+                - $ref: '#/components/schemas/BearerCopyRequest'
       responses:
         '202':
           description: Accepted.
@@ -87,11 +93,11 @@ paths:
               schema: { type: object, required: [job_id], properties: { job_id: { type: string } } }
         '400': { description: 'invalid_request (bad body, or a key header of another provider) or missing_key', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
         '401': { description: unauthorized, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
-        '403': { description: not_invited, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '403': { description: 'not_invited (cookie) or tenant_forbidden (bearer)', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
         '429': { description: 'too_many_jobs: two jobs of this member are already running', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
   /v1/copy-jobs/{job_id}:
     get:
-      summary: Poll a copy job. Visible only to the member who submitted it.
+      summary: Poll a copy job. Visible only to the member or tenant bearer who submitted it.
       parameters:
         - { name: job_id, in: path, required: true, schema: { type: string } }
       responses:
@@ -101,7 +107,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/CopyJobView' }
         '401': { description: unauthorized, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
-        '403': { description: not_invited, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '403': { description: 'not_invited (cookie) or tenant_forbidden (bearer)', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
         '404': { description: not_found, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
   /v1/image-jobs:
     post:
@@ -399,6 +405,18 @@ components:
         # The member's reason for the poster; it picks the writing frame.
         # Absent, the engine assumes it and marks the line "(assumed)".
         purpose: { type: string, enum: [conversion, social, brand] }
+    BearerCopyRequest:
+      type: object
+      additionalProperties: false
+      required: [brief]
+      description: |
+        Tenant-bot copy request. `brand_text` is omitted; the service reads
+        it from the tenant `poster.brand_profile`. `deliver_to` is a Discord
+        channel or thread snowflake. Provider key headers are refused.
+      properties:
+        brief: { type: string, minLength: 1, maxLength: 4000 }
+        deliver_to: { type: string, pattern: '^[0-9]{17,20}$' }
+        purpose: { type: string, enum: [conversion, social, brand] }
     ReviseRequest:
       description: |
         A revision: the draft request plus the version to revise and the
@@ -548,6 +566,14 @@ components:
         brand_profile_version: { type: integer, minimum: 1, description: 'The brand-profile version the job carried, when it named one.' }
         result: { $ref: '#/components/schemas/CopyResult' }
         error: { $ref: '#/components/schemas/Error' }
+        delivery:
+          type: object
+          additionalProperties: false
+          required: [status]
+          description: Discord delivery of a bearer job. Absent on cookie jobs.
+          properties:
+            status: { type: string, enum: [sent, refused, failed, none] }
+            message_id: { type: string }
     Config:
       type: object
       required: [stages, text_modes, providers, limits, commit]
@@ -630,6 +656,7 @@ components:
             - too_many_jobs
             - unauthorized
             - not_invited
+            - tenant_forbidden
             - not_found
             - unapproved_copy
             - compose_failed

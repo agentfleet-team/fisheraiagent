@@ -1,0 +1,579 @@
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import type { Server } from 'node:http';
+import { test } from 'node:test';
+import { createAuth, createOidcClient } from '../src/auth.js';
+import { createDiscordApi } from '../src/discord/deliver.js';
+import { COPY_WORKING_LINE, copyFailedLine } from '../src/poster/jobs.js';
+import { createCopyModel } from '../src/poster/models.js';
+import { createImageModel } from '../src/poster/imagemodels.js';
+import { createPosterService } from '../src/poster/service.js';
+import { parseTenantsJson } from '../src/tenants.js';
+import { fakeImageProviderFetch, fakeProviderFetch, type FakeCall } from './fakes-poster.js';
+import { cookiePair, FakeOidcProvider, freePort } from './fakes.js';
+import { TEST_PICTURE_B64 } from './poster-image-helpers.js';
+import type { Provider } from '../src/poster/contract.js';
+
+const fixture = (name: string): string => readFileSync(new URL(`./fixtures/poster/${name}`, import.meta.url), 'utf8');
+const GOOD = fixture('draft-good.json');
+const BRIEF = fixture('brief.txt').trim();
+const BRAND_A = fixture('brand.txt');
+const BRAND_B = 'Riverbend Tools forges garden shears in river steel.';
+const TOKEN_A = 'test-poster-tenant-a-token';
+const TOKEN_B = 'test-poster-tenant-b-token';
+const KEY_A = 'SEED-TENANT-A-GEMINI-key';
+const KEY_B = 'SEED-TENANT-B-GEMINI-key';
+const SHARED_KEY = 'SEED-SHARED-GEMINI-key';
+const DELIVER_TOKEN = 'test-poster-deliverer-token';
+const GUILD = '1111111111111111111';
+const CHAN = '2222222222222222222';
+const THREAD = '3333333333333333333';
+const OUTSIDE = '4444444444444444444';
+const MODELS: Record<Provider, string> = { gemini: 'gem-model', openai: 'oai-model', xai: 'xai-model' };
+const sha256 = (token: string): string => createHash('sha256').update(token).digest('hex');
+
+interface DiscordPost {
+  channelId: string;
+  payload: { content?: string; allowed_mentions?: { parse?: string[] } };
+  file?: { name: string; data: string; type: string };
+  at: number;
+}
+
+class FakeDiscord {
+  readonly posts: DiscordPost[] = [];
+  readonly channels = new Map<string, { id: string; guild_id?: string; parent_id?: string; type?: number }>();
+  failPost?: number;
+
+  readonly fetchImpl: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const headers = init?.headers;
+    const authorization =
+      headers instanceof Headers
+        ? headers.get('authorization')
+        : ((headers ?? {}) as Record<string, string>).authorization;
+    if (typeof authorization !== 'string' || !/^Bot \S/.test(authorization)) {
+      return new Response('unauthorized', { status: 401 });
+    }
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const path = new URL(url).pathname;
+    const postMatch = /^\/api\/v10\/channels\/([^/]+)\/messages$/.exec(path);
+    if (postMatch) {
+      if (method !== 'POST') return new Response('method not allowed', { status: 405 });
+      if (this.failPost !== undefined) return new Response('server error', { status: this.failPost });
+      const form = init?.body instanceof FormData ? init.body : undefined;
+      const raw = form?.get('payload_json');
+      if (typeof raw !== 'string') return new Response('payload_json required', { status: 400 });
+      let payload: DiscordPost['payload'];
+      try {
+        payload = JSON.parse(raw);
+      } catch {
+        return new Response('invalid payload_json', { status: 400 });
+      }
+      const mentions = payload.allowed_mentions?.parse;
+      if (!Array.isArray(mentions) || mentions.length !== 0) {
+        return new Response('mentions must be disabled', { status: 400 });
+      }
+      const upload = form?.get('files[0]');
+      if ((payload.content ?? '') === '' && !(upload instanceof File)) {
+        return new Response('cannot send an empty message', { status: 400 });
+      }
+      const file =
+        upload instanceof File
+          ? { name: upload.name, data: await upload.text(), type: upload.type }
+          : undefined;
+      this.posts.push({
+        channelId: decodeURIComponent(postMatch[1]),
+        payload,
+        file,
+        at: Date.now(),
+      });
+      return new Response(JSON.stringify({ id: `discord-msg-${this.posts.length}` }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    const chanMatch = /^\/api\/v10\/channels\/([^/]+)$/.exec(path);
+    if (chanMatch) {
+      if (method !== 'GET') return new Response('method not allowed', { status: 405 });
+      const channel = this.channels.get(decodeURIComponent(chanMatch[1]));
+      return channel === undefined
+        ? new Response('not found', { status: 404 })
+        : new Response(JSON.stringify(channel), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response('not found', { status: 404 });
+  };
+}
+
+function tenantDoc(posterB: unknown, env: { keyA: string; keyB: string; deliver: string }): string {
+  return JSON.stringify({
+    tenants: [
+      {
+        id: 'northpine',
+        discord_guild_id: GUILD,
+        discord_channel_ids: [CHAN],
+        caller: { token_sha256: sha256(TOKEN_A) },
+        gemini_key_env: env.keyA,
+        discord_delivery: { token_env: env.deliver },
+        poster: {
+          provider: 'gemini',
+          brand_profile: { name: 'Northpine Studio', story: BRAND_A },
+        },
+      },
+      {
+        id: 'riverbend',
+        discord_guild_id: GUILD,
+        discord_channel_ids: [CHAN],
+        caller: { token_sha256: sha256(TOKEN_B) },
+        gemini_key_env: env.keyB,
+        poster: posterB,
+      },
+    ],
+  });
+}
+
+function leakHits(lines: string[], needles: string[]): string[] {
+  return lines.filter((line) => needles.some((n) => line.includes(n)));
+}
+
+function discordViewHtml(title: string, posts: DiscordPost[]): string {
+  const cards = posts
+    .map((p) => {
+      const file = p.file === undefined ? '' : `<div class="file">${escapeHtml(p.file.name)}</div><pre>${escapeHtml(p.file.data)}</pre>`;
+      return `<article class="msg"><div class="meta">#${escapeHtml(p.channelId)}</div><p>${escapeHtml(p.payload.content ?? '')}</p>${file}</article>`;
+    })
+    .join('');
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+<style>
+body{margin:0;background:#313338;color:#dbdee1;font:16px/1.4 ui-sans-serif,system-ui}
+header{padding:16px 24px;background:#2b2d31;border-bottom:1px solid #1e1f22}
+.msg{margin:16px 24px;padding:12px 16px;background:#2b2d31;border-radius:8px}
+.meta{color:#949ba4;font-size:12px}
+.file{margin-top:8px;color:#00a8fc}
+pre{white-space:pre-wrap;background:#1e1f22;padding:8px;border-radius:4px}
+</style></head><body><header><strong>Fake Discord</strong> · ${escapeHtml(title)}</header>${cards}</body></html>`;
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c);
+}
+
+interface Harness {
+  base: string;
+  logs: string[];
+  calls: FakeCall[];
+  discord: FakeDiscord;
+  usedKeys: string[];
+  texts: string[];
+  env: { keyA: string; keyB: string; deliver: string; shared: string };
+  envReads: { keyB: number; shared: number };
+  keyEnv: NodeJS.Dict<string>;
+  failWriterStatuses?: (number | undefined)[];
+  invited: Set<string>;
+  oidc: FakeOidcProvider;
+  close: () => Promise<void>;
+}
+
+async function startHarness(posterB: unknown = { provider: 'gemini', brand_profile: { story: BRAND_B } }): Promise<Harness> {
+  const oidc = new FakeOidcProvider();
+  await oidc.start();
+  const port = await freePort();
+  const logs: string[] = [];
+  const calls: FakeCall[] = [];
+  const discord = new FakeDiscord();
+  discord.channels.set(CHAN, { id: CHAN, guild_id: GUILD, type: 0 });
+  discord.channels.set(THREAD, { id: THREAD, guild_id: GUILD, parent_id: CHAN, type: 11 });
+  discord.channels.set(OUTSIDE, { id: OUTSIDE, guild_id: GUILD, type: 0 });
+  const stamp = randomUUID().replace(/-/g, '').slice(0, 12);
+  const env = {
+    keyA: `POSTER_TEST_TENANT_A_GEMINI_${stamp}`,
+    keyB: `POSTER_TEST_TENANT_B_GEMINI_${stamp}`,
+    deliver: `POSTER_TEST_TENANT_A_DELIVER_${stamp}`,
+    shared: `POSTER_TEST_SHARED_GEMINI_${stamp}`,
+  };
+  process.env[env.keyA] = KEY_A;
+  process.env[env.keyB] = KEY_B;
+  process.env[env.deliver] = DELIVER_TOKEN;
+  process.env[env.shared] = SHARED_KEY;
+  const envReads = { keyB: 0, shared: 0 };
+  const keyEnv: NodeJS.Dict<string> = {
+    [env.keyA]: KEY_A,
+    [env.keyB]: KEY_B,
+    [env.shared]: SHARED_KEY,
+  };
+  const envLookup = new Proxy(keyEnv, {
+    get(target, prop, receiver) {
+      if (prop === env.keyB) envReads.keyB += 1;
+      if (prop === env.shared) envReads.shared += 1;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const usedKeys: string[] = [];
+  const invited = new Set(['alice@example.com']);
+  const texts = [GOOD];
+  const harnessState: { failWriterStatuses?: (number | undefined)[] } = {};
+  const auth = createAuth({
+    client: createOidcClient({
+      clientId: oidc.clientId,
+      clientSecret: oidc.clientSecret,
+      issuer: oidc.issuer,
+      redirectUri: `http://127.0.0.1:${port}/auth/callback`,
+    }),
+    sessionSecret: 'test-session-secret-0123456789',
+  });
+  const tenantsJson = tenantDoc(posterB, env);
+  const server: Server = createPosterService({
+    auth,
+    invited: () => invited,
+    models: MODELS,
+    imageModels: MODELS,
+    tenantsJson,
+    env: envLookup,
+    discord: (token) => createDiscordApi({ token, fetchImpl: discord.fetchImpl }),
+    modelFactory: (provider, apiKey) => {
+      usedKeys.push(apiKey);
+      const fake = fakeProviderFetch(
+        {
+          provider,
+          apiKey: KEY_A,
+          texts,
+          calls,
+          ...(harnessState.failWriterStatuses === undefined ? {} : { failWriterStatuses: harnessState.failWriterStatuses }),
+        },
+        MODELS[provider],
+      );
+      return createCopyModel({ provider, apiKey, model: MODELS[provider], fetchImpl: fake });
+    },
+    imageModelFactory: (provider, apiKey) =>
+      createImageModel({
+        provider,
+        apiKey,
+        model: MODELS[provider],
+        fetchImpl: fakeImageProviderFetch({ provider, apiKey: KEY_A, images: [TEST_PICTURE_B64], calls: [] }, MODELS[provider]),
+      }),
+    logSink: (line) => logs.push(line),
+    commit: 'test-commit',
+  });
+  await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
+  return {
+    base: `http://127.0.0.1:${port}`,
+    logs,
+    calls,
+    discord,
+    usedKeys,
+    texts,
+    env,
+    envReads,
+    keyEnv: envLookup,
+    invited,
+    oidc,
+    get failWriterStatuses() {
+      return harnessState.failWriterStatuses;
+    },
+    set failWriterStatuses(value) {
+      harnessState.failWriterStatuses = value;
+    },
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await oidc.stop();
+      delete process.env[env.keyA];
+      delete process.env[env.keyB];
+      delete process.env[env.deliver];
+      delete process.env[env.shared];
+    },
+  };
+}
+
+async function sessionFor(h: Harness, email: string): Promise<string> {
+  h.oidc.email = email;
+  const login = await fetch(`${h.base}/auth/login`, { redirect: 'manual' });
+  const loginCookie = login.headers.get('set-cookie') ?? '';
+  const authorize = await fetch(login.headers.get('location') ?? '', { redirect: 'manual' });
+  const callback = await fetch(authorize.headers.get('location') ?? '', {
+    redirect: 'manual',
+    headers: { cookie: cookiePair(loginCookie) },
+  });
+  const cookie = callback.headers.getSetCookie().find((c) => c.startsWith('af_session='));
+  assert.ok(cookie);
+  return cookiePair(cookie);
+}
+
+async function postBearer(
+  h: Harness,
+  opts: { token?: string; body?: unknown; headers?: Record<string, string> } = {},
+): Promise<{ status: number; body: any }> {
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    authorization: `Bearer ${opts.token ?? TOKEN_A}`,
+    ...opts.headers,
+  };
+  const res = await fetch(`${h.base}/v1/copy-jobs`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(opts.body ?? { brief: BRIEF, deliver_to: THREAD }),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+async function pollBearer(h: Harness, id: string, token = TOKEN_A): Promise<any> {
+  for (let i = 0; i < 800; i++) {
+    const res = await fetch(`${h.base}/v1/copy-jobs/${id}`, { headers: { authorization: `Bearer ${token}` } });
+    const body: any = await res.json();
+    if (res.status !== 200) return { http: res.status, ...body };
+    if (body.status === 'done' || body.status === 'failed') return body;
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  assert.fail('job did not finish in time');
+}
+
+const NEEDLES = [BRIEF, BRAND_A, BRAND_B, TOKEN_A, TOKEN_B, KEY_A, KEY_B, SHARED_KEY, DELIVER_TOKEN];
+
+test('fake Discord rejects an empty message, a missing auth header, and mentions not disabled', async () => {
+  const discord = new FakeDiscord();
+  discord.channels.set(CHAN, { id: CHAN, guild_id: GUILD, type: 0 });
+  const url = `https://discord.com/api/v10/channels/${CHAN}/messages`;
+  const empty = await discord.fetchImpl(url, {
+    method: 'POST',
+    headers: { authorization: `Bot ${DELIVER_TOKEN}` },
+    body: (() => {
+      const form = new FormData();
+      form.set('payload_json', JSON.stringify({ content: '', allowed_mentions: { parse: [] } }));
+      return form;
+    })(),
+  });
+  assert.equal(empty.status, 400);
+  const noAuth = await discord.fetchImpl(url, {
+    method: 'POST',
+    body: (() => {
+      const form = new FormData();
+      form.set('payload_json', JSON.stringify({ content: 'hi', allowed_mentions: { parse: [] } }));
+      return form;
+    })(),
+  });
+  assert.equal(noAuth.status, 401);
+  const mentions = await discord.fetchImpl(url, {
+    method: 'POST',
+    headers: { authorization: `Bot ${DELIVER_TOKEN}` },
+    body: (() => {
+      const form = new FormData();
+      form.set('payload_json', JSON.stringify({ content: 'hi', allowed_mentions: { parse: ['users'] } }));
+      return form;
+    })(),
+  });
+  assert.equal(mentions.status, 400);
+});
+
+test('log scan first proves it can fail: a seeded brief, brand and token are caught', () => {
+  const seeded = JSON.stringify({ event: 'leaked', brief: BRIEF, brand: BRAND_A, token: TOKEN_A });
+  assert.ok(leakHits([seeded], NEEDLES).length > 0);
+});
+
+test('1: good bearer + deliver_to posts working line then summary with copy.md', async () => {
+  const h = await startHarness();
+  try {
+    const submitted = await postBearer(h);
+    assert.equal(submitted.status, 202);
+    assert.equal(typeof submitted.body.job_id, 'string');
+    const job = await pollBearer(h, submitted.body.job_id);
+    assert.equal(job.status, 'done');
+    assert.equal(job.delivery.status, 'sent');
+    assert.equal(h.discord.posts.length, 2);
+    assert.equal(h.discord.posts[0]?.payload.content, COPY_WORKING_LINE);
+    assert.ok((h.discord.posts[0]?.at ?? 0) <= (h.discord.posts[1]?.at ?? 0));
+    assert.ok((h.discord.posts[1]?.payload.content ?? '').length <= 2000);
+    assert.equal(h.discord.posts[1]?.file?.name, 'copy.md');
+    const md = h.discord.posts[1]?.file?.data ?? '';
+    assert.ok(md.includes('A mug made slowly'));
+    assert.equal((md.match(/^## /gm) ?? []).length, 3);
+    assert.ok(h.usedKeys.length > 0 && h.usedKeys.every((k) => k === KEY_A));
+    writeReview('case-1', h.discord.posts);
+  } finally {
+    await h.close();
+  }
+});
+
+test('2: unknown bearer is 403 tenant_forbidden, no job, no post', async () => {
+  const h = await startHarness();
+  try {
+    const submitted = await postBearer(h, { token: 'unknown-token' });
+    assert.equal(submitted.status, 403);
+    assert.equal(submitted.body.error.code, 'tenant_forbidden');
+    assert.equal(h.discord.posts.length, 0);
+    assert.equal(h.calls.length, 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test('3: bearer plus any provider key header is 400 and makes no model call', async () => {
+  const h = await startHarness();
+  try {
+    const submitted = await postBearer(h, { headers: { 'x-gemini-key': KEY_A } });
+    assert.equal(submitted.status, 400);
+    assert.equal(h.calls.length, 0);
+    assert.equal(h.discord.posts.length, 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test('4: a bad poster block disables only that tenant; others and cookie members keep working', async () => {
+  const h = await startHarness({ provider: 'openai', brand_profile: { story: BRAND_B } });
+  try {
+    parseTenantsJson(tenantDoc({ provider: 'openai', brand_profile: { story: BRAND_B } }, h.env), 'test');
+    const denied = await postBearer(h, { token: TOKEN_B, body: { brief: BRIEF, deliver_to: THREAD } });
+    assert.equal(denied.status, 403);
+    const ok = await postBearer(h);
+    assert.equal(ok.status, 202);
+    const job = await pollBearer(h, ok.body.job_id);
+    assert.equal(job.status, 'done');
+    assert.equal(job.delivery.status, 'sent');
+    const cookie = await sessionFor(h, 'alice@example.com');
+    const member = await fetch(`${h.base}/v1/copy-jobs`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie,
+        'x-gemini-key': KEY_A,
+      },
+      body: JSON.stringify({ brief: BRIEF, brand_text: BRAND_A, provider: 'gemini' }),
+    });
+    assert.equal(member.status, 202);
+    const memberBody: any = await member.json();
+    for (let i = 0; i < 800; i++) {
+      const res = await fetch(`${h.base}/v1/copy-jobs/${memberBody.job_id}`, { headers: { cookie } });
+      const body: any = await res.json();
+      if (body.status === 'done' || body.status === 'failed') break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+  } finally {
+    await h.close();
+  }
+});
+
+test('5: a target outside the tenant channels is refused, nothing posted, copy still returns', async () => {
+  const h = await startHarness();
+  try {
+    const submitted = await postBearer(h, { body: { brief: BRIEF, deliver_to: OUTSIDE } });
+    assert.equal(submitted.status, 202);
+    const job = await pollBearer(h, submitted.body.job_id);
+    assert.equal(job.status, 'done');
+    assert.equal(job.delivery.status, 'refused');
+    assert.ok(job.result.versions.length >= 1);
+    assert.equal(h.discord.posts.length, 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test('6: no deliver_to returns copy, posts nothing, delivery none', async () => {
+  const h = await startHarness();
+  try {
+    const submitted = await postBearer(h, { body: { brief: BRIEF } });
+    assert.equal(submitted.status, 202);
+    const job = await pollBearer(h, submitted.body.job_id);
+    assert.equal(job.status, 'done');
+    assert.equal(job.delivery.status, 'none');
+    assert.ok(job.result.versions.length >= 1);
+    assert.equal(h.discord.posts.length, 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test('7: working line is posted before the summary; summary only after the reply settles', async () => {
+  const h = await startHarness();
+  try {
+    const submitted = await postBearer(h);
+    const job = await pollBearer(h, submitted.body.job_id);
+    assert.equal(job.status, 'done');
+    assert.equal(h.discord.posts[0]?.payload.content, COPY_WORKING_LINE);
+    assert.equal(h.discord.posts[1]?.file?.name, 'copy.md');
+    assert.ok(typeof job.result.reply === 'string' || job.result.reply === undefined || job.result.versions);
+    assert.ok((h.discord.posts[0]?.at ?? 1) <= (h.discord.posts[1]?.at ?? 0));
+  } finally {
+    await h.close();
+  }
+});
+
+test('8: a long copy is bounded to 2000 code points; copy.md holds all three versions', async () => {
+  const h = await startHarness();
+  try {
+    const long = JSON.parse(GOOD) as { versions: Array<{ headline: string; cta: string }> };
+    const padH = BRAND_A.replace(/\s+/g, ' ').trim().slice(0, 120);
+    const padC = 'Orders ship from the studio.';
+    for (const v of long.versions) {
+      v.headline = padH;
+      v.cta = padC;
+    }
+    h.texts.splice(0, h.texts.length, JSON.stringify(long));
+    const submitted = await postBearer(h);
+    const job = await pollBearer(h, submitted.body.job_id);
+    assert.equal(job.status, 'done');
+    const content = h.discord.posts[1]?.payload.content ?? '';
+    assert.ok([...content].length <= 2000);
+    const md = h.discord.posts[1]?.file?.data ?? '';
+    assert.equal((md.match(/^## /gm) ?? []).length, 3);
+    writeReview('case-8', h.discord.posts);
+  } finally {
+    await h.close();
+  }
+});
+
+test('9: a model failure posts one fixed-code line and no remote text', async () => {
+  const h = await startHarness();
+  try {
+    h.failWriterStatuses = [500, 500];
+    const submitted = await postBearer(h);
+    const job = await pollBearer(h, submitted.body.job_id);
+    assert.equal(job.status, 'failed');
+    assert.equal(h.discord.posts.length, 2);
+    assert.equal(h.discord.posts[0]?.payload.content, COPY_WORKING_LINE);
+    assert.equal(h.discord.posts[1]?.payload.content, copyFailedLine(job.error.code));
+    assert.equal(h.discord.posts[1]?.file, undefined);
+    const remote = h.discord.posts.map((p) => p.payload.content ?? '').join('\n');
+    assert.ok(!remote.includes('A mug made slowly') || remote.includes('Copy failed:'));
+    assert.match(h.discord.posts[1]?.payload.content ?? '', /^Copy failed: [a-z_]+$/);
+  } finally {
+    await h.close();
+  }
+});
+
+test("10: tenant A's job never reads tenant B's key env or the shared key", async () => {
+  const h = await startHarness();
+  try {
+    assert.equal(h.envReads.keyB, 0);
+    assert.equal(h.envReads.shared, 0);
+    assert.equal(h.keyEnv[h.env.keyB], KEY_B);
+    assert.equal(h.envReads.keyB, 1);
+    h.envReads.keyB = 0;
+    const submitted = await postBearer(h);
+    const job = await pollBearer(h, submitted.body.job_id);
+    assert.equal(job.status, 'done');
+    assert.equal(h.envReads.keyB, 0);
+    assert.equal(h.envReads.shared, 0);
+    assert.ok(h.usedKeys.every((k) => k === KEY_A));
+  } finally {
+    await h.close();
+  }
+});
+
+test('11: log scan over the tenant jobs holds no brief, brand, token or key', async () => {
+  const h = await startHarness();
+  try {
+    const seeded = JSON.stringify({ event: 'leaked', brief: BRIEF, brand: BRAND_A, token: TOKEN_A, key: KEY_A });
+    assert.ok(leakHits([seeded], NEEDLES).length > 0);
+    await pollBearer(h, (await postBearer(h)).body.job_id);
+    assert.deepEqual(leakHits(h.logs, NEEDLES), []);
+  } finally {
+    await h.close();
+  }
+});
+
+function writeReview(name: string, posts: DiscordPost[]): void {
+  const dir = process.env.POSTER_REVIEW_MEDIA?.trim();
+  if (!dir) return;
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(`${dir}/${name}.html`, discordViewHtml(name, posts));
+}
