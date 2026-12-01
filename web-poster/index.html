@@ -35,6 +35,7 @@
       <progress id="guide-bar" max="1" value="0" aria-labelledby="guide-title"></progress>
       <ul id="guide-items"></ul>
       <div id="guide-next" hidden></div>
+      <div id="guide-gates" hidden></div>
       <p id="guide-later" class="hint" hidden></p>
     </section>
 
@@ -70,12 +71,31 @@
     <input id="position-word" type="text" maxlength="60">
     <label for="position-category" data-i18n="positionCategory">What customers call your kind of business</label>
     <input id="position-category" type="text" maxlength="120">
+    <label for="position-compared" data-i18n="positionCompared">What customers compare you with (a kind of shop, not a name)</label>
+    <input id="position-compared" type="text" maxlength="120">
+    <label for="position-alternatives" data-i18n="positionAlternatives">Three to five alternatives customers name, separated by commas</label>
+    <input id="position-alternatives" type="text" maxlength="300">
     <label for="position-ladder" data-i18n="positionLadder">Where you stand among the alternatives you name (leave empty if not yet)</label>
     <input id="position-ladder" type="text" maxlength="200">
     <label for="position-proof" data-i18n="positionProof">Facts that back your word, one line each</label>
     <textarea id="position-proof" rows="3" spellcheck="false"></textarea>
-    <label for="position-rejected" data-i18n="positionRejected">Ideas you will not claim, separated by commas</label>
+    <label for="position-rejected" data-i18n="positionRejected">Three or four things your business is not, or ideas you will not claim, separated by commas</label>
     <input id="position-rejected" type="text" maxlength="300">
+
+    <h3 data-i18n="availabilityTitle">How people find and buy from you</h3>
+    <p class="hint" data-i18n="availabilityHint">Optional. Posters can carry one line so people can find you and buy.</p>
+    <label for="position-availability-address" data-i18n="availabilityAddress">Address</label>
+    <input id="position-availability-address" type="text" maxlength="200">
+    <label for="position-availability-hours" data-i18n="availabilityHours">Opening hours</label>
+    <input id="position-availability-hours" type="text" maxlength="200">
+    <label for="position-availability-order" data-i18n="availabilityOrder">How to order (a link, a phone number or a message account)</label>
+    <input id="position-availability-order" type="text" maxlength="200">
+
+    <h3 data-i18n="distinctiveTitle">What people already know you by</h3>
+    <label for="position-distinctive-phrase" data-i18n="distinctivePhrase">A phrase that is yours</label>
+    <input id="position-distinctive-phrase" type="text" maxlength="60">
+    <label for="position-distinctive-marks" data-i18n="distinctiveMarks">A mascot, sign or other mark, separated by commas</label>
+    <input id="position-distinctive-marks" type="text" maxlength="300">
 
     <h3 data-i18n="coloursTitle">Brand colours</h3>
     <p class="hint" data-i18n="coloursHint">Up to three: one main colour plus tints and one accent.</p>

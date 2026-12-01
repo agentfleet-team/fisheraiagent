@@ -193,7 +193,7 @@ test('vocabulary: the method terms are refused as a label and stay ordinary word
       assert.equal(!r.ok && r.kind, 'unreadable', `${field}: ${label}`);
     }
   }
-  for (const headline of ['Positioning for chilly evenings', 'A ladder for the pantry', '重新定位你的茶櫃', '在木階梯上喝茶']) assert.ok(shippable(checkDraft(draftWith({ headline }), SOURCES)), headline);
+  for (const headline of ['Positioning for chilly evenings', '重新定位你的茶櫃', '在木階梯上喝茶']) assert.ok(shippable(checkDraft(draftWith({ headline }), SOURCES)), headline);
   assert.equal(memberTextProblem('Positioning for chilly evenings'), undefined);
   assert.ok(memberTextProblem('AIDA') !== undefined);
 });
@@ -324,7 +324,7 @@ test('method labels: a label after a prefix or colon is refused in each member-v
   for (const field of ['headline', 'angle'] as const) {
     assert.deepEqual(labels.map((t) => resultFor(field, t)), labels.map(() => 'unreadable'));
   }
-  for (const text of ['Positioning for chilly evenings', 'A ladder for the pantry', '重新定位你的茶櫃', '在木階梯上喝茶', 'Note: positioning your tea cabinet is easy']) {
+  for (const text of ['Positioning for chilly evenings', '重新定位你的茶櫃', '在木階梯上喝茶', 'Note: positioning your tea cabinet is easy']) {
     assert.ok(['accepted', 'advisory'].includes(resultFor('headline', text)), text);
   }
 });

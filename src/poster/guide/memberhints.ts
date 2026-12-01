@@ -17,6 +17,15 @@ type Hint = Readonly<Record<MemberLanguage, string>>;
 export const AVOID_ROW_KEY = 'lf:avoid';
 // The scorer's answer on the member's one word (CP-23).
 export const POSITION_ROW_KEY = 'position:drift';
+// The advisory keys of the positioning procedures (CP-24, section 2.35): two
+// on a version (find-and-buy line, signature items) and five on the block.
+export const FIND_BUY_MISSING_KEY = 'find-buy:missing';
+export const ASSETS_UNUSED_KEY = 'assets:unused';
+export const FLAG_FITS_RIVAL_KEY = 'flag:fits-rival';
+export const FLAG_BROAD_AUDIENCE_KEY = 'flag:broad-audience';
+export const FLAG_TABLE_STAKES_KEY = 'flag:table-stakes';
+export const FLAG_RANK_NO_PROOF_KEY = 'flag:rank-no-proof';
+export const NOT_STABLE_KEY = 'advice:not-stable';
 
 const ACT_IN_BODY: Hint = {
   zh: '正文已經在請人採取行動；正文可以只寫情境和好處，邀請放在行動按鈕。',
@@ -62,6 +71,34 @@ const HINTS: Readonly<Record<string, Hint>> = {
     zh: '這個版本偏離了你在客人心中想佔的位置；可以把你想讓客人記住的那個詞帶回標題或副標。',
     en: 'This version drifts from your position; you can bring the one word you want customers to remember back into the headline or sub headline.',
   },
+  [FIND_BUY_MISSING_KEY]: {
+    zh: '可以加一句客人怎麼找到你、什麼時候營業或怎麼訂購，用你提供的資料。',
+    en: 'You can add one line on how to find you, when you are open or how to order, using the details you gave us.',
+  },
+  [ASSETS_UNUSED_KEY]: {
+    zh: '可以用上你提供的一兩個招牌元素（口號或客人認得的標誌物），讓客人一眼認出你。',
+    en: 'You can reuse one or two of your signature items (your phrase or a mark customers know) so people recognise you at a glance.',
+  },
+  [FLAG_FITS_RIVAL_KEY]: {
+    zh: '你的那個詞，同類的店也說得出口；可以試著找一個只有你才說得出的說法。',
+    en: 'Your word could fit any shop like yours; you can look for something only you can say.',
+  },
+  [FLAG_BROAD_AUDIENCE_KEY]: {
+    zh: '你的客群寫得很廣；可以先挑最常來的那一群客人來寫。',
+    en: 'Your audience is very broad; you can start with the one group that comes most often.',
+  },
+  [FLAG_TABLE_STAKES_KEY]: {
+    zh: '這個詞多數店家都做得到，客人不會因此選你；可以換成只有你有的特色。',
+    en: 'Most shops can say this word, so it will not make customers choose you; you can try something that is yours alone.',
+  },
+  [FLAG_RANK_NO_PROOF_KEY]: {
+    zh: '你的詞或位置讀起來像「第一」或「最」，但還沒有事實支持；可以補上來源，或改寫成你是哪一類的店。',
+    en: 'Your word or place reads like a first or best claim with no fact behind it; you can add the source, or say what kind of business you are instead.',
+  },
+  [NOT_STABLE_KEY]: {
+    zh: '這部分還沒穩定；可以補上客人拿你和誰比較，以及你主要的客群，海報會更準。',
+    en: 'This is not settled yet; you can add who customers compare you with and who your main customers are, and your posters will land better.',
+  },
   S2: { zh: '貼文的目的和文字的寫法有點不一致；可以確認目的是否正確。', en: 'The goal of the post and the way it is written do not quite match; you can check the goal.' },
   S3: { zh: '對象可以更具體，寫出是誰、什麼時候來。', en: 'You can make the audience more specific: who comes and when.' },
   S7: PROOF,
@@ -85,6 +122,13 @@ const rowKeys = (): string[] => [
   ...PACK_FIELDS.map(packRowKey),
   AVOID_ROW_KEY,
   POSITION_ROW_KEY,
+  FIND_BUY_MISSING_KEY,
+  ASSETS_UNUSED_KEY,
+  FLAG_FITS_RIVAL_KEY,
+  FLAG_BROAD_AUDIENCE_KEY,
+  FLAG_TABLE_STAKES_KEY,
+  FLAG_RANK_NO_PROOF_KEY,
+  NOT_STABLE_KEY,
   ...PURPOSES.flatMap((p) => scorerRowsFor(p).map((r) => r.id)),
 ];
 

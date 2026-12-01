@@ -5,6 +5,7 @@ import { COPY_CHECKLIST } from './guide/copychecks.js';
 import { expertSection, HOOKS, VARIANT_FORMULAS } from './guide/expert.js';
 import { FRAME_LIBRARY } from './guide/frames.js';
 import { METHOD_TERMS } from './guide/position.js';
+import { PROCEDURE_LABELS, PROCEDURE_LABEL_WORDS } from './guide/procedures.js';
 import { LEARNED_WANTS, LIFE_FORCE_8 } from './guide/lf8.js';
 import { RAW_MENU_CODES } from './guide/menulabels.js';
 import { PURPOSES } from './contract.js';
@@ -57,6 +58,8 @@ export const INTERNAL_TERMS: readonly string[] = [
       ...RUBRIC_ROW_IDS,
       // The checklist row ids (S5, K1, B1 ...) of the loaded copy checklist are internal too.
       ...COPY_CHECKLIST.map((r) => r.id),
+      // The labels of the positioning procedures (2.35): ids and rule names. Plain words (sharp, ladder) are label-only (methodLabelProblem).
+      ...PROCEDURE_LABELS,
     ].map((t) => t.trim()),
   ),
 ].sort((a, b) => b.length - a.length);
@@ -93,7 +96,7 @@ const HARD_LABEL_PATTERNS = [
 // or names one after a prefix and a separator ("Method: Positioning",
 // "行銷方法：定位", "策略 - 定位"), is refused; the same word inside a sentence
 // is ordinary copy. The terms are read from the guide (METHOD_TERMS).
-const methodTerm = `(?:${METHOD_TERMS.map(escape).join('|')})`;
+const methodTerm = `(?:${[...METHOD_TERMS, ...PROCEDURE_LABEL_WORDS].map(escape).join('|')})`;
 const methodLabelPattern = `^[\\p{P}\\s]*(?:[^:：=|｜–—\\-\\n]{1,30}[:：=|｜–—\\-]\\s*)?${methodTerm}[\\p{P}\\s]*$`;
 export const methodLabelProblem = (text: string): string | undefined => {
   const t = text.normalize('NFKC').trim();

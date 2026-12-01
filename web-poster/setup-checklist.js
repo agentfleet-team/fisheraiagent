@@ -20,7 +20,7 @@
 // exposes one global, SetupChecklist.
 (function (root) {
   root.SetupChecklist = {
-    version: 'setup-checklist-v2',
+    version: 'setup-checklist-v3',
     // The first three things a new member adds; the welcome names them.
     welcome: ['story', 'products', 'photos'],
     items: [
@@ -154,7 +154,9 @@
             'Add what customers call your kind of business, in their words.',
             'Add where you stand among the alternatives you name, only if you can say it and have a fact for it.',
             'Add a fact that backs your word, such as an award or a number, only if you have one. Without it, posters name your kind of business and never claim to be first or best.',
-            'Add the ideas you will not claim, separated by commas, so posters leave them out.',
+            'Add three or four things your business is not, or ideas you will not claim, separated by commas, so posters leave them out.',
+            'Add what customers compare you with, then three to five alternatives that customers really name. Posters never name them.',
+            'Add your address, opening hours and how to order, and any phrase or mark customers already know you by. Posters reuse one or two of them.',
           ],
           zh: [
             '選一個詞或一句短語，是你希望客人一想到你就想到的，例如「煙燻」。只選一個：什麼都想主打的品牌，最後什麼都沒被記住。',
@@ -162,6 +164,8 @@
             '如果你說得出自己在所列同類之中的位置，而且有事實可以支持，再寫下來。',
             '如果有，再加一個能支持這個詞的事實，例如獎項或數字。沒有的話，海報只會寫出你是哪一類的店，不會說自己是第一或最好。',
             '寫下你不想主打的說法，用逗號分隔，海報就會避開它們。',
+            '寫下客人拿你和什麼比較，再寫三到五個客人會提到的替代選擇，只寫你真的聽客人說過的；海報不會點名它們。',
+            '如果客人要找到你、買到你，寫下地址、營業時間和訂購方式，以及客人已經認得你的口號或記號；海報會用上一兩個。',
           ],
         },
       },
@@ -176,6 +180,26 @@
         how: {
           en: ['Add up to three colours: one main colour, one light tint and one accent.'],
           zh: ['加入至多三個顏色：一個主色、一個淺色、一個強調色。'],
+        },
+      },
+    ],
+    // The two questions asked once the one word is set. A "no" shows a plain
+    // suggestion; it never blocks a poster and never removes the word.
+    gates: [
+      {
+        id: 'wanted',
+        question: { en: 'Do customers already want this word from a business like yours?', zh: '客人會想從你這一類的店得到這個詞嗎？' },
+        suggestion: {
+          en: 'A word nobody is looking for will not bring people in. Ask a few customers what they come for, then pick the word they say.',
+          zh: '沒人在找的詞，帶不來客人。先問幾位客人為什麼來，再選他們說的那個詞。',
+        },
+      },
+      {
+        id: 'delivered',
+        question: { en: 'Can you deliver this word every time a customer comes?', zh: '客人每次來，你都做得到這個詞嗎？' },
+        suggestion: {
+          en: 'Promise only what you can keep every day. Pick a word you can deliver today, or fix the shop first and keep this word for later.',
+          zh: '只承諾你天天做得到的事。先選一個你現在就做得到的詞，或先把店裡調整好，這個詞留到之後。',
         },
       },
     ],

@@ -47,6 +47,17 @@ export function brandSourceText(request: Pick<CopyRequest, 'brand_text' | 'brand
   return [request.brand_text, ...positionSourceLines(request.brand_profile?.position), ...productLines(request.brand_profile), ...audienceLines(request.brand_profile)].filter((t) => t !== '').join('\n');
 }
 
+// The colours and the logo of the brand profile are signature assets too (S2).
+// The poster artwork draws them; the writer reads them to match the scene and
+// never prints a colour code.
+export function brandAssetLines(profile: BrandProfile | undefined): string[] {
+  const colours = profile?.colours ?? [];
+  return [
+    ...(colours.length === 0 ? [] : [`brand colours (reasoning only, the artwork uses them; never print a colour code in the copy): ${colours.join(', ')}`]),
+    ...(profile?.logo === undefined ? [] : ['brand logo: on file (the artwork shows it; the copy needs no logo text)']),
+  ];
+}
+
 type PromptRequest = Pick<CopyRequest, 'brief' | 'brand_text' | 'purpose' | 'brand_profile'>;
 
 export function buildDraftPrompt(request: PromptRequest): string {
@@ -109,6 +120,7 @@ function sources(request: Pick<CopyRequest, 'brief' | 'brand_text' | 'brand_prof
     ...(products.length === 0 ? [] : ['<products>', ...products.map((a) => `- ${a}`), '</products>']),
     ...(audience.length === 0 ? [] : ['<audience>', ...audience.map((a) => `- ${a}`), '</audience>']),
     ...positionPromptLines(request.brand_profile?.position),
+    ...brandAssetLines(request.brand_profile),
   ];
 }
 

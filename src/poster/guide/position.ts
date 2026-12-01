@@ -41,6 +41,37 @@ export function positionSourceLines(position: BrandPosition | undefined): string
     ...(position.ladder === undefined ? [] : [`where the brand stands: ${position.ladder}`]),
     ...(position.word === undefined ? [] : [`the one word: ${position.word}`]),
     ...(position.proof ?? []).map((p) => `proof: ${p}`),
+    ...availabilityLines(position),
+    ...distinctiveLines(position),
+  ];
+}
+
+// How people find and buy (CP-24, S1) and the signs customers know the brand
+// by (S2), in the member's words. They are brand facts the copy may state.
+export function availabilityLines(position: BrandPosition | undefined): string[] {
+  const a = position?.availability;
+  if (a === undefined) return [];
+  return [
+    ...(a.address === undefined ? [] : [`address: ${a.address}`]),
+    ...(a.hours === undefined ? [] : [`opening hours: ${a.hours}`]),
+    ...(a.order === undefined ? [] : [`how to order: ${a.order}`]),
+  ];
+}
+
+export function distinctiveLines(position: BrandPosition | undefined): string[] {
+  const d = position?.distinctive;
+  if (d === undefined) return [];
+  return [...(d.phrase === undefined ? [] : [`signature phrase: ${d.phrase}`]), ...(d.marks ?? []).map((m) => `signature mark: ${m}`)];
+}
+
+// What customers compare the brand with: lines for the writer's reasoning only.
+// They are not facts to state, so they stay out of the source text, and a rival
+// the copy names is a plain problem (CP-24, P8).
+export function reasoningLines(position: BrandPosition | undefined): string[] {
+  if (position === undefined) return [];
+  return [
+    ...(position.compared === undefined ? [] : [`customers compare us with (reasoning only, never name it in the copy): ${position.compared}`]),
+    ...(position.alternatives ?? []).map((a) => `alternative the customer names (reasoning only, never name it in the copy): ${a}`),
   ];
 }
 
@@ -66,6 +97,7 @@ export const POSITION_GUIDE_LINES: readonly string[] = [
 export function positionPromptLines(position: BrandPosition | undefined): string[] {
   const lines = [
     ...positionSourceLines(position),
+    ...reasoningLines(position),
     ...(position?.rejected ?? []).map((r) => `rejected idea (never claim): ${r}`),
   ];
   return lines.length === 0 ? [] : ['<position>', ...lines.map((l) => `- ${l}`), '</position>'];

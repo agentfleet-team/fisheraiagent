@@ -117,6 +117,25 @@ export const MAX_POSITION_CHARS = 200;
 export const MAX_POSITION_WORD_CHARS = 60;
 export const MAX_POSITION_PROOF = 6;
 export const MAX_POSITION_REJECTED = 10;
+export const MAX_POSITION_ALTERNATIVES = 5;
+export const MAX_POSITION_MARKS = 4;
+// The two plain questions before a word is kept (do customers want it; do you
+// deliver it). The answer is the member's; neither blocks anything.
+export const GATE_ANSWERS: readonly ['yes', 'no'] = ['yes', 'no'];
+// How people find and buy (port map 2.35, S1): the member's own words.
+export const availabilitySchema = z.strictObject({
+  address: z.string().trim().min(1).max(MAX_POSITION_CHARS).optional(),
+  hours: z.string().trim().min(1).max(MAX_POSITION_CHARS).optional(),
+  order: z.string().trim().min(1).max(MAX_POSITION_CHARS).optional(),
+});
+export type BrandAvailability = z.infer<typeof availabilitySchema>;
+// What customers already know the brand by, besides its colours and logo
+// (port map 2.35, S2): a phrase and up to four marks (a mascot, a sign).
+export const distinctiveSchema = z.strictObject({
+  phrase: z.string().trim().min(1).max(MAX_POSITION_WORD_CHARS).optional(),
+  marks: z.array(z.string().trim().min(1).max(MAX_POSITION_WORD_CHARS)).max(MAX_POSITION_MARKS).optional(),
+});
+export type BrandDistinctive = z.infer<typeof distinctiveSchema>;
 export const positionSchema = z.strictObject({
   // What the customer calls this kind of business, in the customer's words.
   category: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
@@ -129,6 +148,16 @@ export const positionSchema = z.strictObject({
   proof: z.array(z.string().trim().min(1).max(MAX_POSITION_CHARS)).max(MAX_POSITION_PROOF).optional(),
   // Ideas the brand will not claim; the copy avoids them.
   rejected: z.array(z.string().trim().min(1).max(MAX_POSITION_WORD_CHARS)).max(MAX_POSITION_REJECTED).optional(),
+  // What customers compare the business with (it can differ from the member's
+  // own word for the category). Used to reason, never named in the copy.
+  compared: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
+  // The three to five alternatives the member names. Never named in the copy.
+  alternatives: z.array(z.string().trim().min(1).max(MAX_POSITION_WORD_CHARS)).max(MAX_POSITION_ALTERNATIVES).optional(),
+  // The member's answers to the two gates of the one word.
+  wanted: z.enum(GATE_ANSWERS).optional(),
+  delivered: z.enum(GATE_ANSWERS).optional(),
+  availability: availabilitySchema.optional(),
+  distinctive: distinctiveSchema.optional(),
 });
 export type BrandPosition = z.infer<typeof positionSchema>;
 

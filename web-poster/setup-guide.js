@@ -28,11 +28,28 @@
     colours: (p) => (p.colours ?? []).length > 0,
   };
 
+  // The two gates of the one word, asked once it is set. Each carries the
+  // member's answer (null while unanswered) and, for a "no", a plain
+  // suggestion. A gate never blocks anything and never changes the word.
+  function gatesOf(checklist, profile) {
+    if (!filled(profile.position?.word)) return null;
+    return checklist.gates.map((gate) => {
+      const answer = profile.position[gate.id] ?? null;
+      return {
+        id: gate.id,
+        question: gate.question,
+        answer,
+        ...(answer === 'no' ? { suggestion: gate.suggestion } : {}),
+      };
+    });
+  }
+
   // The state the page shows:
   //   welcome  no brand version saved yet
   //   total    items counted
   //   done     items done
   //   items    [{ id, done }] in checklist order
+  //   gates    null until the one word is set, else [{ id, question, answer, suggestion? }]
   //   next     null when everything is done and nothing is suggested, else
   //            { id } for a checklist item or { id: 'photo-of', product } for
   //            a product the recent briefs name that has no photo
@@ -49,6 +66,7 @@
       done,
       items,
       next: nextStep(checklist, items, store, log),
+      gates: gatesOf(checklist, profile),
     };
   }
 
