@@ -317,8 +317,9 @@ test('facts rule: a life-force claim cannot add a fact to the copy', () => {
     }),
     sources,
   );
-  assert.equal(r.ok === false && r.kind, 'invented');
-  if (r.ok) return;
+  assert.equal(r.ok === false && r.kind, 'unsupported');
+  if (r.ok || r.kind !== 'unsupported') return;
+  assert.deepEqual(r.candidate.unsupported, [0]);
   const text = r.problems.join('\n').toLowerCase();
   for (const fact of ['9000', 'kyoto', 'tidewater.example']) assert.ok(text.includes(fact), `not caught: ${fact}`);
 });
@@ -546,11 +547,12 @@ test('golden: the suite covered every purpose', () => {
   assert.deepEqual([...seenPurposes].sort(), ['brand', 'conversion', 'social']);
 });
 
-test('golden: an invented fact under a strong drive is repaired once, then refused', async () => {
+test('golden: an invented fact under a strong drive is repaired once, then its version is withheld', async () => {
   const g = GOLDEN[0];
   assert.ok(g);
   const bad = goldenVersion(0, { cta: 'Order now and save 40%' });
   const view = await draftJob(g.brief, g.brandText, [bad, bad]);
-  assert.equal(view.status, 'failed');
-  assert.equal(view.error?.code, 'invented_fact');
+  assert.equal(view.status, 'done');
+  assert.equal(view.result?.versions.length, 2);
+  assert.ok(!JSON.stringify(view.result).includes('40%'));
 });

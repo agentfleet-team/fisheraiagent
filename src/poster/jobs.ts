@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { checkDraft, checkRevision, claimValues, numbers, parseDraft, parseRevision, sellingPointText, versionClaimText, type CheckPass, type CheckResult, type FrozenBrief, type InternalStrategy } from './check.js';
 import { judgeHeadlines } from './judge.js';
+import { draftFallbackVersion, reviseFallbackVersion } from './fallback.js';
 import { scoreVersions, type ScoreInput, type VersionScore } from './score.js';
 import { BLOCK_ORDER, FIELD_ORDER, NOTES_TITLE, SUGGESTIONS_TITLE, assumptionsHead, assumptionsLine, noteBlocks, normalizeQuestions, packFor, scopeLine } from './guide/checks.js';
 import { localizeLines } from './localize.js';
@@ -282,9 +283,17 @@ interface Pipeline {
   // The check node. It may make the independent S20 judge call; `judge` logs
   // and runs that call as an attempt of the judge node.
   check: (output: string, judge: Judge, score: Scorer) => Promise<CheckResult>;
+  // The fixed result code ships when the writer stays unusable after the one
+  // repair (rule 55): the stage never fails the job for it.
+  fallback: () => Made;
+  // What code does when no version is left to ship (every version withheld, or
+  // the writer's facts stay invented): a draft ends with the plain
+  // invented_fact message; a revision has one version, so it ships the fallback.
+  whenNoneLeft: 'fail' | 'fallback';
 }
 
-type Judge = (headlines: readonly string[]) => Promise<number[]>;
+// undefined: the judge reply was unreadable, so the headlines were not judged (no S20 hint).
+type Judge = (headlines: readonly string[]) => Promise<number[] | undefined>;
 // undefined: the scorer reply was unreadable twice, so the facts were not checked by the model.
 type Scorer = (input: ScoreInput) => Promise<VersionScore[] | undefined>;
 
@@ -304,6 +313,8 @@ type Made = {
   // The writer's conversational reply, before the pre-check (settleReply).
   reply?: RawReply | undefined;
   literal?: true;
+  // The result is the fixed fallback of the stage, not the writer's own (rule 55).
+  fallback?: true;
   // The comment only answered the pending questions and the draft node wrote
   // a new round of three versions (#210): the result presents like a fresh
   // draft — no "changed only" scope line.
@@ -365,6 +376,10 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     const stand = (c: CheckPass, problems: readonly string[], wasUnchecked: boolean): Made => {
       const kept = c.versions.map((v, i) => ({ v, i })).filter(({ i }) => !c.unsupported.includes(i));
       if (kept.length === 0) {
+        if (pipeline.whenNoneLeft === 'fallback') {
+          logLine(ctx.sink, 'node_end', { ...fields, trigger: 'unsupported', mismatches: problems.length, ms: ctx.now() - checkStart });
+          return pipeline.fallback();
+        }
         logLine(ctx.sink, 'node_fail', { ...fields, code: 'invented_fact', ms: ctx.now() - checkStart });
         throw new PosterError('invented_fact');
       }
@@ -380,7 +395,7 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     if (unchecked && standing !== undefined && (checked.ok || (checked.kind === 'advisory'))) {
       const pass: CheckPass = checked.ok ? checked : checked.candidate;
       const copyOf = (v: CopyVersion): string => JSON.stringify([v.headline, v.sub, v.body, v.cta]);
-      const withheld = standing.candidate.unsupported.flatMap((j) => { const v = standing?.candidate.versions[j]; return v === undefined ? [] : [{ j, v }]; });
+      const withheld = standing.candidate.claimJudgeUnsupported.flatMap((j) => { const v = standing?.candidate.versions[j]; return v === undefined ? [] : [{ j, v }]; });
       const carried = pass.versions.flatMap((v, i) =>
         withheld.some((w) => {
           if (copyOf(w.v) === copyOf(v)) return true;
@@ -413,9 +428,14 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     if (attempt >= MAX_REPAIR_CALLS) {
       // The repair is optional: a grounded, shape-valid first candidate stands with its hints.
       if (standing !== undefined) return stand(standing.candidate, standing.problems, standing.unchecked);
-      const code: PosterErrorCode = checked.kind === 'invented' ? 'invented_fact' : 'bad_model_output';
-      logLine(ctx.sink, 'node_fail', { ...fields, code, ms: ctx.now() - checkStart });
-      throw new PosterError(code);
+      // Only a draft whose facts stay invented ends with the plain message
+      // (the orchestrator's ruling); every other exit ships the fixed fallback.
+      if (checked.kind === 'invented' && pipeline.whenNoneLeft === 'fail') {
+        logLine(ctx.sink, 'node_fail', { ...fields, code: 'invented_fact', ms: ctx.now() - checkStart });
+        throw new PosterError('invented_fact');
+      }
+      logLine(ctx.sink, 'node_end', { ...fields, trigger: checked.kind, mismatches: checked.problems.length, ms: ctx.now() - checkStart });
+      return pipeline.fallback();
     }
     // The check ran and named problems; the repair call is the next attempt.
     // The rule that failed travels as its id, so the log can say what a repair
@@ -430,6 +450,17 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
   }
 }
 
+function draftFallbackMade(request: CopyRequest): Made {
+  const assumptions = defaultAssumptions(request.purpose);
+  return {
+    fallback: true,
+    versions: [draftFallbackVersion(request)],
+    assumptions,
+    questions: [],
+    strategies: [{ frame: FRAME_OF[assumptions.purpose.value], life_forces: [] }],
+  };
+}
+
 function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogContext): Promise<Made> {
   return runPipeline(
     model,
@@ -438,6 +469,8 @@ function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogConte
       system: SYSTEM_PROMPT,
       firstPrompt: buildDraftPrompt(request),
       repairPrompt: (output, problems) => buildRepairPrompt(request, output, problems),
+      fallback: () => draftFallbackMade(request),
+      whenNoneLeft: 'fail',
       check: async (output, judge, score) => {
         const parsed = parseDraft(output);
         // The headline judge and the scorer read the same draft and do not
@@ -572,13 +605,21 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
       system: SYSTEM_PROMPT_REVISE,
       firstPrompt: buildRevisePrompt(request, assumptions, selections),
       repairPrompt: (output, problems) => buildReviseRepairPrompt(request, assumptions, output, problems, selections),
+      fallback: () => ({
+        fallback: true,
+        versions: [reviseFallbackVersion(request.brief, request.previous, request.angle ?? FALLBACK_ANGLE, request.feeling)],
+        assumptions,
+        questions,
+        strategies: [{ frame: FRAME_OF[assumptions.purpose.value], life_forces: [] }],
+      }),
+      whenNoneLeft: 'fallback',
       check: async (output, judge, score) => {
         // A revision that declares new drivers has its new headline judged,
         // unless the member's own literal headline replaced it.
         const patch = parseRevision(output);
         const headline = parsed.replacements.headline ?? patch?.changes.headline ?? request.previous.headline;
         const [judged, scoredAll] = await together(
-          async () => (patch?.life_forces !== undefined && parsed.replacements.headline === undefined ? (await judge([headline]))[0] : undefined),
+          async () => (patch?.life_forces !== undefined && parsed.replacements.headline === undefined ? (await judge([headline]))?.[0] : undefined),
           async (): Promise<VersionScore[] | undefined> => {
             if (patch === undefined) return undefined;
             const { selling_points: points, ...text } = patch.changes;
@@ -798,7 +839,7 @@ async function resultOf(made: Made, request: CopyJobRequest, model: CopyModel, c
     }
   }
   let lines: GuideLines | undefined = guide;
-  if (!cjk && made.literal === true) lines = englishLiteralLines(made.assumptions, changedFields(made, request));
+  if (!cjk && (made.literal === true || made.fallback === true)) lines = englishLiteralLines(made.assumptions, changedFields(made, request));
   else if (!cjk) {
     const logged: PosterLogFields = { node: 'localize', job_id: ctx.job_id, provider: ctx.provider };
     ctx.step('translating');

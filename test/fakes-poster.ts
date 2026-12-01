@@ -43,6 +43,8 @@ export interface FakeProviderOptions {
   // Judge calls are recorded here, not in `calls`, so a test counts the
   // writer's calls and the judge's calls apart.
   judgeCalls?: FakeCall[];
+  // Replaces the whole text of the nth judge reply (0-based, counted per fake) when it returns a string.
+  judgeText?: (call: number) => string | undefined;
   // The rubric scorer and claims judge call (its own system prompt) is
   // answered here and recorded in `scoreCalls`, never in `calls`. It gets the
   // version count and the prompt and returns one score object per version. The
@@ -202,6 +204,7 @@ function leadsOf(text: string): number[] {
 export function fakeProviderFetch(options: FakeProviderOptions, model: string): typeof fetch {
   let n = 0;
   let scoreN = 0;
+  let judgeN = 0;
   let lastWriter = '';
   return async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
@@ -263,7 +266,8 @@ export function fakeProviderFetch(options: FakeProviderOptions, model: string): 
     } else if (judging) {
       const headlines = [...userOf(options.provider, body).matchAll(/^\d+\. (.*)$/gm)].map((m) => m[1] ?? '');
       const desires = options.judge?.(headlines) ?? leadsOf(lastWriter);
-      text = JSON.stringify({ judgments: headlines.map((_, i) => ({ index: i + 1, desire: desires[i] ?? 0 })) });
+      text = options.judgeText?.(judgeN) ?? JSON.stringify({ judgments: headlines.map((_, i) => ({ index: i + 1, desire: desires[i] ?? 0 })) });
+      judgeN += 1;
     } else {
       const i = n;
       n += 1;

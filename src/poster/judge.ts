@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { PosterError } from './errors.js';
 import { LIFE_FORCE_8 } from './guide/lf8.js';
 import type { CopyModel } from './models.js';
 
@@ -54,13 +53,13 @@ export function parseJudgment(raw: string, count: number): number[] | undefined 
   return out;
 }
 
-// One judge call. An unreadable reply fails the job closed: the check does
-// not fall back to the writer's own claim.
-export async function judgeHeadlines(model: CopyModel, headlines: readonly string[]): Promise<number[]> {
+// One judge call. The judge's result is advisory only (the S20 hint), so an
+// unreadable reply means "not judged": the caller ships without the hint and
+// the check never falls back to the writer's own claim. A provider failure
+// (timeout, key, quota) still throws.
+export async function judgeHeadlines(model: CopyModel, headlines: readonly string[]): Promise<number[] | undefined> {
   const raw = await model({ system: JUDGE_SYSTEM_PROMPT, prompt: buildJudgePrompt(headlines), thinking: 'low' });
-  const judged = parseJudgment(raw, headlines.length);
-  if (judged === undefined) throw new PosterError('bad_model_output');
-  return judged;
+  return parseJudgment(raw, headlines.length);
 }
 
 // The S20 compare, in code: the judged desire must be the chosen lead.

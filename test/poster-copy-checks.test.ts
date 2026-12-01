@@ -734,14 +734,16 @@ test('job: every version unsupported after the repair fails the job as an invent
   assert.equal(r.view?.error?.code, 'invented_fact');
 });
 
-test('job: a pack term the member did not write is refused for a tenant that selected the pack; the same term the member wrote passes', async () => {
+test('job: a pack term the member did not write withholds its version for a tenant that selected the pack; the same term the member wrote passes', async () => {
   const claimed = (i: number, v: Record<string, unknown>): Record<string, unknown> => (i === 0 ? { ...v, headline: '限量冬季茶罐上市' } : v);
   const refused = await run([cjkDraft(claimed), cjkDraft(claimed)], { profile: TW_FOOD });
-  assert.equal(refused.view?.status, 'failed');
-  assert.equal(refused.view?.error?.code, 'invented_fact');
+  assert.equal(refused.view?.status, 'done');
+  assert.equal(refused.view?.result?.versions.length, 2);
+  assert.ok(!JSON.stringify(refused.view?.result).includes('限量冬季茶罐上市'));
   assert.match(refused.calls[1]?.body ?? '', /限量.{1,4} is a claim the sources do not hold \(公平法 §21\)/);
   const repaired = await run([cjkDraft(claimed), cjkDraft()], { profile: TW_FOOD });
   assert.equal(repaired.view?.status, 'done');
+  assert.equal(repaired.view?.result?.versions.length, 3);
   const written = await run([cjkDraft(claimed)], { brief: `${CJK_BRIEF}，限量發售`, profile: TW_FOOD });
   assert.equal(written.view?.status, 'done', 'the member wrote the term and the row allows it');
   assert.equal(written.view?.result?.versions[0]?.hints, undefined);
@@ -752,7 +754,8 @@ test('job: identical drafts get the pack check and the law note only when the br
   const withPack = await run([cjkDraft(claimed), cjkDraft(claimed)], { profile: TW_FOOD });
   const without = await run([cjkDraft(claimed)]);
   const otherPlace = await run([cjkDraft(claimed)], { profile: { jurisdiction: 'JP', industry: 'food' } });
-  assert.equal(withPack.view?.status, 'failed', 'the selected pack refuses the unsupported term');
+  assert.equal(withPack.view?.status, 'done', 'the selected pack withholds the unsupported term');
+  assert.equal(withPack.view?.result?.versions.length, 2);
   assert.equal(without.view?.status, 'done', 'no profile, no pack check');
   assert.equal(otherPlace.view?.status, 'done', 'a profile that selects no pack gets no pack check');
   // The law note is the pack row of the notes table: only the selected tenant is shown it.
@@ -784,7 +787,9 @@ test('job: the purpose question carries the menu options; an audience question n
   const audience = ok.view?.result?.questions.find((q) => q.field === 'audience');
   assert.equal(audience?.options?.length, 3);
   const bad = await run([cjkDraft((_i, v) => v, asked(2)), cjkDraft((_i, v) => v, asked(2))]);
-  assert.equal(bad.view?.status, 'failed');
+  assert.equal(bad.view?.status, 'done', 'a bad shape after the repair ships the fixed fallback');
+  assert.equal(bad.view?.result?.versions.length, 1);
+  assert.deepEqual(bad.view?.result?.questions, []);
   assert.match(bad.calls[1]?.body ?? '', /the audience question needs 3 to 4 options, not 2/);
   const unstated = await run([cjkDraft((_i, v) => v, [{ field: 'purpose', text: '這張海報的目的是？' }])].map((t) => t));
   assert.equal(unstated.view?.status, 'done');
@@ -837,10 +842,18 @@ test('revision: failed rows that mean the same thing reach the member once', asy
   assert.deepEqual(view?.result?.versions[0]?.hints, [memberHint('G5', 'zh')], 'one hint per distinct problem');
 });
 
-test('revision: an unsupported claim in the revised version is repaired once, then the job fails', async () => {
+test('revision: an unsupported claim in the revised version is repaired once, then the previous version ships unchanged with a plain hint', async () => {
   const view = await revise({ headline: '冬季茶罐溫暖上市' }, { unsupported: true });
-  assert.equal(view?.status, 'failed');
-  assert.equal(view?.error?.code, 'invented_fact');
+  assert.equal(view?.status, 'done', JSON.stringify(view?.error));
+  assert.equal(view?.result?.versions.length, 1);
+  assert.equal(view?.result?.versions[0]?.headline, TEXT[0]?.headline, 'the previous headline, not the withheld one');
+  assert.equal(view?.result?.versions[0]?.sub, TEXT[0]?.sub);
+  assert.equal(view?.result?.versions[0]?.hints?.length, 1);
+  assert.equal(view?.result?.scope_line, undefined);
+  assert.ok(!JSON.stringify(view?.result).includes('冬季茶罐溫暖上市'));
+  // Control: without the unsupported verdict the same patch ships.
+  const control = await revise({ headline: '冬季茶罐溫暖上市' }, {});
+  assert.equal(control?.result?.versions[0]?.headline, '冬季茶罐溫暖上市');
 });
 
 // --- numbered choices: a generated menu round trip (CP-07) -----------------------
@@ -1010,11 +1023,11 @@ test('reply rules: action and proof questions are asked in the file order with m
   assert.deepEqual(second.view?.result?.questions[1]?.options, menuOptions('proof', 'conversion')?.map((o) => menuLabel(o, 'zh')));
 });
 
-test('reply rules: an audience question without its choice list is a bad output', async () => {
+test('reply rules: an audience question without its choice list, still bad after the repair, ships the fixed fallback', async () => {
   const noList = draftWithQuestions([{ field: 'audience', text: '主要對象是誰？' }]);
   const r = await run([noList, noList]);
-  assert.equal(r.view?.status, 'failed');
-  assert.equal(r.view?.error?.code, 'bad_model_output');
+  assert.equal(r.view?.status, 'done');
+  assert.equal(r.view?.result?.versions.length, 1);
   assert.match(r.calls[1]?.body ?? '', /the audience question needs 3 to 4 options, not 0/);
 });
 
@@ -1103,7 +1116,7 @@ test('job: the check that sends the repair call logs the trigger rule id; an adv
 
 // --- quality checks are hints (CP-08) ------------------------------------------------
 
-test('advisory: a body of three sentences ships with a plain hint after one writer call; a withheld claim and a bad shape still stop', async () => {
+test('advisory: a body of three sentences ships with a plain hint after one writer call; a withheld claim withholds and a bad shape ships the fallback', async () => {
   const longBody = JSON.parse(JSON.stringify(GOLDEN.model_output));
   longBody.versions[0].body = 'A warm cup. A reusable tin. A quiet evening.';
   const raw = JSON.stringify(longBody);
@@ -1115,9 +1128,11 @@ test('advisory: a body of three sentences ships with a plain hint after one writ
   // The persistent unsupported claim still withholds the affected version.
   const unsupported = await run([raw, raw], { brief: GOLDEN.brief, brandText: GOLDEN.brand_text, localize: (l) => l, score: (count) => Array.from({ length: count }, (_, i) => passingScore({ unsupported: i === 0 })) });
   assert.equal(unsupported.view?.result?.versions.length, 2);
-  // A draft that is not the agreed shape is still a bad output.
+  // A draft that is not the agreed shape after the repair ships the fixed fallback, not a failed job.
   const shape = await run(['{"versions": []}', '{"versions": []}'], { brief: GOLDEN.brief, brandText: GOLDEN.brand_text });
-  assert.equal(shape.view?.error?.code, 'bad_model_output');
+  assert.equal(shape.view?.status, 'done');
+  assert.equal(shape.view?.error, undefined);
+  assert.equal(shape.view?.result?.versions.length, 1);
 });
 
 // --- member vocabulary on the new fields ------------------------------------------------

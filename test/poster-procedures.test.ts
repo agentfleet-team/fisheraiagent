@@ -113,8 +113,10 @@ test('contrast: a copy field that names a rival is a plain problem; a contrast t
   assert.equal(!named.ok && named.kind, 'unsupported', 'a named rival withholds the version');
   assert.deepEqual(!named.ok && named.kind === 'unsupported' ? named.candidate.unsupported : [], [0]);
   assert.match(!named.ok ? named.problems.join('\n') : '', /the sub names "supermarket tea bags", which the member listed as a rival/);
-  // A capitalised rival name is also an invented fact, so it never ships.
-  assert.equal((checkDraft(draftWith({ sub: 'Smoked tea, unlike Corner Mart' }), { ...SOURCES, position: POSITION }) as { kind?: string }).kind, 'invented');
+  // A capitalised rival name is both a rival contrast and an invented fact, so its version never ships.
+  const capitalised = checkDraft(draftWith({ sub: 'Smoked tea, unlike Corner Mart' }), { ...SOURCES, position: POSITION });
+  assert.equal(!capitalised.ok && capitalised.kind, 'unsupported');
+  assert.deepEqual(!capitalised.ok && capitalised.kind === 'unsupported' ? capitalised.candidate.unsupported : [], [0]);
   const clean = checkDraft(draftWith({ sub: 'Smoked tea with orange peel, in a tin you can refill' }), { ...SOURCES, position: POSITION });
   assert.ok(clean.ok || clean.kind === 'advisory' || clean.kind === 'required');
   assert.doesNotMatch(!clean.ok ? clean.problems.join('\n') : '', /rival/);
@@ -350,7 +352,8 @@ test('label rule: procedure labels are refused in every member-visible field; or
   assert.equal(repaired.view?.status, 'done');
   assert.doesNotMatch(JSON.stringify(repaired.view?.result), /sharp|\bP13\b|ladder/i);
   const stuck = await runJob([withVersions([{ angle: 'Two-step contrast' }])], A_PROFILE);
-  assert.equal(stuck.view?.status, 'failed', 'a label never reaches the member');
+  assert.equal(stuck.view?.status, 'done', 'a refused label ships the fixed fallback, not a failed job');
+  assert.doesNotMatch(JSON.stringify(stuck.view?.result), /two-step contrast/i, 'a label never reaches the member');
   const clean = checkDraft(withVersions([]), SOURCES);
   assert.ok(clean.ok || clean.kind !== 'unreadable', 'control: a clean draft passes');
   const own = checkDraft(withVersions([{ sub: 'Sharp tea with orange peel' }]), { ...SOURCES, brief: `${GOLDEN.brief} Our tea is called Sharp.` });
