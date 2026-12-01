@@ -1,0 +1,359 @@
+{
+  "schema": "locks.v1",
+  "entries": [
+    {
+      "id": "lf8-labels-hidden",
+      "source": "#215",
+      "tests": [
+        {
+          "file": "test/poster-owner-lf8.test.ts",
+          "name": "vocabulary: a group label or a numbered label is refused, beside CJK text and in the brief too (the seed proves the check can fail)"
+        }
+      ]
+    },
+    {
+      "id": "template-1-2-geometry",
+      "source": "#136",
+      "tests": [
+        {
+          "file": "test/poster-templates.test.ts",
+          "name": "the active templates carry all five formats; the two required slots exist and the default for conversion is the legacy layout"
+        },
+        {
+          "file": "test/poster-templates.test.ts",
+          "name": "render regression: every template and format keeps its text off the product box and inside its limits"
+        }
+      ]
+    },
+    {
+      "id": "template-1-3-mood-gradient",
+      "source": "#217",
+      "tests": [
+        {
+          "file": "test/poster-template-mood-gradient.test.ts",
+          "name": "picker: template 1.3 is active, purpose social, and the social default"
+        },
+        {
+          "file": "test/poster-template-mood-gradient.test.ts",
+          "name": "story-9x16: no text or logo ink in the top and bottom UI bands"
+        }
+      ]
+    },
+    {
+      "id": "template-1-4-qr",
+      "source": "#225",
+      "tests": [
+        {
+          "file": "test/poster-template-join-qr.test.ts",
+          "name": "render ig-4x5: the QR decodes inside its own card, the dark symbol is at least 0.22 of the canvas width on a 4-module quiet zone"
+        },
+        {
+          "file": "test/locks-oracles.test.ts",
+          "name": "lock: a seeded undersize QR is caught; template 1.4 on ig-4x5 stays at least 0.22 of width"
+        }
+      ]
+    },
+    {
+      "id": "answers-only-draft-path",
+      "source": "#211",
+      "tests": [
+        {
+          "file": "test/poster-r2-oracles.test.ts",
+          "name": "1 numbered open-choice answer reaches writer"
+        }
+      ]
+    },
+    {
+      "id": "literal-edit-zero-model-calls",
+      "source": "#155",
+      "tests": [
+        {
+          "file": "test/poster-copy.test.ts",
+          "name": "literal replacement: a field-naming comment sets the field verbatim with zero model calls"
+        }
+      ]
+    },
+    {
+      "id": "code-typeset-text-and-logo",
+      "source": "#130",
+      "tests": [
+        {
+          "file": "test/poster-image.test.ts",
+          "name": "compose: the placed logo is pixel-identical to the upload (s = 1)"
+        },
+        {
+          "file": "test/poster-image.test.ts",
+          "name": "compose: the bundled fonts draw real CJK glyphs"
+        }
+      ]
+    },
+    {
+      "id": "image-recompose-zero-model-calls",
+      "source": "#131",
+      "tests": [
+        {
+          "file": "test/poster-revise.test.ts",
+          "name": "recompose: a text-only revision makes zero model calls on every fake and keeps the picture bytes"
+        }
+      ]
+    },
+    {
+      "id": "p7-no-unproved-rank-claims",
+      "source": "#221",
+      "tests": [
+        {
+          "file": "test/poster-position.test.ts",
+          "name": "claims check: the rank words are found by code; ordinary words are not rank claims (seeded failures prove the check can fail)"
+        },
+        {
+          "file": "test/poster-position.test.ts",
+          "name": "draft: an unproven rank claim is an invented fact for the repair; a proof item in the position or in the brief lets it stand"
+        }
+      ]
+    },
+    {
+      "id": "p8-rival-block",
+      "source": "#228",
+      "tests": [
+        {
+          "file": "test/poster-procedures.test.ts",
+          "name": "contrast: a copy field that names a rival is a plain problem; a contrast through a fact passes (seeded failure proves the check can fail)"
+        },
+        {
+          "file": "test/locks-oracles.test.ts",
+          "name": "lock: a seeded rival name is caught; a fact contrast on recorded copy passes"
+        }
+      ]
+    },
+    {
+      "id": "procedure-label-vocabulary",
+      "source": "#228",
+      "tests": [
+        {
+          "file": "test/poster-procedures.test.ts",
+          "name": "label rule: procedure labels are refused in every member-visible field; ordinary words and the member's own words pass"
+        }
+      ]
+    },
+    {
+      "id": "s1-s2-over-shipped-versions",
+      "source": "#228",
+      "tests": [
+        {
+          "file": "test/poster-procedures.test.ts",
+          "name": "S1: the find-and-buy line is counted over the versions that ship"
+        }
+      ]
+    },
+    {
+      "id": "reply-four-typed-fields",
+      "source": "#230",
+      "tests": [
+        {
+          "file": "test/poster-reply-style.test.ts",
+          "name": "shape by construction: typed four-part reply checks each field and joins in order"
+        }
+      ]
+    },
+    {
+      "id": "reply-field-order",
+      "source": "#230",
+      "tests": [
+        {
+          "file": "test/poster-reply-style.test.ts",
+          "name": "pre-check: reversed order is caught as shape; framework ownership is whole-word only"
+        },
+        {
+          "file": "test/locks-oracles.test.ts",
+          "name": "lock: a seeded reversed reply field order is caught; recorded four-part order passes"
+        }
+      ]
+    },
+    {
+      "id": "reply-final-gate",
+      "source": "#230",
+      "tests": [
+        {
+          "file": "test/poster-reply-style.test.ts",
+          "name": "fallback: the guide reply passes the same pre-check in every locale, for a missing reply and for a literal revision"
+        }
+      ]
+    },
+    {
+      "id": "copy-draft-invite-and-three-providers",
+      "source": "#141",
+      "tests": [
+        {
+          "file": "test/poster.test.ts",
+          "name": "copy job: 202 then poll; each provider gets only its own key; stage is copy when done"
+        },
+        {
+          "file": "test/poster.test.ts",
+          "name": "invite: an invited e-mail reaches the page; an uninvited one gets the fixed page and no session"
+        }
+      ]
+    },
+    {
+      "id": "copy-revision-byte-identical",
+      "source": "#142",
+      "tests": [
+        {
+          "file": "test/poster.test.ts",
+          "name": "revise job: a headline-only comment keeps every other field byte-identical (golden)"
+        }
+      ]
+    },
+    {
+      "id": "image-from-approved-copy",
+      "source": "#147",
+      "tests": [
+        {
+          "file": "test/poster-image.test.ts",
+          "name": "image job: only the approved copy can render — a wrong hash is unapproved_copy"
+        },
+        {
+          "file": "test/poster-image.test.ts",
+          "name": "image job: a full request returns a PNG, stage image, and picture+compose log nodes"
+        }
+      ]
+    },
+    {
+      "id": "photographic-prompts",
+      "source": "#152",
+      "tests": [
+        {
+          "file": "test/poster-image.test.ts",
+          "name": "picture prompts: no style word asks for an illustration, over every provider, mode, kind and format"
+        }
+      ]
+    },
+    {
+      "id": "purpose-frames-and-golden-briefs",
+      "source": "#155",
+      "tests": [
+        {
+          "file": "test/poster-copy.test.ts",
+          "name": "golden: the suite has three briefs, one per purpose"
+        },
+        {
+          "file": "test/poster-copy-guide.test.ts",
+          "name": "leak list: built from the guide data, every frame name, alias and Life Force name is refused"
+        }
+      ]
+    },
+    {
+      "id": "brand-profile-contract",
+      "source": "#157",
+      "tests": [
+        {
+          "file": "test/poster-profile.test.ts",
+          "name": "profile contract: a full brand_profile parses on copy and image requests; absent still parses"
+        }
+      ]
+    },
+    {
+      "id": "photo-contents-self-check",
+      "source": "#159",
+      "tests": [
+        {
+          "file": "test/poster-check.test.ts",
+          "name": "photoRoles pairs a linked photo with its contents; unlinked or undescribed photos stay unpaired"
+        },
+        {
+          "file": "test/poster-check.test.ts",
+          "name": "an extra item triggers exactly one regeneration whose prompt names the mismatch"
+        }
+      ]
+    },
+    {
+      "id": "brand-profile-versions",
+      "source": "#160",
+      "tests": [
+        {
+          "file": "test/poster-brand-versions.test.ts",
+          "name": "history is append-only: a save never edits an earlier version, and the same profile adds none"
+        }
+      ]
+    },
+    {
+      "id": "no-object-marks",
+      "source": "#168",
+      "tests": [
+        {
+          "file": "test/poster-check.test.ts",
+          "name": "the picture prompt names the no-marks risk in both text modes (#168)"
+        }
+      ]
+    },
+    {
+      "id": "text-backing-and-cjk-wrap",
+      "source": "#153",
+      "tests": [
+        {
+          "file": "test/poster-compose.test.ts",
+          "name": "wrap: \"提供 14 種肉品\" moves 14 and its noun together when the line is full"
+        }
+      ]
+    },
+    {
+      "id": "setup-guide-plain-checklist",
+      "source": "#177",
+      "tests": [
+        {
+          "file": "test/poster-setup-guide.test.ts",
+          "name": "no member-visible string holds a framework or engineering term"
+        }
+      ]
+    },
+    {
+      "id": "copy-expert-guide-as-data",
+      "source": "#180",
+      "tests": [
+        {
+          "file": "test/poster-copy-expert.test.ts",
+          "name": "expert: a hand-edited section is refused, and the refusal can fail"
+        }
+      ]
+    },
+    {
+      "id": "copy-expert-checks",
+      "source": "#181",
+      "tests": [
+        {
+          "file": "test/poster-copy-expert.test.ts",
+          "name": "expert check: a selling point is a FAB object quoted from the brief or the brand text"
+        }
+      ]
+    },
+    {
+      "id": "picture-guide-as-data",
+      "source": "#182",
+      "tests": [
+        {
+          "file": "test/poster-picture-guide.test.ts",
+          "name": "the picture guide loads with a version id and every size legal"
+        }
+      ]
+    },
+    {
+      "id": "plain-menu-option-labels",
+      "source": "#204",
+      "tests": [
+        {
+          "file": "test/poster-copy-checks.test.ts",
+          "name": "menus: every option of the four question menus has a plain label in both languages, and no label is a raw code"
+        }
+      ]
+    },
+    {
+      "id": "position-base",
+      "source": "#219",
+      "tests": [
+        {
+          "file": "test/poster-position.test.ts",
+          "name": "vocabulary: the member-visible hint and the guide lines never name the method"
+        }
+      ]
+    }
+  ]
+}
