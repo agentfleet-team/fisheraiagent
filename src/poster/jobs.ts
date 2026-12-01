@@ -5,6 +5,8 @@ import { scoreVersions, type ScoreInput, type VersionScore } from './score.js';
 import { BLOCK_ORDER, FIELD_ORDER, NOTES_TITLE, SUGGESTIONS_TITLE, assumptionsHead, assumptionsLine, noteBlocks, normalizeQuestions, packFor, scopeLine } from './guide/checks.js';
 import { localizeLines } from './localize.js';
 import { isCjkBrief } from './guide/expert.js';
+import { REPLY_REPAIR_SYSTEM, buildReplyRepairPrompt, parseReplyRepair, replyProblems, trimReply, type ReplyCheckInput } from './guide/replycheck.js';
+import { memberWords, replyLocale } from './guide/replystyle.js';
 import { positionProof, positionWord } from './guide/position.js';
 import { applyAnswers, applyReplacements, parseComment, type ParsedComment } from './comment.js';
 import { menuLabel } from './guide/menulabels.js';
@@ -130,6 +132,8 @@ export class CopyJobStore {
         ? await reviseAndCheck(model, request, ctx)
         : await draftAndCheck(model, request, ctx);
       record.result = await resultOf(made, request, model, ctx);
+      const reply = await settleReply(made, request, model, ctx);
+      if (reply !== undefined) record.result.reply = reply;
       record.status = 'done';
       // The frame and the drivers stay in the record and the logs; the
       // member-facing result above holds none of them.
@@ -282,6 +286,8 @@ type Made = {
   questions: Question[];
   strategies: InternalStrategy[];
   brief?: FrozenBrief | undefined;
+  // The writer's conversational reply, before the pre-check (settleReply).
+  reply?: string | undefined;
   literal?: true;
   // The comment only answered the pending questions and the draft node wrote
   // a new round of three versions (#210): the result presents like a fresh
@@ -348,7 +354,7 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
         throw new PosterError('invented_fact');
       }
       logLine(ctx.sink, 'node_end', { ...fields, mismatches: problems.length, score_reasons: scoreReasons, ms: ctx.now() - checkStart });
-      return { ...(wasUnchecked ? { unchecked: true } : {}), versions: kept.map(({ v }) => v), assumptions: c.assumptions, questions: c.questions, strategies: kept.flatMap(({ i }) => c.strategies[i] ?? []), brief: c.brief };
+      return { ...(wasUnchecked ? { unchecked: true } : {}), versions: kept.map(({ v }) => v), assumptions: c.assumptions, questions: c.questions, strategies: kept.flatMap(({ i }) => c.strategies[i] ?? []), brief: c.brief, reply: c.reply };
     };
     // A readable unsupported verdict sticks to the claim, not the wording. When
     // this score is unreadable, a withheld version stays withheld if the repair
@@ -387,7 +393,7 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     }
     if (checked.ok) {
       logLine(ctx.sink, 'node_end', { ...fields, score_reasons: scoreReasons, ms: ctx.now() - checkStart });
-      return { ...(unchecked ? { unchecked: true } : {}), versions: checked.versions, assumptions: checked.assumptions, questions: checked.questions, strategies: checked.strategies, brief: checked.brief };
+      return { ...(unchecked ? { unchecked: true } : {}), versions: checked.versions, assumptions: checked.assumptions, questions: checked.questions, strategies: checked.strategies, brief: checked.brief, reply: checked.reply };
     }
     if (attempt >= MAX_REPAIR_CALLS) {
       // The repair is optional: a grounded, shape-valid first candidate stands with its hints.
@@ -599,6 +605,43 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
 }
 
 const COPY_FIELDS: readonly (keyof CopyDraft)[] = ['headline', 'sub', 'body', 'selling_points', 'cta'];
+
+// The conversational reply (CP-25): the writer's text is checked in code before
+// delivery. A failing reply gets one targeted repair; what still fails is
+// removed sentence by sentence. A reply never blocks the copy: any fault here
+// leaves the result without a reply.
+async function settleReply(made: Made, request: CopyJobRequest, model: CopyModel, ctx: NodeLogContext): Promise<string | undefined> {
+  if (made.reply === undefined || made.literal === true) return undefined;
+  const locale = replyLocale(request.brief);
+  const words = memberWords(request.brief, request.brand_profile);
+  const profile = request.brand_profile;
+  const input: ReplyCheckInput = {
+    locale,
+    words,
+    profile,
+    memberSource: [request.brief, brandSourceText(request), isReviseRequest(request) ? request.comment : '', profile?.name ?? '', profile?.industry ?? ''].join('\n'),
+    versionText: made.versions.map((v) => [v.headline, v.sub, v.body, v.cta, ...v.selling_points].join('\n')).join('\n'),
+  };
+  let reply = made.reply;
+  let problems = replyProblems(reply, input);
+  const logged = (attempt: number): PosterLogFields => ({ node: 'reply', job_id: ctx.job_id, provider: ctx.provider, attempt });
+  if (problems.length === 0) return reply;
+  const start = ctx.now();
+  logLine(ctx.sink, 'node_start', logged(0));
+  try {
+    ctx.step('improving');
+    const repaired = parseReplyRepair(await timed(ctx, { node: 'reply', job_id: ctx.job_id, provider: ctx.provider, attempt: 1 }, model, (m) => m({ system: REPLY_REPAIR_SYSTEM, prompt: buildReplyRepairPrompt(reply, problems, words, locale), thinking: 'low' })));
+    if (repaired !== undefined) {
+      reply = repaired;
+      problems = replyProblems(reply, input);
+    }
+  } catch {
+    // The repair is optional: the writer's reply goes on to the removal step.
+  }
+  const shipped = problems.length === 0 ? reply : trimReply(reply, input);
+  logLine(ctx.sink, 'node_end', { ...logged(0), mismatches: problems.length, ms: ctx.now() - start });
+  return shipped;
+}
 
 // The guide's lines of one result, in the guide's language: the reply lines,
 // the situational notes and the "you can adjust" lines with their titles.

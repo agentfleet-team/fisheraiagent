@@ -16,6 +16,7 @@ import { BLIND_SPOTS, BLIND_SPOTS_VERSION } from './guide/blindspots.js';
 import { POSITION_GUIDE_LINES, POSITION_VERSION } from './guide/position.js';
 import { PROCEDURES_VERSION, PROCEDURE_GUIDE_LINES } from './guide/procedures.js';
 import { FRAME_LIBRARY, FRAMES_VERSION } from './guide/frames.js';
+import { REPLY_GUIDE_LINES, REPLY_STYLE_VERSION } from './guide/replystyle.js';
 import {
   LEARNED_WANTS,
   LEARNED_WANTS_NOTE,
@@ -25,7 +26,7 @@ import {
   LIFE_FORCE_8,
 } from './guide/lf8.js';
 
-export const COPY_PROMPT_VERSION = 'copy-guide-v1f';
+export const COPY_PROMPT_VERSION = 'copy-guide-v1g';
 
 // The data modules under ./guide carry their own version ids. The prompt
 // version above moves with every edit to this block or to any of them; the
@@ -40,6 +41,7 @@ export const GUIDE_DATA_VERSIONS: Readonly<Record<string, string>> = {
   latin: LATIN_VERSION,
   position: POSITION_VERSION,
   procedures: PROCEDURES_VERSION,
+  reply: REPLY_STYLE_VERSION,
 };
 
 export { FRAME_IDS, FRAME_OF, type FrameId } from './guide/expert.js';
@@ -88,6 +90,7 @@ export const COPY_GUIDE_LINES: readonly string[] = [
   ...purposeLines,
   ...POSITION_GUIDE_LINES,
   ...PROCEDURE_GUIDE_LINES,
+  ...REPLY_GUIDE_LINES,
   `Frame library (internal). The purpose sets the main frame above. Take an angle from another frame when the audience or the circumstance in the BRIEF calls for it, and give each of the three versions a different approach. A frame never licenses a fact:`,
   ...frameLines,
   `Appeal: lead each version with one of the Life Force 8 drivers (${LF8_DEFINITION.toLowerCase().replace(/\.$/, '')}). They are internal appeal tags — never name or number them to the member:`,

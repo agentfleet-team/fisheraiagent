@@ -60,8 +60,13 @@ export interface FrozenBrief {
   proof: { items: string[]; given: boolean };
 }
 
+// A writer reply longer than this is not a conversational reply; it is cut at the schema.
+const MAX_REPLY_CHARS = 1200;
+
 export interface CheckPass {
   ok: true;
+  // The writer's conversational reply, unchecked; the job settles it (jobs.ts).
+  reply?: string;
   versions: CopyVersion[];
   assumptions: Assumptions;
   questions: Question[];
@@ -190,6 +195,8 @@ const modelDraftSchema = z
     // asked, never invented. They reach the member as plain questions.
     open_questions: z.array(openQuestionSchema).max(MAX_QUESTIONS).optional(),
     versions: z.array(versionInputSchema).length(3),
+    // The conversational reply (CP-25). Optional here: a missing reply never fails the copy.
+    reply: z.string().trim().min(1).max(MAX_REPLY_CHARS).optional(),
   });
 
 // The revision patch: a {"changes": {...}} object. Fields it does not name
@@ -219,6 +226,7 @@ const modelReviseSchema = z
       })
       .optional(),
     questions: z.array(questionSchema).max(MAX_QUESTIONS).optional(),
+    reply: z.string().trim().min(1).max(MAX_REPLY_CHARS).optional(),
   });
 
 export type ModelDraft = z.infer<typeof modelDraftSchema>;
@@ -685,6 +693,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     questions: withMenuOptions(questions, purpose, memberLanguage(sources.brief)),
     strategies,
     brief: parsed.brief,
+    ...(parsed.reply === undefined ? {} : { reply: parsed.reply }),
     unsupported,
     unsupportedClaims,
     rows: ranRows(purpose, sources.scores !== undefined),
@@ -900,6 +909,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
     assumptions,
     questions: withMenuOptions(questions, purpose, memberLanguage(sources.brief)),
     strategies: [{ frame: FRAME_OF[purpose], life_forces: patch.life_forces ?? [], ...(patch.learned_want === undefined ? {} : { learned_want: patch.learned_want }) }],
+    ...(patch.reply === undefined ? {} : { reply: patch.reply }),
     unsupported,
     unsupportedClaims: named.length === 0 ? {} : { 0: named },
     rows: ranRows(purpose, sources.score !== undefined),

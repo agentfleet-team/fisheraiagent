@@ -331,6 +331,8 @@ export interface CopyResult {
   // The note facts the frozen brief held; a revision echoes them so the notes
   // are recomputed against the new assumptions.
   note_facts?: NoteFacts;
+  // The strategist's conversational reply (port map 2.36): reflect, one insight, what changed, one next step. Absent when the writer gave none or none passed the pre-check.
+  reply?: string;
   prompt_version: string;
 }
 
