@@ -5,7 +5,7 @@ import { scoreVersions, type ScoreInput, type VersionScore } from './score.js';
 import { BLOCK_ORDER, FIELD_ORDER, NOTES_TITLE, SUGGESTIONS_TITLE, assumptionsHead, assumptionsLine, noteBlocks, normalizeQuestions, packFor, scopeLine } from './guide/checks.js';
 import { localizeLines } from './localize.js';
 import { isCjkBrief } from './guide/expert.js';
-import { REPLY_REPAIR_SYSTEM, buildReplyRepairPrompt, fallbackReply, parseReplyRepair, replyProblems, trimReply, type ReplyCheckInput } from './guide/replycheck.js';
+import { REPLY_REPAIR_SYSTEM, buildReplyRepairPrompt, fallbackReply, finalReplyGate, joinReplyParts, parseReplyRepair, replyPartsProblems, replyProblems, trimReply, type RawReply, type ReplyCheckInput, type ReplyProblem } from './guide/replycheck.js';
 import { memberWords, replyLocale } from './guide/replystyle.js';
 import { positionProof, positionWord } from './guide/position.js';
 import { applyAnswers, applyReplacements, parseComment, type ParsedComment } from './comment.js';
@@ -302,7 +302,7 @@ type Made = {
   strategies: InternalStrategy[];
   brief?: FrozenBrief | undefined;
   // The writer's conversational reply, before the pre-check (settleReply).
-  reply?: string | undefined;
+  reply?: RawReply | undefined;
   literal?: true;
   // The comment only answered the pending questions and the draft node wrote
   // a new round of three versions (#210): the result presents like a fresh
@@ -621,11 +621,13 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
 
 const COPY_FIELDS: readonly (keyof CopyDraft)[] = ['headline', 'sub', 'body', 'selling_points', 'cta'];
 
-// The conversational reply (CP-25): the writer's text is checked in code before
-// delivery. A failing reply gets one targeted, time-bounded repair call; what
-// still fails is removed sentence by sentence, and a reply that survives none
-// of that is replaced by the guide's own reply. A reply never blocks the copy:
-// the job is already done, and any fault here leaves the result as it is.
+// The conversational reply (CP-25): the writer returns four typed parts
+// (reflect, insight, action, next) which code checks individually and joins in
+// order. A failing reply gets one targeted, time-bounded repair call; what
+// still fails is removed sentence by sentence, or replaced by the guide's own
+// reply. Every exit (model reply, repair, trim, fallback, literal revision)
+// runs through one final gate (`finalReplyGate`). A reply never blocks the
+// copy: the job is already done, and any fault here leaves the result as it is.
 async function settleReply(made: Made, request: CopyJobRequest, model: CopyModel, ctx: NodeLogContext): Promise<string | undefined> {
   const locale = replyLocale(request.brief);
   const words = memberWords(request.brief, request.brand_profile);
@@ -638,27 +640,45 @@ async function settleReply(made: Made, request: CopyJobRequest, model: CopyModel
     versionText: made.versions.map((v) => [v.headline, v.sub, v.body, v.cta, ...v.selling_points].join('\n')).join('\n'),
   };
   // A literal revision made no model call: the member's own words went in
-  // byte-exact, and the guide acknowledges that in its own voice.
-  if (made.literal === true) return fallbackReply(input, true);
+  // byte-exact, and the guide acknowledges that in its own voice through the
+  // same final gate every exit uses.
+  if (made.literal === true) {
+    const ack = fallbackReply(input, true);
+    return ack === undefined ? undefined : finalReplyGate(ack, input);
+  }
   if (made.reply === undefined) return undefined;
-  let reply = made.reply;
-  let problems = replyProblems(reply, input);
+
+  const evaluate = (raw: RawReply): { text: string; problems: ReplyProblem[] } => {
+    if (typeof raw === 'string') return { text: raw, problems: replyProblems(raw, input) };
+    const text = joinReplyParts({ reflect: raw.reflect ?? '', insight: raw.insight ?? '', action: raw.action ?? '', next: raw.next ?? '' }, locale);
+    return { text, problems: replyPartsProblems(raw, input) };
+  };
+
+  let current = evaluate(made.reply);
   const logged = (attempt: number): PosterLogFields => ({ node: 'reply', job_id: ctx.job_id, provider: ctx.provider, attempt });
-  if (problems.length === 0) return reply;
+  if (current.problems.length === 0) return finalReplyGate(current.text, input);
+
   const start = ctx.now();
   logLine(ctx.sink, 'node_start', logged(0));
   try {
     ctx.step('improving');
-    const repaired = parseReplyRepair(await timed(ctx, { node: 'reply', job_id: ctx.job_id, provider: ctx.provider, attempt: 1 }, model, (m) => m({ system: REPLY_REPAIR_SYSTEM, prompt: buildReplyRepairPrompt(reply, problems, words, locale), thinking: 'low' }), ctx.writerLimitsMs.reply, 0));
-    if (repaired !== undefined) {
-      reply = repaired;
-      problems = replyProblems(reply, input);
-    }
+    const repaired = parseReplyRepair(
+      await timed(
+        ctx,
+        { node: 'reply', job_id: ctx.job_id, provider: ctx.provider, attempt: 1 },
+        model,
+        (m) => m({ system: REPLY_REPAIR_SYSTEM, prompt: buildReplyRepairPrompt(current.text, current.problems, words, locale), thinking: 'low' }),
+        ctx.writerLimitsMs.reply,
+        0,
+      ),
+    );
+    if (repaired !== undefined) current = evaluate(repaired);
   } catch {
     // The repair is optional: the writer's reply goes on to the removal step.
   }
-  const shipped = problems.length === 0 ? reply : (trimReply(reply, input) ?? fallbackReply(input));
-  logLine(ctx.sink, 'node_end', { ...logged(0), mismatches: problems.length, ms: ctx.now() - start });
+  const candidate = current.problems.length === 0 ? current.text : (trimReply(current.text, input) ?? fallbackReply(input));
+  const shipped = candidate === undefined ? undefined : finalReplyGate(candidate, input);
+  logLine(ctx.sink, 'node_end', { ...logged(0), mismatches: current.problems.length, ms: ctx.now() - start });
   return shipped;
 }
 

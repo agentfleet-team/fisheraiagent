@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import type { BrandProfile } from '../src/poster/contract.js';
 import { COPY_GUIDE_BLOCK } from '../src/poster/copyprompt.js';
 import { expertSection } from '../src/poster/guide/expert.js';
-import { REPLY_REPAIR_SYSTEM, buildReplyRepairPrompt, fallbackReply, parseReplyRepair, replyProblems, trimReply, type ReplyCheckInput, type ReplyProblemId } from '../src/poster/guide/replycheck.js';
+import { REPLY_REPAIR_SYSTEM, buildReplyRepairPrompt, fallbackReply, finalReplyGate, joinReplyParts, parseReplyRepair, replyPartsProblems, replyProblems, trimReply, type ReplyCheckInput, type ReplyParts, type ReplyProblemId } from '../src/poster/guide/replycheck.js';
 import { REPLY_BANDS, REPLY_GUIDE_LINES, TONE_DEFAULTS, memberWords, replyLocale, replyPromptLines, toneFor } from '../src/poster/guide/replystyle.js';
 import { CopyJobStore } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
@@ -209,9 +209,56 @@ test('pre-check: a reply still below the band has no safe form left after remova
 
 test('fallback: the guide reply passes the same pre-check in every locale, for a missing reply and for a literal revision', () => {
   for (const input of [inputEn(), inputZh(), inputZh({ locale: 'zh-CN' }), inputEn({ words: [] })]) {
-    assert.deepEqual(replyProblems(fallbackReply(input), input), []);
-    assert.deepEqual(replyProblems(fallbackReply(input, true), input), []);
+    const fb = fallbackReply(input);
+    const lit = fallbackReply(input, true);
+    assert.ok(fb !== undefined && lit !== undefined);
+    assert.deepEqual(replyProblems(fb, input), []);
+    assert.deepEqual(replyProblems(lit, input), []);
+    assert.equal(finalReplyGate(fb, input), fb);
+    assert.equal(finalReplyGate(lit, input), lit);
   }
+});
+
+test('shape by construction: typed four-part reply checks each field and joins in order', () => {
+  const parts: ReplyParts = {
+    reflect: 'You asked for the winter tin of Tidewater Tea, and the smoked black tea tin is clearly the hero of your story.',
+    insight: 'Cold-morning commuters are buying a calm moment before the day starts because your reusable tin makes that ritual last.',
+    action: 'I led the headline with that calm first sip and kept the 12 tea bags in the sub headline.',
+    next: 'Do you want the cosy angle to stay, or should I try a sharper one about refilling the tin?',
+  };
+  assert.deepEqual(replyPartsProblems(parts, inputEn()), []);
+  assert.equal(joinReplyParts(parts, 'en'), [parts.reflect, parts.insight, parts.action, parts.next].join(' '));
+  // Missing field is caught.
+  assert.ok(replyPartsProblems({ reflect: parts.reflect, insight: parts.insight, action: parts.action }, inputEn()).some((p) => p.id === 'shape'));
+  // Two-sentence insight is caught.
+  assert.ok(replyPartsProblems({ ...parts, insight: `${parts.insight} Second sentence here.` }, inputEn()).some((p) => p.id === 'shape'));
+  // Reflect without a member word is caught.
+  assert.ok(replyPartsProblems({ ...parts, reflect: 'Thanks for sending your notes over for this poster.' }, inputEn()).some((p) => p.id === 'reflect'));
+  // Action with a framework name is caught.
+  assert.ok(replyPartsProblems({ ...parts, action: 'I applied SWOT to rewrite the headline.' }, inputEn()).some((p) => p.id === 'framework'));
+  // Next without a question or options is caught.
+  assert.ok(replyPartsProblems({ ...parts, next: 'The copy is ready below.' }, inputEn()).some((p) => p.id === 'shape'));
+});
+
+test('pre-check: reversed order is caught as shape; framework ownership is whole-word only', () => {
+  const input: ReplyCheckInput = {
+    locale: 'en',
+    words: ['Copper Fern'],
+    profile: undefined,
+    memberSource: 'Copper Fern poster.',
+    versionText: '',
+  };
+  const lead = 'You asked for Copper Fern, with a poster that could feel familiar to the people who already stop by in the morning.';
+  const insight = 'The regulars have a reason to pause because the first cup is a quiet moment before work and the rest of the day can wait.';
+  const action = 'I changed the headline to open with the quiet first cup and placed the brand underneath in a smaller line.';
+  const step = 'Would you like me to try a shorter headline?';
+  const ordered = [lead, insight, action, step].join(' ');
+  const reversed = [lead, action, insight, step].join(' ');
+  assert.deepEqual(ids(ordered, input), []);
+  assert.deepEqual(ids(reversed, input), ['shape']);
+  assert.deepEqual(ids(`${ordered} We chose SWOT and STP.`, { ...input, memberSource: 'Copper Fern poster. SWOT.' }), ['framework']);
+  assert.deepEqual(ids(`${ordered} We chose SWOT and STP.`, { ...input, memberSource: 'Copper Fern poster. SWOT. STPencils.' }), ['framework']);
+  assert.ok(ids(`${ordered} We chose AIDA.`, { ...input, memberSource: 'Copper Fern poster. AIDAnce.' }).includes('code'));
 });
 
 // --- removal after the repair -----------------------------------------------
@@ -240,10 +287,14 @@ test('repair call: one targeted prompt with the reply as data; the answer is one
   const problems = replyProblems(`${REPLY_EN} As an AI I cannot taste the tea.`, inputEn());
   const prompt = buildReplyRepairPrompt('REPLY-SEED', problems, ['Tidewater Tea'], 'en');
   assert.ok(prompt.includes('<reply>\nREPLY-SEED\n</reply>') && prompt.includes('60 to 120 words') && prompt.includes('AI or a model'));
-  assert.ok(REPLY_REPAIR_SYSTEM.includes('{"reply": string}'));
+  assert.ok(REPLY_REPAIR_SYSTEM.includes('{"reply": {"reflect": string, "insight": string, "action": string, "next": string}}'));
+  assert.deepEqual(
+    parseReplyRepair('{"reply": {"reflect": " A ", "insight": " B ", "action": " C ", "next": " D? "}}'),
+    { reflect: 'A', insight: 'B', action: 'C', next: 'D?' },
+  );
   assert.equal(parseReplyRepair('{"reply": " Hello there "}'), 'Hello there');
   assert.equal(parseReplyRepair('```json\n{"reply":"Hi"}\n```'), 'Hi');
-  for (const bad of ['{"reply": 3}', '{"reply": "x", "extra": 1}', '{"text": "x"}', 'not json', '{"reply": ""}', `{"reply": "${'a'.repeat(1201)}"}`]) assert.equal(parseReplyRepair(bad), undefined, bad);
+  for (const bad of ['{"reply": 3}', '{"reply": "x", "extra": 1}', '{"text": "x"}', 'not json', '{"reply": ""}', '{"reply": {"reflect": "A"}}', `{"reply": "${'a'.repeat(1201)}"}`]) assert.equal(parseReplyRepair(bad), undefined, bad);
 });
 
 // --- the job -----------------------------------------------------------------
@@ -433,4 +484,75 @@ test('job: a revision carries the reply of its own; a literal replacement makes 
   assert.equal(version?.sub, prev.sub);
   assert.equal(version?.body, prev.body);
   assert.equal(version?.cta, prev.cta);
+});
+
+test('job: structured four-part reply joins in order; reversed seed gets one repair on both draft and revision paths', async () => {
+  const parts: ReplyParts = {
+    reflect: 'You asked for Tidewater Tea, with a poster that could feel familiar to the people who already stop by in the morning.',
+    insight: 'The regulars have a reason to pause because the first cup is a quiet moment before work and the rest of the day can wait.',
+    action: 'I changed the headline to open with the quiet first cup and placed the brand underneath in a smaller line.',
+    next: 'Would you like me to try a shorter headline?',
+  };
+  const structured = await run([withReply(parts)]);
+  assert.equal(structured.view?.status, 'done');
+  assert.equal(structured.repairs.length, 0);
+  assert.equal(structured.view?.result?.reply, joinReplyParts(parts, 'en'));
+
+  const reversed = [parts.reflect, parts.action, parts.insight, parts.next].join(' ');
+  const draftRev = await run([withReply(reversed), JSON.stringify({ reply: reversed })]);
+  assert.equal(draftRev.view?.status, 'done');
+  assert.equal(draftRev.repairs.length, 1);
+  assert.notEqual(draftRev.view?.result?.reply, reversed);
+  if (draftRev.view?.result?.reply !== undefined) assert.deepEqual(replyProblems(draftRev.view.result.reply, inputEn()), []);
+
+  const prev = { headline: GOLDEN.model_output.versions[0].headline, sub: GOLDEN.model_output.versions[0].sub, body: GOLDEN.model_output.versions[0].body, selling_points: [], cta: GOLDEN.model_output.versions[0].cta };
+  const calls: FakeCall[] = [];
+  const store = new CopyJobStore({
+    logSink: () => undefined,
+    modelFactory: (provider, apiKey) => createCopyModel({ provider, apiKey, model: MODEL, fetchImpl: fakeProviderFetch({ provider: 'gemini', apiKey: KEY, texts: [JSON.stringify({ changes: { sub: 'A friendlier line for the tin' }, reply: reversed }), JSON.stringify({ reply: parts })], calls }, MODEL) }),
+  });
+  const out = store.submit('m', { provider: 'gemini', brief: GOLDEN.brief, brand_text: GOLDEN.brand_text, brand_profile: PROFILE_EN, previous: prev, comment: 'make the sub friendlier' }, KEY);
+  if (out.kind !== 'accepted') throw new Error('not accepted');
+  let view = store.get('m', out.jobId);
+  for (let i = 0; i < 400 && view && view.status !== 'done' && view.status !== 'failed'; i += 1) {
+    await new Promise((r) => setTimeout(r, 5));
+    view = store.get('m', out.jobId);
+  }
+  for (let i = 0; i < 200 && view?.status === 'done' && view.result?.reply === undefined; i += 1) {
+    await new Promise((r) => setTimeout(r, 5));
+    view = store.get('m', out.jobId);
+  }
+  assert.equal(calls.filter((c) => c.body.includes('<reply>')).length, 1);
+  assert.equal(view?.result?.reply, joinReplyParts(parts, 'en'));
+});
+
+test('job: long brand name still produces an in-band literal acknowledgment and model fallback with zero model calls on literal', async () => {
+  const prev = { headline: GOLDEN.model_output.versions[0].headline, sub: GOLDEN.model_output.versions[0].sub, body: GOLDEN.model_output.versions[0].body, selling_points: [], cta: GOLDEN.model_output.versions[0].cta };
+  const brief = '為海風小築撰寫週末住宿文案，主打家庭聚會與山景。';
+  for (const name of [
+    '海風小築森林溪畔慢旅屋山城日光草地庭園晨間早餐手作陶藝星空露台親子友善生態體驗館'.repeat(2),
+    '海風小築森林溪畔慢旅屋山城日光草地庭園晨間早餐手作陶藝星空露台親子友善生態體驗館'.repeat(3),
+  ]) {
+    let calls = 0;
+    const store = new CopyJobStore({
+      logSink: () => undefined,
+      modelFactory: () => async () => {
+        calls += 1;
+        throw new Error('Unexpected model call');
+      },
+    });
+    const out = store.submit('m', { provider: 'gemini', brief, brand_text: GOLDEN.brand_text, purpose: GOLDEN.purpose, brand_profile: { name }, previous: prev, comment: 'headline: 山景家庭週末' }, KEY);
+    if (out.kind !== 'accepted') throw new Error('not accepted');
+    let view = store.get('m', out.jobId);
+    for (let i = 0; i < 200 && view && view.status !== 'done' && view.status !== 'failed'; i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+      view = store.get('m', out.jobId);
+    }
+    assert.equal(view?.status, 'done');
+    assert.equal(view?.result?.versions[0]?.headline, '山景家庭週末');
+    assert.equal(calls, 0);
+    const ack = view?.result?.reply;
+    assert.ok(ack !== undefined && ack.includes(name));
+    assert.deepEqual(replyProblems(ack, { locale: 'zh-TW', words: [name], profile: { name }, memberSource: [brief, name, 'headline: 山景家庭週末'].join('\n'), versionText: '' }), []);
+  }
 });

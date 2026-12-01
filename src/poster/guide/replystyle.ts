@@ -118,9 +118,9 @@ if (!TONE.includes('Member state:')) throw new Error('guides/expert: section 2.3
 
 // The static rules every writer call reads (part of the shared guide block).
 export const REPLY_GUIDE_LINES: readonly string[] = [
-  'Conversational reply (internal rules; the member reads only the reply text, which is the "reply" key of your JSON):',
+  'Conversational reply (internal rules; the member reads only the joined reply text, returned as the "reply" object with four keys: "reflect", "insight", "action", "next"):',
   lineStarting('Persona:'),
-  'The reply holds these four parts in this order, as short flowing paragraphs without labels or numbers:',
+  'Put the four parts into their four keys in this order, as plain natural sentences without labels or numbers:',
   ...ORDER,
   lineStarting('Questions:'),
   lineStarting('Uncertainty:'),
@@ -143,8 +143,8 @@ export function replyPromptLines(ctx: ReplyContext): string[] {
   const cjk = ctx.locale !== 'en';
   const band = cjk ? REPLY_BANDS.cjk : REPLY_BANDS.en;
   return [
-    `The "reply" key is required. Voice sliders for this member (${ctx.locale}): ${SLIDER_NAMES.map((n, i) => `${n} = ${ctx.sliders[i]}`).join('; ')}.${ctx.locale === 'zh-CN' ? ' Use the polite 您 and simplified characters.' : ctx.locale === 'zh-TW' ? ' Use Taiwan vocabulary and traditional characters.' : ''}`,
-    `The reply is ${band.min} to ${band.max} ${cjk ? 'Chinese characters' : 'words'}, at most three short paragraphs.`,
-    ...(ctx.words.length === 0 ? [] : [`Member words you can reuse in the first sentences (product, customer, competitor): ${ctx.words.join(', ')}. Reuse at least one of them as written.`]),
+    `The "reply" object ({"reflect", "insight", "action", "next"}) is required. Voice sliders for this member (${ctx.locale}): ${SLIDER_NAMES.map((n, i) => `${n} = ${ctx.sliders[i]}`).join('; ')}.${ctx.locale === 'zh-CN' ? ' Use the polite 您 and simplified characters.' : ctx.locale === 'zh-TW' ? ' Use Taiwan vocabulary and traditional characters.' : ''}`,
+    `The joined reply is ${band.min} to ${band.max} ${cjk ? 'Chinese characters' : 'words'}: "reflect" reuses a member word, "insight" is exactly one sentence with its reason, "action" states what changed in plain words, and "next" holds one question or two options.`,
+    ...(ctx.words.length === 0 ? [] : [`Member words you can reuse in "reflect" (product, customer, competitor): ${ctx.words.join(', ')}. Reuse at least one of them as written.`]),
   ];
 }

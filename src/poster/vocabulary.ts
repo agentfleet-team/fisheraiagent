@@ -125,6 +125,17 @@ export const LABEL_SOURCE = `(?<![A-Za-z0-9])(?:${LABEL_WORDS.join('|')})\\s*[:�
 
 const termSource = (t: string): string => `${before(t)}${escape(t)}${after(t)}`;
 
+// Whole-word ownership check matching detection boundaries: an ASCII edge must
+// not be adjacent to another ASCII letter or digit, so 'STPencils' never owns
+// 'STP' and an owned 'SWOT' excuses only 'SWOT'.
+export function sourceOwnsTerm(memberSource: string, term: string): boolean {
+  const t = term.normalize('NFKC').trim();
+  if (t === '') return false;
+  const lead = edgeIsAscii(t.at(0)) ? '(?<![A-Za-z0-9])' : '';
+  const tail = edgeIsAscii(t.at(-1)) ? '(?![A-Za-z0-9])' : '';
+  return new RegExp(`${lead}${escape(t)}${tail}`, 'iu').test(memberSource.normalize('NFKC'));
+}
+
 // A frame's plain-word codes (`codes` on a library row: the audience
 // temperature levels) are refused only written as a code — a bracketed tag
 // like "（warm）" hung on a value. The plain word ("a warm cup") is ordinary
