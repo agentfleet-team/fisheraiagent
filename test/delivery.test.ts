@@ -818,3 +818,40 @@ test('D13: a .md tenant gets a Markdown file in Drive and a .md attachment in Di
     await svc.close();
   }
 });
+
+test('D17: a known thread type without parent_id fails closed even when its own id is listed', async () => {
+  setTenantEnv();
+  const baseTenant = {
+    discord_guild_id: GUILD,
+    discord_delivery: { token_env: DELIVER_TOKEN_ENV },
+  };
+  const message = { content: 'thread copy' };
+  try {
+    for (const threadType of [10, 11, 12]) {
+      const discord = new FakeDiscord();
+      discord.channels.set(THREAD, { id: THREAD, guild_id: GUILD, type: threadType });
+      const tenant = { ...baseTenant, discord_channel_ids: [CHAN, THREAD] };
+      const refused = await deliverToTenant(tenant, THREAD, message, {
+        discord: (token) => createDiscordApi({ token, fetchImpl: discord.fetchImpl }),
+      });
+      assert.deepEqual(
+        refused,
+        { status: 'failed', code: 'delivery_refused' },
+        `thread type ${threadType} without parent_id must be refused`,
+      );
+      assert.equal(discord.posts.length, 0, `thread type ${threadType} must not be posted to`);
+    }
+
+    const discord = new FakeDiscord();
+    discord.channels.set(THREAD, { id: THREAD, guild_id: GUILD, parent_id: CHAN, type: 11 });
+    const tenant = { ...baseTenant, discord_channel_ids: [CHAN] };
+    const sent = await deliverToTenant(tenant, THREAD, message, {
+      discord: (token) => createDiscordApi({ token, fetchImpl: discord.fetchImpl }),
+    });
+    assert.deepEqual(sent, { status: 'sent', message_id: 'discord-msg-1' });
+    assert.equal(discord.posts.length, 1);
+    assert.equal(discord.posts[0].channelId, THREAD);
+  } finally {
+    clearTenantEnv();
+  }
+});

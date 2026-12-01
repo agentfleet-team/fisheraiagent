@@ -157,18 +157,18 @@ function tenantDeliveryToken(tenant: DiscordDeliveryTenant): string {
 
 const THREAD_TYPES = new Set([10, 11, 12]);
 
-// A thread carries a parent_id and is allowed only when that parent is
-// listed; its own id never counts. A channel inside a category also carries
-// a parent_id, but Discord reports it with a non-thread type and its own id
+// A thread is allowed only when its parent_id is present and listed; its own
+// id never counts, so a known thread type (10, 11, 12) without parent_id fails
+// closed. A channel inside a category carries a non-thread type and its own id
 // is checked. A channel with a parent and no type is treated as a thread.
 function targetAllowed(tenant: DiscordDeliveryTenant, targetId: string, channel: DiscordChannel | undefined): boolean {
   if (channel === undefined) return false;
   const channels = tenant.discord_channel_ids ?? [];
   const isThread =
-    channel.parent_id !== undefined &&
-    (channel.type === undefined || THREAD_TYPES.has(channel.type));
+    (channel.type !== undefined && THREAD_TYPES.has(channel.type)) ||
+    (channel.type === undefined && channel.parent_id !== undefined);
   const inChannels = isThread
-    ? channels.includes(channel.parent_id ?? '')
+    ? channel.parent_id !== undefined && channels.includes(channel.parent_id)
     : channels.includes(targetId);
   const inGuild =
     tenant.discord_guild_id === undefined || channel.guild_id === tenant.discord_guild_id;
