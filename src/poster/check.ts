@@ -73,9 +73,12 @@ export interface CheckPass {
   questions: Question[];
   strategies: InternalStrategy[];
   brief?: FrozenBrief;
-  // Versions the claims judge found unsupported, by index. They are withheld
-  // when the repair call does not fix them (guide: delivery rule).
+  // Versions withheld by the claims judge, a rival rule or a deterministic fact
+  // check, by index.
   unsupported: number[];
+  // The subset the claims judge found. Only these carry forward when a later
+  // score is unreadable; deterministic checks judge the new output themselves.
+  claimJudgeUnsupported: number[];
   // Per withheld index, the claim values its verdict named and the version
   // carries ("$249", "may 24"). The carry-forward block compares the repair
   // against them when the repair's own score is unreadable; an index not
@@ -626,6 +629,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   const drafts = parsed.versions.map((v) => ({ ...v, selling_points: v.selling_points.map(sellingPointText) }));
   const quality: string[][] = drafts.map(() => []);
   const facts: string[] = [];
+  const versionFacts: string[][] = drafts.map(() => []);
   const rivals: string[][] = drafts.map(() => []);
   parsed.versions.forEach((v, i) => {
     const d = drafts[i];
@@ -635,7 +639,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     if (on('shape')) for (const x of driverProblems(v)) problems.push(`version ${i + 1}: ${x}`);
     if (on('quote')) for (const x of fabProblems(v.selling_points, sources.brief, sources.brandText)) problems.push(`version ${i + 1}: ${x}`);
     if (on('note') && d.note !== undefined && !(FIELD_RULES.notePattern.test(norm(d.note)) && isFragmentOf(d.note, own))) {
-      facts.push(`version ${i + 1}: the note is not a booking path, map link, URL or phone number the sources hold`);
+      versionFacts[i]?.push('the note is not a booking path, map link, URL or phone number the sources hold');
     }
     const q = quality[i];
     if (on('fields')) q?.push(...fieldRuleProblems(d, purpose, sources.brief));
@@ -645,16 +649,32 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     rivals[i] = rivalProblems([...rivalFields(d), ['angle', v.angle], ['feeling', v.feeling]], sources.position);
   });
   const briefText = [parsed.brief.proposition.value, parsed.brief.offer.value, parsed.brief.period.value].join('\n');
-  const memberText = [briefText, ...drafts.map((d) => `${draftText(d)}\n${d.note ?? ''}\n${d.angle}\n${d.feeling ?? ''}`)].join('\n');
-  if (on('facts')) facts.push(...factProblems(memberText, own, 'neither the brief nor the brand text'));
+  if (on('facts')) {
+    facts.push(...factProblems(briefText, own, 'neither the brief nor the brand text'));
+    drafts.forEach((d, i) => {
+      const text = `${draftText(d)}\n${d.note ?? ''}\n${d.angle}\n${d.feeling ?? ''}`;
+      versionFacts[i]?.push(...factProblems(text, own, 'neither the brief nor the brand text'));
+    });
+  }
   const pack = on('pack') ? sources.pack : undefined;
   // A rank claim needs a proof item: the brief's proof list or the position's own.
   const proof = [...parsed.brief.proof.items, ...(sources.position?.proof ?? [])];
+  const versionClaims = drafts.map((d, i) => {
+    const text = `${draftText(d)}\n${d.note ?? ''}\n${d.angle}\n${d.feeling ?? ''}`;
+    const c = claimProblems(pack, text, own);
+    return {
+      hints: c.hints,
+      facts: [...c.unsupported, ...rankProblems(text, proof, sources.scores?.[i])],
+    };
+  });
+  versionClaims.forEach((c, i) => versionFacts[i]?.push(...c.facts));
+  const versionFactProblems = versionFacts.flatMap((problemsOf, i) => problemsOf.map((problem) => `version ${i + 1}: ${problem}`));
   // S1: the find-and-buy line is required in at least one version; S2: every version reuses one or two signature items.
-  // Both are counted over the versions that ship: P8 and the claims judge withhold first.
+  // Both are counted over the versions that ship: the withholding rules apply first.
   const judgedUnsupported = (sources.scores ?? []).flatMap((s, i) => (s.unsupported ? [i] : []));
   const rivalVersions = rivals.flatMap((r, i) => (r.length > 0 ? [i] : []));
-  const withheld = new Set([...judgedUnsupported, ...rivalVersions]);
+  const factVersions = versionFacts.flatMap((problemsOf, i) => (problemsOf.length > 0 ? [i] : []));
+  const withheld = new Set([...judgedUnsupported, ...rivalVersions, ...factVersions]);
   const shipping = drafts.filter((_, i) => !withheld.has(i));
   const noFindBuy = shipping.length > 0 && shipping.every((d) => findBuyMissing(`${draftText(d)}\n${d.note ?? ''}`, sources.position));
   const required: string[] = [
@@ -665,17 +685,15 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
         : [],
     ),
   ];
-  const codeHints: string[][] = drafts.map((d, i) => {
-    const text = `${draftText(d)}\n${d.note ?? ''}\n${d.angle}\n${d.feeling ?? ''}`;
-    const c = claimProblems(pack, text, own);
-    facts.push(...c.unsupported.map((u) => `version ${i + 1}: ${u}`), ...rankProblems(text, proof, sources.scores?.[i]).map((p) => `version ${i + 1}: ${p}`));
-    return [...c.hints, ...procedureHints(`${draftText(d)}\n${d.note ?? ''}`, sources.position, noFindBuy, languageOf(sources.brief))];
-  });
+  const codeHints: string[][] = drafts.map((d, i) => [
+    ...(versionClaims[i]?.hints ?? []),
+    ...procedureHints(`${draftText(d)}\n${d.note ?? ''}`, sources.position, noFindBuy, languageOf(sources.brief)),
+  ]);
   const advice24 = adviceHints(sources, languageOf(sources.brief));
   // A vocabulary or shape problem is a bad output, not a dishonest draft —
   // 'unreadable' names it; the problems still list any fact issue beside it.
-  if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
-  if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
+  if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts, ...versionFactProblems] };
+  if (facts.length > 0) return { ok: false, kind: 'invented', problems: [...facts, ...versionFactProblems] };
   const versions: CopyVersion[] = drafts.map(
     ({ life_forces: _life, considered: _considered, headline_leads: _leads, learned_want: _learned, hook: _hook, formula: _formula, ...v }, i) => {
       const hints = versionHints(sources.scores?.[i], quality[i] ?? [], [...(codeHints[i] ?? []), ...(propositionAdvice.length > 0 ? [PROPOSITION_HINT] : []), ...advice24], languageOf(sources.brief));
@@ -689,8 +707,8 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     formula: v.formula,
     ...(v.learned_want === undefined ? {} : { learned_want: v.learned_want }),
   }));
-  // P8: a version that names a rival the member listed is withheld like an unsupported claim.
-  const unsupported = [...new Set([...judgedUnsupported, ...rivalVersions])].sort((a, b) => a - b);
+  // P8 and deterministic fact findings withhold only the version they name.
+  const unsupported = [...new Set([...judgedUnsupported, ...rivalVersions, ...factVersions])].sort((a, b) => a - b);
   const unsupportedClaims: Record<number, string[]> = {};
   for (const i of judgedUnsupported) {
     const s = sources.scores?.[i];
@@ -708,6 +726,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     brief: parsed.brief,
     ...(parsed.reply === undefined ? {} : { reply: parsed.reply }),
     unsupported,
+    claimJudgeUnsupported: judgedUnsupported,
     unsupportedClaims,
     rows: ranRows(purpose, sources.scores !== undefined),
   };
@@ -716,6 +735,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   const claims = [
     ...judgedUnsupported.map((i) => `version ${i + 1}: ${sources.scores?.[i]?.claimsReason ?? 'a claim the sources do not hold'}`),
     ...rivals.flatMap((r, i) => r.map((p) => `version ${i + 1}: ${p}`)),
+    ...versionFactProblems,
   ];
   const advisory = [...advice, ...quality.flatMap((q, i) => q.map((p) => `version ${i + 1}: ${p}`)), ...s20];
   if (claims.length > 0) return { ok: false, kind: 'unsupported', problems: [...claims, ...required, ...advisory], candidate: pass };
@@ -924,6 +944,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
     strategies: [{ frame: FRAME_OF[purpose], life_forces: patch.life_forces ?? [], ...(patch.learned_want === undefined ? {} : { learned_want: patch.learned_want }) }],
     ...(patch.reply === undefined ? {} : { reply: patch.reply }),
     unsupported,
+    claimJudgeUnsupported: sources.score?.unsupported === true ? [0] : [],
     unsupportedClaims: named.length === 0 ? {} : { 0: named },
     rows: ranRows(purpose, sources.score !== undefined),
   };

@@ -734,14 +734,16 @@ test('job: every version unsupported after the repair fails the job as an invent
   assert.equal(r.view?.error?.code, 'invented_fact');
 });
 
-test('job: a pack term the member did not write is refused for a tenant that selected the pack; the same term the member wrote passes', async () => {
+test('job: a pack term the member did not write withholds its version for a tenant that selected the pack; the same term the member wrote passes', async () => {
   const claimed = (i: number, v: Record<string, unknown>): Record<string, unknown> => (i === 0 ? { ...v, headline: '限量冬季茶罐上市' } : v);
   const refused = await run([cjkDraft(claimed), cjkDraft(claimed)], { profile: TW_FOOD });
-  assert.equal(refused.view?.status, 'failed');
-  assert.equal(refused.view?.error?.code, 'invented_fact');
+  assert.equal(refused.view?.status, 'done');
+  assert.equal(refused.view?.result?.versions.length, 2);
+  assert.ok(!JSON.stringify(refused.view?.result).includes('限量冬季茶罐上市'));
   assert.match(refused.calls[1]?.body ?? '', /限量.{1,4} is a claim the sources do not hold \(公平法 §21\)/);
   const repaired = await run([cjkDraft(claimed), cjkDraft()], { profile: TW_FOOD });
   assert.equal(repaired.view?.status, 'done');
+  assert.equal(repaired.view?.result?.versions.length, 3);
   const written = await run([cjkDraft(claimed)], { brief: `${CJK_BRIEF}，限量發售`, profile: TW_FOOD });
   assert.equal(written.view?.status, 'done', 'the member wrote the term and the row allows it');
   assert.equal(written.view?.result?.versions[0]?.hints, undefined);
@@ -752,7 +754,8 @@ test('job: identical drafts get the pack check and the law note only when the br
   const withPack = await run([cjkDraft(claimed), cjkDraft(claimed)], { profile: TW_FOOD });
   const without = await run([cjkDraft(claimed)]);
   const otherPlace = await run([cjkDraft(claimed)], { profile: { jurisdiction: 'JP', industry: 'food' } });
-  assert.equal(withPack.view?.status, 'failed', 'the selected pack refuses the unsupported term');
+  assert.equal(withPack.view?.status, 'done', 'the selected pack withholds the unsupported term');
+  assert.equal(withPack.view?.result?.versions.length, 2);
   assert.equal(without.view?.status, 'done', 'no profile, no pack check');
   assert.equal(otherPlace.view?.status, 'done', 'a profile that selects no pack gets no pack check');
   // The law note is the pack row of the notes table: only the selected tenant is shown it.

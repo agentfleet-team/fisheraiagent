@@ -113,8 +113,10 @@ test('contrast: a copy field that names a rival is a plain problem; a contrast t
   assert.equal(!named.ok && named.kind, 'unsupported', 'a named rival withholds the version');
   assert.deepEqual(!named.ok && named.kind === 'unsupported' ? named.candidate.unsupported : [], [0]);
   assert.match(!named.ok ? named.problems.join('\n') : '', /the sub names "supermarket tea bags", which the member listed as a rival/);
-  // A capitalised rival name is also an invented fact, so it never ships.
-  assert.equal((checkDraft(draftWith({ sub: 'Smoked tea, unlike Corner Mart' }), { ...SOURCES, position: POSITION }) as { kind?: string }).kind, 'invented');
+  // A capitalised rival name is both a rival contrast and an invented fact, so its version never ships.
+  const capitalised = checkDraft(draftWith({ sub: 'Smoked tea, unlike Corner Mart' }), { ...SOURCES, position: POSITION });
+  assert.equal(!capitalised.ok && capitalised.kind, 'unsupported');
+  assert.deepEqual(!capitalised.ok && capitalised.kind === 'unsupported' ? capitalised.candidate.unsupported : [], [0]);
   const clean = checkDraft(draftWith({ sub: 'Smoked tea with orange peel, in a tin you can refill' }), { ...SOURCES, position: POSITION });
   assert.ok(clean.ok || clean.kind === 'advisory' || clean.kind === 'required');
   assert.doesNotMatch(!clean.ok ? clean.problems.join('\n') : '', /rival/);

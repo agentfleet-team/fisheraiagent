@@ -84,6 +84,35 @@ test('V6: the fallback passes the version schema for any brief the request schem
   assert.equal(versionSchema.safeParse({ ...unchanged, headline: 'h'.repeat(121) }).success, false);
 });
 
+test('V6: a deterministic invented fact in one draft version withholds that version and ships the clean versions', async () => {
+  const draft = JSON.parse(JSON.stringify(GOLDEN.model_output)) as typeof GOLDEN.model_output;
+  draft.versions[0].body += ' Save 91% today.';
+  const reply = JSON.stringify(draft);
+  const r = await run({}, { texts: [reply, reply] });
+  assert.equal(r.view?.status, 'done', JSON.stringify(r.view?.error));
+  assert.equal(r.calls.length, 2, 'one call and one repair');
+  assert.ok(r.calls[1]?.body.includes('the number 91 '), 'the repair names the invented fact');
+  assert.deepEqual(r.view?.result?.versions.map((v) => v.headline), GOLDEN.model_output.versions.slice(1).map((v: { headline: string }) => v.headline));
+  assert.ok(!JSON.stringify(r.view).includes('91%'));
+
+  const allBad = JSON.parse(JSON.stringify(GOLDEN.model_output)) as typeof GOLDEN.model_output;
+  for (const version of allBad.versions) version.body += ' Save 91% today.';
+  const allReply = JSON.stringify(allBad);
+  const all = await run({}, { texts: [allReply, allReply] });
+  assert.equal(all.view?.status, 'failed');
+  assert.equal(all.view?.error?.code, 'invented_fact');
+  assert.equal(all.view?.result, undefined);
+});
+
+test('V6: a repaired deterministic fact is not carried forward when the scorer is unreadable', async () => {
+  const firstDraft = JSON.parse(JSON.stringify(GOLDEN.model_output)) as typeof GOLDEN.model_output;
+  firstDraft.versions[0].angle = 'a Kyoto evening';
+  const repaired = JSON.parse(JSON.stringify(GOLDEN.model_output)) as typeof GOLDEN.model_output;
+  const r = await run({}, { texts: [JSON.stringify(firstDraft), JSON.stringify(repaired)], scoreText: (call: number) => (call === 0 ? undefined : 'not json') });
+  assert.equal(r.view?.status, 'done', JSON.stringify(r.view?.error));
+  assert.equal(r.view?.result?.versions.length, 3, 'the repair removed the only deterministic fact');
+});
+
 test('V6 ruling: every version withheld after the repair ends with the plain message; one withheld, the others ship', async () => {
   const all = await run({}, { score: (count: number) => Array.from({ length: count }, () => passingScore({ unsupported: true })) });
   assert.equal(all.view?.status, 'failed');

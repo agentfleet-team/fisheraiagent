@@ -395,7 +395,7 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     if (unchecked && standing !== undefined && (checked.ok || (checked.kind === 'advisory'))) {
       const pass: CheckPass = checked.ok ? checked : checked.candidate;
       const copyOf = (v: CopyVersion): string => JSON.stringify([v.headline, v.sub, v.body, v.cta]);
-      const withheld = standing.candidate.unsupported.flatMap((j) => { const v = standing?.candidate.versions[j]; return v === undefined ? [] : [{ j, v }]; });
+      const withheld = standing.candidate.claimJudgeUnsupported.flatMap((j) => { const v = standing?.candidate.versions[j]; return v === undefined ? [] : [{ j, v }]; });
       const carried = pass.versions.flatMap((v, i) =>
         withheld.some((w) => {
           if (copyOf(w.v) === copyOf(v)) return true;
