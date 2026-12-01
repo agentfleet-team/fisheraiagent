@@ -706,30 +706,40 @@ test('revise job: bad bodies are invalid_request; the pair previous+comment is r
   }
 });
 
-test('revise job: an invented change is repaired once, then fails with invented_fact', async () => {
+test('revise job: an invented change is repaired once, then the previous version ships unchanged with a plain hint', async () => {
   const h = await startService(['alice@example.com']);
   try {
     const cookie = await sessionFor(h, 'alice@example.com');
     const invented = JSON.stringify({ changes: { headline: 'Award-winning mugs, 50% off' } });
     h.texts.gemini = [invented, invented];
     const job = await poll(h, cookie, (await post(h, cookie, { body: reviseBody() })).body.job_id);
-    assert.equal(job.status, 'failed');
-    assert.equal(job.error.code, 'invented_fact');
-    assert.equal(job.result, undefined);
+    assert.equal(job.status, 'done');
+    assert.equal(job.error, undefined);
     assert.equal(h.calls.length, 2);
-    assertNoLeak(JSON.stringify(job), ['Award-winning mugs, 50% off'], 'failed revise job view');
+    assert.equal(job.result.versions.length, 1);
+    const shipped = job.result.versions[0];
+    assert.equal(JSON.stringify({ headline: shipped.headline, sub: shipped.sub, body: shipped.body, cta: shipped.cta }), JSON.stringify({ headline: PREV_DRAFT.headline, sub: PREV_DRAFT.sub, body: PREV_DRAFT.body, cta: PREV_DRAFT.cta }));
+    assert.equal(shipped.hints.length, 1);
+    assertNoLeak(JSON.stringify(job), ['Award-winning mugs, 50% off'], 'revise job view');
+    assert.throws(() => assertNoLeak(JSON.stringify({ x: 'Award-winning mugs, 50% off' }), ['Award-winning mugs, 50% off'], 'seeded'), 'the leak check can fail');
   } finally {
     await h.close();
   }
 });
 
-test('revise job: an unreadable patch twice is bad_model_output', async () => {
+test('revise job: an unreadable patch twice ships the previous version unchanged with a plain hint', async () => {
   const h = await startService(['alice@example.com']);
   try {
     const cookie = await sessionFor(h, 'alice@example.com');
     h.texts.xai = ['the whole draft again'];
     const job = await poll(h, cookie, (await post(h, cookie, { provider: 'xai', body: reviseBody({ provider: 'xai' }) })).body.job_id);
-    assert.equal(job.error.code, 'bad_model_output');
+    assert.equal(job.status, 'done');
+    assert.equal(job.error, undefined);
+    assert.equal(job.result.versions.length, 1);
+    assert.equal(job.result.versions[0].headline, PREV_DRAFT.headline);
+    assert.equal(job.result.versions[0].body, PREV_DRAFT.body);
+    assert.equal(job.result.versions[0].hints.length, 1);
+    assert.equal(job.result.scope_line, undefined, 'nothing changed, so no changed-only line');
   } finally {
     await h.close();
   }
@@ -762,7 +772,7 @@ test('revise job: node logs show validate, revise and check with their ends', as
   }
 });
 
-test('copy job: a draft with invented facts is repaired once, then fails with invented_fact', async () => {
+test('copy job: a draft whose facts stay invented after one repair ends with the plain invented_fact message', async () => {
   const h = await startService(['alice@example.com']);
   try {
     const cookie = await sessionFor(h, 'alice@example.com');
@@ -787,13 +797,21 @@ test('copy job: a draft with invented facts is repaired once, then fails with in
   }
 });
 
-test('copy job: unreadable output twice is bad_model_output', async () => {
+test('copy job: unreadable output twice ships the fixed fallback built from the brief, never a failed job', async () => {
   const h = await startService(['alice@example.com']);
   try {
     const cookie = await sessionFor(h, 'alice@example.com');
     h.texts.xai = ['I cannot do that.'];
-    const failed = await poll(h, cookie, (await post(h, cookie, { provider: 'xai' })).body.job_id);
-    assert.equal(failed.error.code, 'bad_model_output');
+    const done = await poll(h, cookie, (await post(h, cookie, { provider: 'xai' })).body.job_id);
+    assert.equal(done.status, 'done');
+    assert.equal(done.error, undefined);
+    assert.equal(done.result.versions.length, 1);
+    const v = done.result.versions[0];
+    assert.ok(BRIEF.startsWith(v.headline.replace(/\.$/, '')), 'the headline is the first sentence of the member brief');
+    assert.equal(v.cta, 'Learn more');
+    assert.equal(v.hints.length, 1);
+    assert.equal(h.calls.length, 2, 'one call and one repair, no more');
+    assertNoLeak(JSON.stringify(done), ['I cannot do that.'], 'fallback result');
   } finally {
     await h.close();
   }
@@ -1002,11 +1020,10 @@ test('node logs: a check failure logs the repair attempt and check fail with its
 
     h.texts.xai = ['garbage', 'garbage'];
     const unreadable = await poll(h, cookie, (await post(h, cookie, { provider: 'xai' })).body.job_id);
-    assert.equal(unreadable.error.code, 'bad_model_output');
-    const last = jobNodeEvents(h, unreadable.job_id).at(-1);
-    assert.equal(last?.node, 'check');
-    assert.equal(last?.event, 'node_fail');
-    assert.equal(last?.code, 'bad_model_output');
+    assert.equal(unreadable.status, 'done');
+    const last = jobNodeEvents(h, unreadable.job_id).filter((e) => e.node === 'check').at(-1);
+    assert.equal(last?.event, 'node_end');
+    assert.equal(last?.trigger, 'unreadable');
     assertNoLeak(JSON.stringify(nodeEvents(h)), ['Kyoto', 'mossback.example', ...Object.values(KEYS)], 'node logs');
   } finally {
     await h.close();

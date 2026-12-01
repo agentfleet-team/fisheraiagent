@@ -431,10 +431,11 @@ test('S20 job: a hint, not a gate: a misread headline ships the candidate after 
   assert.ok(r.lines.some((l) => l.includes('"mismatches":1')), r.lines.join('\n'));
 });
 
-test('S20 job: an unreadable judge reply fails the job closed, it never falls back to the writer claim', async () => {
+test('S20 job: an unreadable judge reply means not judged: the job ships the candidate without the S20 hint, never on the writer claim', async () => {
+  const lines: string[] = [];
   const store = new CopyJobStore({
-    logSink: () => undefined,
-    modelFactory: () => async (req) => (req.system === JUDGE_SYSTEM_PROMPT ? 'not json' : req.system === SCORE_SYSTEM_PROMPT ? JSON.stringify({ scores: [0, 1, 2].map(() => passingScore()) }) : draftWith({})),
+    logSink: (l) => lines.push(l),
+    modelFactory: () => async (req) => (req.system === JUDGE_SYSTEM_PROMPT ? 'not json' : req.system === SCORE_SYSTEM_PROMPT ? JSON.stringify({ scores: [0, 1, 2].map(() => passingScore()) }) : draftWith(COMFORT_ROMANCE)),
   });
   const out = store.submit('m', { brief: GOLDEN.brief, brand_text: GOLDEN.brand_text, provider: 'gemini', purpose: GOLDEN.purpose }, KEY);
   assert.equal(out.kind, 'accepted');
@@ -444,8 +445,17 @@ test('S20 job: an unreadable judge reply fails the job closed, it never falls ba
     await new Promise((r) => setTimeout(r, 5));
     view = store.get('m', out.jobId);
   }
-  assert.equal(view?.status, 'failed');
-  assert.equal(view?.error?.code, 'bad_model_output');
+  assert.equal(view?.status, 'done', JSON.stringify(view?.error));
+  assert.equal(view?.result?.versions.length, 3);
+  assert.ok(!lines.some((l) => l.includes('"event":"job_failed"')));
+  assert.ok(!lines.some((l) => l.includes('"mismatches":1')), 'no S20 mismatch without a judgment');
+  assert.ok((view?.result?.versions ?? []).every((v) => v.hints === undefined), 'no S20 hint without a judgment');
+});
+
+test('S20 job: control, the same lying writer with a readable judge gets the S20 hint (the unreadable case above would fail if it fell back to the writer claim)', async () => {
+  const r = await runJob([draftWith(COMFORT_ROMANCE)], () => HONEST);
+  assert.equal(r.view?.status, 'done');
+  assert.ok(r.lines.some((l) => l.includes('"mismatches":1')), 'a readable judge reports the mismatch');
 });
 
 // --- leak list from the guide data ---------------------------------------------

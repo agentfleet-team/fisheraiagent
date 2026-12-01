@@ -99,18 +99,19 @@ test('claims check: the rank words are found by code; ordinary words are not ran
   }
 });
 
-test('draft: an unproven rank claim is an invented fact for the repair; a proof item in the position or in the brief lets it stand', () => {
+test('draft: an unproven rank claim withholds its version for the repair; a proof item in the position or in the brief lets it stand', () => {
   const ranked = { headline: 'The first tea shop on the street' };
   const refused = checkDraft(draftWith(ranked), SOURCES);
   assert.equal(refused.ok, false);
-  assert.equal(!refused.ok && refused.kind, 'invented');
+  assert.equal(!refused.ok && refused.kind, 'unsupported');
+  assert.deepEqual(!refused.ok && refused.kind === 'unsupported' ? refused.candidate.unsupported : [], [0]);
   assert.match(!refused.ok ? refused.problems.join('\n') : '', /rank claim and no proof item holds it; state the category/);
   const judged = { scores: [asVersionScore(), asVersionScore(), asVersionScore()] };
   const withPositionProof = checkDraft(draftWith(ranked), { ...SOURCES, ...judged, brandText: `${GOLDEN.brand_text}\n${POSITION.proof[0]}`, position: POSITION });
   assert.ok(shippable(withPositionProof), JSON.stringify(withPositionProof));
   // A proof item and no verdict from the claims judge: the claim is refused.
   const unjudged = checkDraft(draftWith(ranked), { ...SOURCES, brandText: `${GOLDEN.brand_text}\n${POSITION.proof[0]}`, position: POSITION });
-  assert.equal(!unjudged.ok && unjudged.kind, 'invented');
+  assert.equal(!unjudged.ok && unjudged.kind, 'unsupported');
   // The brief's proof list backs the claim the same way.
   const briefProof = { brief: { ...GOLDEN.model_output.brief, proof: { items: ['voted the first tea shop on the street'], given: true } } };
   const own = `${GOLDEN.brand_text}\nvoted the first tea shop on the street`;
