@@ -75,6 +75,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: git fetch origin "${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}"
+      - run: npx playwright-core install --with-deps chromium
       - run: node --import tsx --test test/locks-guard.test.ts
       - run: node scripts/check-locks.mjs --git-ref "origin/${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}"
 
