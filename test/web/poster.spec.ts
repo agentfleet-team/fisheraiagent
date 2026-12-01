@@ -198,6 +198,7 @@ test('hints, notes and the adjust block show as plain text and stay out of the d
       json.result.field_order = ['headline', 'sub', 'body', 'note', 'cta', 'feeling', 'selling_points'];
       json.result.versions[0].note = 'NOTE-LINE https://example.com/visit';
       json.result.assumptions_line = 'ASSUMPTIONS-LINE from the service';
+      json.result.reply = 'REPLY-LINE <b>as text</b>';
     }
     await route.fulfill({ response: res, json });
   });
@@ -232,6 +233,8 @@ test('hints, notes and the adjust block show as plain text and stay out of the d
   assert.equal(await first.locator('.v-note').textContent(), 'NOTE-LINE https://example.com/visit');
   // The reply-rule lines the service wrote are the lines shown.
   assert.equal(await page.textContent('#assumptions'), 'ASSUMPTIONS-LINE from the service');
+  assert.equal(await page.textContent('#strategist-reply'), 'REPLY-LINE <b>as text</b>');
+  assert.equal(await page.locator('#strategist-reply b').count(), 0);
   assert.equal(await page.isHidden('#scope-line'), true);
   // Approve: the final copy holds the five copy fields only.
   await first.locator('.v-approve').click();

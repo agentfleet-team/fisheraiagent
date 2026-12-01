@@ -2,6 +2,7 @@ import { COPY_GUIDE_BLOCK } from './copyprompt.js';
 import { MAX_FAB } from './guide/expert.js';
 import { MAX_QUESTIONS } from './guide/checks.js';
 import { positionPromptLines, positionSourceLines } from './guide/position.js';
+import { memberWords, replyLocale, replyPromptLines, toneFor } from './guide/replystyle.js';
 import { OPEN_FIELDS } from './contract.js';
 import type { Assumptions, BrandProfile, CopyRequest, ReviseRequest } from './contract.js';
 
@@ -22,6 +23,7 @@ export const SYSTEM_PROMPT = [
   '"brief" ({"proposition": {"value": string, "given": boolean}, "offer": {"value": string, "given": boolean}, "period": {"value": string, "given": boolean}, "proof": {"items": array of strings, "given": boolean}}),',
   '"questions" (array of {"field": "purpose"|"audience"|"platform", "text": string, "options": optional array of short strings}; empty when every field is given; an audience question always carries 3 to 4 options proposed for this product),',
   `"open_questions" (optional array of {"field": ${OPEN_FIELDS.map((f) => `"${f}"`).join('|')}, "text": string}; the action, offer details, price, period or proof the sources lack; with "questions" at most ${MAX_QUESTIONS}),`,
+  '"reply" ({"reflect": string, "insight": string, "action": string, "next": string}): the conversational reply to the member in four parts, written by the rules of the conversational reply above; it never holds the copy itself,',
   `"versions" (array of exactly 3 objects): each "headline" (string), "sub" (string), "body" (string), "selling_points" (array of 0 to ${MAX_FAB} objects {"feature": string, "benefit": string, "source": "REQUEST"|"BRAND", "quote": string}), "cta" (string), "angle" (string), "feeling" (string), "hook" (one of the hook menu; the three differ), "formula" (one of the variant formulas; the three differ), "life_forces" (array of 1 or 2 driver numbers), "considered" (array of the 3 driver numbers you weighed; every number in "life_forces" comes from it), "headline_leads" (the driver number the headline leads with; it equals the first number in "life_forces"), and optional "note" (only a booking path, map link, URL or phone number that the BRIEF or the BRAND TEXT holds, copied exactly; leave it out when the sources hold none).`,
 ].join('\n');
 
@@ -60,6 +62,12 @@ export function brandAssetLines(profile: BrandProfile | undefined): string[] {
 
 type PromptRequest = Pick<CopyRequest, 'brief' | 'brand_text' | 'purpose' | 'brand_profile'>;
 
+// The per-request half of the reply rules: the locale tone and the member's own words.
+function replyLines(request: Pick<CopyRequest, 'brief' | 'brand_profile'>): string[] {
+  const locale = replyLocale(request.brief);
+  return replyPromptLines({ locale, sliders: toneFor(locale, request.brand_profile?.industry), words: memberWords(request.brief, request.brand_profile) });
+}
+
 export function buildDraftPrompt(request: PromptRequest): string {
   const audience = audienceLines(request.brand_profile);
   return [
@@ -70,6 +78,7 @@ export function buildDraftPrompt(request: PromptRequest): string {
     request.purpose === undefined
       ? 'The member did not state a purpose. Infer it from the BRIEF and mark it given=false.'
       : `The member states the purpose: ${request.purpose}.`,
+    ...replyLines(request),
     'Write the three versions as the JSON object.',
   ].join('\n');
 }
@@ -100,6 +109,7 @@ export const SYSTEM_PROMPT_REVISE = [
   COPY_GUIDE_BLOCK,
   'Reply with one JSON object and nothing else, with the key "changes" and these optional keys:',
   `"changes" (object, required): the fields the comment names, each with its complete new text. Valid fields: "headline" (string), "sub" (string), "body" (string), "selling_points" (array of 0 to ${MAX_FAB} objects {"feature", "benefit", "source", "quote"}), "cta" (string). Name at least one.`,
+  '"reply" ({"reflect": string, "insight": string, "action": string, "next": string}, required): the conversational reply to the member about this change in four parts, written by the rules of the conversational reply above.',
   '"angle" (string): a new plain-language label, only when the approach changed.',
   '"feeling" (string): a new plain phrase, only when it changed.',
   '"life_forces" (array of 1 or 2 driver numbers): the drivers the revision leans on. With it, send "considered" (the 3 driver numbers weighed; "life_forces" comes from them) and "headline_leads" (the first number in "life_forces").',
@@ -144,6 +154,7 @@ export function buildRevisePrompt(request: ReviseRequest, assumptions: Assumptio
     '<comment>',
     request.comment,
     '</comment>',
+    ...replyLines(request),
     'Write the revision as the {"changes": {...}} object.',
   ].join('\n');
 }

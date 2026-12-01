@@ -11,7 +11,7 @@ export type PosterLogEvent =
   | 'node_end'
   | 'node_fail';
 
-export type PosterNode = 'validate' | 'draft' | 'revise' | 'check' | 'judge' | 'score' | 'localize' | 'picture' | 'compose';
+export type PosterNode = 'validate' | 'draft' | 'revise' | 'check' | 'judge' | 'score' | 'localize' | 'reply' | 'picture' | 'compose';
 
 export interface PosterLogFields {
   job_id?: string;
@@ -60,7 +60,7 @@ export function logLine(sink: PosterLogSink, event: PosterLogEvent, fields: Post
   if (fields.code !== undefined && /^[a-z_]{1,40}$/.test(fields.code)) safe.code = fields.code;
   if (fields.reason !== undefined && /^(not_json|wrong_shape|wrong_count)$/.test(fields.reason)) safe.reason = fields.reason;
   if (fields.port !== undefined) safe.port = fields.port;
-  if (fields.node !== undefined && /^(validate|draft|revise|check|judge|score|localize|picture|compose)$/.test(fields.node)) safe.node = fields.node;
+  if (fields.node !== undefined && /^(validate|draft|revise|check|judge|score|localize|reply|picture|compose)$/.test(fields.node)) safe.node = fields.node;
   if (fields.attempt !== undefined && Number.isInteger(fields.attempt) && fields.attempt >= 0) safe.attempt = fields.attempt;
   if (fields.retry !== undefined && Number.isInteger(fields.retry) && fields.retry >= 1 && fields.retry <= 9) safe.retry = fields.retry;
   if (fields.purpose !== undefined && /^(conversion|social|brand)$/.test(fields.purpose)) safe.purpose = fields.purpose;

@@ -25,7 +25,8 @@ import type { VersionScore } from './score.js';
 import { ASSETS_UNUSED_KEY, FIND_BUY_MISSING_KEY, memberHint } from './guide/memberhints.js';
 import { rankClaimsIn, rejectedWordsIn } from './guide/position.js';
 import { findBuyMissing, positionAdviceKeys, rivalNamedIn, versionProcedureKeys } from './guide/procedures.js';
-import { hardLabelPattern, internalTermPattern, methodLabelProblem, optionLabelProblem } from './vocabulary.js';
+import { hardLabelPattern, internalTermPattern, methodLabelProblem, optionLabelProblem, sourceOwnsTerm } from './vocabulary.js';
+import type { RawReply } from './guide/replycheck.js';
 
 // The check node: parse the model output into the agreed JSON object, then
 // look for facts the brief and the brand text do not hold. The fact check is
@@ -60,8 +61,13 @@ export interface FrozenBrief {
   proof: { items: string[]; given: boolean };
 }
 
+// A writer reply longer than this is not a conversational reply; it is cut at the schema.
+const MAX_REPLY_CHARS = 1200;
+
 export interface CheckPass {
   ok: true;
+  // The writer's conversational reply, unchecked; the job settles it (jobs.ts).
+  reply?: RawReply;
   versions: CopyVersion[];
   assumptions: Assumptions;
   questions: Question[];
@@ -179,6 +185,19 @@ const purposeInputSchema = z
 const openQuestionSchema = z
   .strictObject({ field: z.enum(OPEN_FIELDS), text: z.string().trim().min(1).max(240) });
 
+const replyPartInputSchema = z.string().trim().max(400);
+const replyObjectInputSchema = z
+  .strictObject({
+    reflect: replyPartInputSchema.optional(),
+    insight: replyPartInputSchema.optional(),
+    action: replyPartInputSchema.optional(),
+    next: replyPartInputSchema.optional(),
+  })
+  .refine((r) => r.reflect !== undefined || r.insight !== undefined || r.action !== undefined || r.next !== undefined, {
+    error: 'reply object must hold at least one part',
+  });
+const replyInputSchema = z.union([replyObjectInputSchema, z.string().trim().min(1).max(MAX_REPLY_CHARS)]).optional().catch(undefined);
+
 const modelDraftSchema = z
   .strictObject({
     purpose: purposeInputSchema,
@@ -190,6 +209,8 @@ const modelDraftSchema = z
     // asked, never invented. They reach the member as plain questions.
     open_questions: z.array(openQuestionSchema).max(MAX_QUESTIONS).optional(),
     versions: z.array(versionInputSchema).length(3),
+    // The conversational reply (CP-25). Optional here: a missing reply never fails the copy.
+    reply: replyInputSchema,
   });
 
 // The revision patch: a {"changes": {...}} object. Fields it does not name
@@ -219,6 +240,7 @@ const modelReviseSchema = z
       })
       .optional(),
     questions: z.array(questionSchema).max(MAX_QUESTIONS).optional(),
+    reply: replyInputSchema,
   });
 
 export type ModelDraft = z.infer<typeof modelDraftSchema>;
@@ -267,12 +289,11 @@ export function memberTextProblem(text: string): string | undefined {
 export function copyTextProblem(text: string, memberSource: string): string | undefined {
   const hard = hardLabelPattern().exec(norm(text));
   if (hard !== null) return `"${hard[0]}" is internal vocabulary — use plain words`;
-  const own = norm(memberSource).toLowerCase();
   for (const m of norm(text).matchAll(internalTermPattern('giu'))) {
-    if (!own.includes(m[0].toLowerCase())) return `"${m[0]}" is internal vocabulary — use plain words`;
+    if (!sourceOwnsTerm(memberSource, m[0])) return `"${m[0]}" is internal vocabulary — use plain words`;
   }
   const label = methodLabelProblem(text);
-  return label !== undefined && !own.includes(norm(text).trim().toLowerCase()) ? label : undefined;
+  return label !== undefined && !sourceOwnsTerm(memberSource, norm(text).trim()) ? label : undefined;
 }
 
 // The same check on each generated member-visible field by itself: a field
@@ -685,6 +706,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     questions: withMenuOptions(questions, purpose, memberLanguage(sources.brief)),
     strategies,
     brief: parsed.brief,
+    ...(parsed.reply === undefined ? {} : { reply: parsed.reply }),
     unsupported,
     unsupportedClaims,
     rows: ranRows(purpose, sources.scores !== undefined),
@@ -900,6 +922,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
     assumptions,
     questions: withMenuOptions(questions, purpose, memberLanguage(sources.brief)),
     strategies: [{ frame: FRAME_OF[purpose], life_forces: patch.life_forces ?? [], ...(patch.learned_want === undefined ? {} : { learned_want: patch.learned_want }) }],
+    ...(patch.reply === undefined ? {} : { reply: patch.reply }),
     unsupported,
     unsupportedClaims: named.length === 0 ? {} : { 0: named },
     rows: ranRows(purpose, sources.score !== undefined),

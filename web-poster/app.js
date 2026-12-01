@@ -599,7 +599,7 @@
   let fieldOrder = DEFAULT_FIELD_ORDER;
   // The reply-rule lines the service wrote: the assumptions line after a draft
   // or a revision, and the scope line after a revision.
-  let replyLines = { assumptions: '', scope: '' };
+  let replyLines = { assumptions: '', scope: '', reply: '' };
   let selected = -1;
   let approved = -1;
   let busy = false;
@@ -1833,7 +1833,7 @@
       noteFacts: nf && typeof nf.proof_supplied === 'boolean' && typeof nf.date_named === 'boolean' ? { proof_supplied: nf.proof_supplied, date_named: nf.date_named } : null,
       adjustTitle: r && typeof r.adjustTitle === 'string' ? r.adjustTitle : '',
       fieldOrder: order,
-      replyLines: { assumptions: typeof lines.assumptions === 'string' ? lines.assumptions : '', scope: typeof lines.scope === 'string' ? lines.scope : '' },
+      replyLines: { assumptions: typeof lines.assumptions === 'string' ? lines.assumptions : '', scope: typeof lines.scope === 'string' ? lines.scope : '', reply: typeof lines.reply === 'string' ? lines.reply : '' },
     };
   }
 
@@ -1857,7 +1857,7 @@
     noteFacts = null;
     adjustTitle = '';
     fieldOrder = DEFAULT_FIELD_ORDER;
-    replyLines = { assumptions: '', scope: '' };
+    replyLines = { assumptions: '', scope: '', reply: '' };
     selected = -1;
     approved = -1;
     briefInput.value = '';
@@ -2021,6 +2021,10 @@
   function renderAssumptions() {
     const line = $('assumptions');
     const scope = $('scope-line');
+    // The strategist's reply (a plain text node, never markup).
+    const reply = $('strategist-reply');
+    reply.textContent = replyLines.reply;
+    reply.hidden = replyLines.reply === '';
     scope.textContent = replyLines.scope;
     scope.hidden = replyLines.scope === '';
     // The service's assumptions line (the reply rules' wording) wins.
@@ -2108,7 +2112,7 @@
       versions.push({ draft, angle, feeling, hints, adjust: kept, note: keptNote, comment, from });
     }
     if (Array.isArray(result.field_order) && result.field_order.length > 0) fieldOrder = result.field_order;
-    replyLines = { assumptions: result.assumptions_line ?? '', scope: result.scope_line ?? '' };
+    replyLines = { assumptions: result.assumptions_line ?? '', scope: result.scope_line ?? '', reply: result.reply ?? '' };
     if (result.reminders) reminders = result.reminders;
     if (result.note_facts) noteFacts = result.note_facts;
     if (result.assumptions) assumptions = result.assumptions;
@@ -2135,6 +2139,29 @@
       if (body.status === 'done' || body.status === 'failed') return body;
       const step = { writing: 'stepWriting', checking: 'stepChecking', improving: 'stepImproving', translating: 'stepTranslating' }[body.step];
       showStatus(t(body.status === 'queued' ? 'queued' : (step ?? 'running')));
+    }
+  }
+
+  // The copy is done once its versions exist; the strategist's reply can
+  // settle onto the result a moment later (one bounded repair call). Poll the
+  // finished job briefly and patch a late reply into the rendered lines.
+  const REPLY_POLL_TIMES = 24;
+  async function pickUpReply(jobId) {
+    for (let i = 0; i < REPLY_POLL_TIMES; i += 1) {
+      await sleep(POLL_MS);
+      let body;
+      try {
+        const res = await fetch(`/v1/copy-jobs/${encodeURIComponent(jobId)}`);
+        body = await res.json().catch(() => ({}));
+      } catch {
+        return;
+      }
+      const reply = body?.result?.reply;
+      if (typeof reply !== 'string' || reply === '' || reply === replyLines.reply) return;
+      replyLines.reply = reply;
+      saveMeta();
+      renderAssumptions();
+      return;
     }
   }
 
@@ -2191,6 +2218,7 @@
         addVersions(job.result, null, null);
         setStage('copy');
         hideStatus();
+        void pickUpReply(job.job_id);
       } else {
         showStatus(codeMessage(job?.error?.code), { error: true });
       }
@@ -2242,6 +2270,7 @@
         commentInput.value = '';
         setStage('copy');
         hideStatus();
+        void pickUpReply(job.job_id);
       } else {
         showStatus(codeMessage(job?.error?.code), { error: true });
       }

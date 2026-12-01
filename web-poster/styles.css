@@ -94,6 +94,7 @@ h1 { font-size: clamp(1.8rem, 5vw, 2.6rem); margin: 0 0 8px; }
 #settings-drawer textarea, #settings-drawer input { width: 100%; }
 #settings-drawer h3 { margin: 24px 0 0; font-size: 1rem; }
 .hint { color: var(--ink-2); font-size: 0.9rem; }
+#strategist-reply { margin: 0 0 16px; color: var(--ink); line-height: 1.7; }
 .drawer-actions { display: flex; gap: 8px; margin-top: 20px; flex-wrap: wrap; }
 .asset-preview { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .asset-preview img { width: 72px; height: 72px; object-fit: contain; background: var(--navy); border: 1px solid var(--navy-line); border-radius: 6px; }
