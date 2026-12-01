@@ -369,11 +369,13 @@ function parsePoster(value: unknown): TenantPosterState | undefined {
   const brand_profile = field(value, 'brand_profile');
   if (
     provider !== 'gemini' ||
-    (brand_profile !== undefined && (typeof brand_profile !== 'object' || brand_profile === null || Array.isArray(brand_profile)))
+    typeof brand_profile !== 'object' ||
+    brand_profile === null ||
+    Array.isArray(brand_profile)
   ) {
     return { invalid: true };
   }
-  const poster: TenantPoster = { provider: 'gemini', brand_profile: brand_profile ?? {} };
+  const poster: TenantPoster = { provider: 'gemini', brand_profile };
   return poster;
 }
 

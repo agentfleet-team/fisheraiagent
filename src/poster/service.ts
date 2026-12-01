@@ -487,6 +487,10 @@ export function createPosterService(options: PosterServiceOptions): Server {
     }
     const jobMatchEarly = JOB_PATH.exec(path);
     if (token !== undefined && method === 'GET' && jobMatchEarly) {
+      if (anyKeyHeader(req)) {
+        sendError(res, 400, 'invalid_request');
+        return;
+      }
       const tenant = tryTenants().find((t) => callerAuthorized(t, token));
       if (tenant === undefined || tenantPoster(tenant) === undefined) {
         sendError(res, 403, 'tenant_forbidden');

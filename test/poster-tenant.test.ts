@@ -31,6 +31,7 @@ const CHAN = '2222222222222222222';
 const THREAD = '3333333333333333333';
 const OUTSIDE = '4444444444444444444';
 const MODELS: Record<Provider, string> = { gemini: 'gem-model', openai: 'oai-model', xai: 'xai-model' };
+const SHARED_KEY_NAME = 'GEMINI_API_KEY';
 const sha256 = (token: string): string => createHash('sha256').update(token).digest('hex');
 
 interface DiscordPost {
@@ -73,6 +74,9 @@ class FakeDiscord {
       const mentions = payload.allowed_mentions?.parse;
       if (!Array.isArray(mentions) || mentions.length !== 0) {
         return new Response('mentions must be disabled', { status: 400 });
+      }
+      if ([...(payload.content ?? '')].length > 2000) {
+        return new Response('content must be 2000 or fewer in length', { status: 400 });
       }
       const upload = form?.get('files[0]');
       if ((payload.content ?? '') === '' && !(upload instanceof File)) {
@@ -166,8 +170,9 @@ interface Harness {
   usedKeys: string[];
   texts: string[];
   env: { keyA: string; keyB: string; deliver: string; shared: string };
-  envReads: { keyB: number; shared: number };
+  envReads: string[];
   keyEnv: NodeJS.Dict<string>;
+  holdReplyRepair: () => { entered: () => boolean; release: () => void };
   failWriterStatuses?: (number | undefined)[];
   invited: Set<string>;
   oidc: FakeOidcProvider;
@@ -189,13 +194,12 @@ async function startHarness(posterB: unknown = { provider: 'gemini', brand_profi
     keyA: `POSTER_TEST_TENANT_A_GEMINI_${stamp}`,
     keyB: `POSTER_TEST_TENANT_B_GEMINI_${stamp}`,
     deliver: `POSTER_TEST_TENANT_A_DELIVER_${stamp}`,
-    shared: `POSTER_TEST_SHARED_GEMINI_${stamp}`,
+    shared: SHARED_KEY_NAME,
   };
   process.env[env.keyA] = KEY_A;
   process.env[env.keyB] = KEY_B;
   process.env[env.deliver] = DELIVER_TOKEN;
-  process.env[env.shared] = SHARED_KEY;
-  const envReads = { keyB: 0, shared: 0 };
+  const envReads: string[] = [];
   const keyEnv: NodeJS.Dict<string> = {
     [env.keyA]: KEY_A,
     [env.keyB]: KEY_B,
@@ -203,15 +207,14 @@ async function startHarness(posterB: unknown = { provider: 'gemini', brand_profi
   };
   const envLookup = new Proxy(keyEnv, {
     get(target, prop, receiver) {
-      if (prop === env.keyB) envReads.keyB += 1;
-      if (prop === env.shared) envReads.shared += 1;
+      if (typeof prop === 'string') envReads.push(prop);
       return Reflect.get(target, prop, receiver);
     },
   });
   const usedKeys: string[] = [];
   const invited = new Set(['alice@example.com']);
   const texts = [GOOD];
-  const harnessState: { failWriterStatuses?: (number | undefined)[] } = {};
+  const harnessState: { failWriterStatuses?: (number | undefined)[]; gate?: { entered: boolean; open: Promise<void> } } = {};
   const auth = createAuth({
     client: createOidcClient({
       clientId: oidc.clientId,
@@ -242,7 +245,15 @@ async function startHarness(posterB: unknown = { provider: 'gemini', brand_profi
         },
         MODELS[provider],
       );
-      return createCopyModel({ provider, apiKey, model: MODELS[provider], fetchImpl: fake });
+      const gated: typeof fetch = async (input, init) => {
+        const gate = harnessState.gate;
+        if (gate !== undefined && typeof init?.body === 'string' && init.body.includes('<reply>')) {
+          gate.entered = true;
+          await gate.open;
+        }
+        return fake(input, init);
+      };
+      return createCopyModel({ provider, apiKey, model: MODELS[provider], fetchImpl: gated });
     },
     imageModelFactory: (provider, apiKey) =>
       createImageModel({
@@ -265,6 +276,15 @@ async function startHarness(posterB: unknown = { provider: 'gemini', brand_profi
     env,
     envReads,
     keyEnv: envLookup,
+    holdReplyRepair: () => {
+      let release!: () => void;
+      const open = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const gate = { entered: false, open };
+      harnessState.gate = gate;
+      return { entered: () => gate.entered, release };
+    },
     invited,
     oidc,
     get failWriterStatuses() {
@@ -280,7 +300,7 @@ async function startHarness(posterB: unknown = { provider: 'gemini', brand_profi
       delete process.env[env.keyA];
       delete process.env[env.keyB];
       delete process.env[env.deliver];
-      delete process.env[env.shared];
+      assert.deepEqual(leakHits(logs, NEEDLES), [], 'a harness log line holds a seeded value');
     },
   };
 }
@@ -364,6 +384,21 @@ test('fake Discord rejects an empty message, a missing auth header, and mentions
   assert.equal(mentions.status, 400);
 });
 
+test('fake Discord enforces the 2000 code point message limit at its boundary', async () => {
+  const discord = new FakeDiscord();
+  discord.channels.set(CHAN, { id: CHAN, guild_id: GUILD, type: 0 });
+  const url = `https://discord.com/api/v10/channels/${CHAN}/messages`;
+  const send = async (content: string): Promise<number> => {
+    const form = new FormData();
+    form.set('payload_json', JSON.stringify({ content, allowed_mentions: { parse: [] } }));
+    return (await discord.fetchImpl(url, { method: 'POST', headers: { authorization: `Bot ${DELIVER_TOKEN}` }, body: form })).status;
+  };
+  assert.equal(await send('x'.repeat(2000)), 200);
+  assert.equal(await send('x'.repeat(2001)), 400);
+  assert.equal(await send('\u{1F600}'.repeat(2000)), 200);
+  assert.equal(await send('\u{1F600}'.repeat(2001)), 400);
+});
+
 test('log scan first proves it can fail: a seeded brief, brand and token are caught', () => {
   const seeded = JSON.stringify({ event: 'leaked', brief: BRIEF, brand: BRAND_A, token: TOKEN_A });
   assert.ok(leakHits([seeded], NEEDLES).length > 0);
@@ -379,9 +414,15 @@ test('1: good bearer + deliver_to posts working line then summary with copy.md',
     assert.equal(job.status, 'done');
     assert.equal(job.delivery.status, 'sent');
     assert.equal(h.discord.posts.length, 2);
+    assert.deepEqual(h.discord.posts.map((p) => p.channelId), [THREAD, THREAD]);
     assert.equal(h.discord.posts[0]?.payload.content, COPY_WORKING_LINE);
     assert.ok((h.discord.posts[0]?.at ?? 0) <= (h.discord.posts[1]?.at ?? 0));
-    assert.ok((h.discord.posts[1]?.payload.content ?? '').length <= 2000);
+    const versions: Array<{ headline: string; cta: string }> = job.result.versions;
+    assert.equal(versions.length, 3);
+    assert.equal(
+      h.discord.posts[1]?.payload.content,
+      versions.map((v, i) => `${i + 1}. ${v.headline} — ${v.cta}`).join('\n'),
+    );
     assert.equal(h.discord.posts[1]?.file?.name, 'copy.md');
     const md = h.discord.posts[1]?.file?.data ?? '';
     assert.ok(md.includes('A mug made slowly'));
@@ -406,49 +447,66 @@ test('2: unknown bearer is 403 tenant_forbidden, no job, no post', async () => {
   }
 });
 
-test('3: bearer plus any provider key header is 400 and makes no model call', async () => {
+test('3: bearer plus any provider key header is 400 on POST and GET and makes no model call', async () => {
   const h = await startHarness();
   try {
-    const submitted = await postBearer(h, { headers: { 'x-gemini-key': KEY_A } });
-    assert.equal(submitted.status, 400);
-    assert.equal(h.calls.length, 0);
-    assert.equal(h.discord.posts.length, 0);
+    const job = await pollBearer(h, (await postBearer(h)).body.job_id);
+    assert.equal(job.status, 'done');
+    const before = h.calls.length;
+    const posts = h.discord.posts.length;
+    const observed: number[][] = [];
+    for (const name of ['x-gemini-key', 'x-openai-key', 'x-xai-key']) {
+      const headers = { [name]: KEY_A };
+      const post = await postBearer(h, { headers });
+      const get = await fetch(`${h.base}/v1/copy-jobs/${job.job_id}`, {
+        headers: { authorization: `Bearer ${TOKEN_A}`, ...headers },
+      });
+      observed.push([post.status, get.status]);
+    }
+    assert.deepEqual(observed, [[400, 400], [400, 400], [400, 400]]);
+    assert.equal(h.calls.length, before);
+    assert.equal(h.discord.posts.length, posts);
   } finally {
     await h.close();
   }
 });
 
 test('4: a bad poster block disables only that tenant; others and cookie members keep working', async () => {
-  const h = await startHarness({ provider: 'openai', brand_profile: { story: BRAND_B } });
-  try {
-    parseTenantsJson(tenantDoc({ provider: 'openai', brand_profile: { story: BRAND_B } }, h.env), 'test');
-    const denied = await postBearer(h, { token: TOKEN_B, body: { brief: BRIEF, deliver_to: THREAD } });
-    assert.equal(denied.status, 403);
-    const ok = await postBearer(h);
-    assert.equal(ok.status, 202);
-    const job = await pollBearer(h, ok.body.job_id);
-    assert.equal(job.status, 'done');
-    assert.equal(job.delivery.status, 'sent');
-    const cookie = await sessionFor(h, 'alice@example.com');
-    const member = await fetch(`${h.base}/v1/copy-jobs`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        cookie,
-        'x-gemini-key': KEY_A,
-      },
-      body: JSON.stringify({ brief: BRIEF, brand_text: BRAND_A, provider: 'gemini' }),
-    });
-    assert.equal(member.status, 202);
-    const memberBody: any = await member.json();
-    for (let i = 0; i < 800; i++) {
-      const res = await fetch(`${h.base}/v1/copy-jobs/${memberBody.job_id}`, { headers: { cookie } });
-      const body: any = await res.json();
-      if (body.status === 'done' || body.status === 'failed') break;
-      await new Promise((r) => setTimeout(r, 15));
+  const badBlocks: unknown[] = [
+    { provider: 'openai', brand_profile: { story: BRAND_B } },
+    { provider: 'gemini' },
+  ];
+  for (const posterB of badBlocks) {
+    const h = await startHarness(posterB);
+    try {
+      parseTenantsJson(tenantDoc(posterB, h.env), 'test');
+      const denied = await postBearer(h, { token: TOKEN_B, body: { brief: BRIEF, deliver_to: THREAD } });
+      assert.equal(denied.status, 403);
+      assert.equal(denied.body.error.code, 'tenant_forbidden');
+      const ok = await postBearer(h);
+      assert.equal(ok.status, 202);
+      const job = await pollBearer(h, ok.body.job_id);
+      assert.equal(job.status, 'done');
+      assert.equal(job.delivery.status, 'sent');
+      const cookie = await sessionFor(h, 'alice@example.com');
+      const member = await fetch(`${h.base}/v1/copy-jobs`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie, 'x-gemini-key': KEY_A },
+        body: JSON.stringify({ brief: BRIEF, brand_text: BRAND_A, provider: 'gemini' }),
+      });
+      assert.equal(member.status, 202);
+      const memberBody: any = await member.json();
+      let final: any;
+      for (let i = 0; i < 800; i++) {
+        const res = await fetch(`${h.base}/v1/copy-jobs/${memberBody.job_id}`, { headers: { cookie } });
+        final = await res.json();
+        if (final.status === 'done' || final.status === 'failed') break;
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      assert.equal(final.status, 'done');
+    } finally {
+      await h.close();
     }
-  } finally {
-    await h.close();
   }
 });
 
@@ -482,16 +540,27 @@ test('6: no deliver_to returns copy, posts nothing, delivery none', async () => 
   }
 });
 
-test('7: working line is posted before the summary; summary only after the reply settles', async () => {
+test('7: working line first; no summary is posted until the reply settles', async () => {
   const h = await startHarness();
   try {
+    const badReply = 'As an AI I cannot taste the tea.';
+    h.texts.splice(0, h.texts.length, JSON.stringify({ ...JSON.parse(GOOD), reply: badReply }), JSON.stringify({ reply: badReply }));
+    const hold = h.holdReplyRepair();
     const submitted = await postBearer(h);
+    assert.equal(submitted.status, 202);
+    for (let i = 0; i < 800 && !hold.entered(); i++) await new Promise((r) => setTimeout(r, 15));
+    assert.ok(hold.entered(), 'the reply repair call was never made');
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(h.discord.posts.map((p) => p.payload.content), [COPY_WORKING_LINE]);
+    const pending = await fetch(`${h.base}/v1/copy-jobs/${submitted.body.job_id}`, { headers: { authorization: `Bearer ${TOKEN_A}` } });
+    assert.notEqual(((await pending.json()) as any).status, 'done');
+    hold.release();
     const job = await pollBearer(h, submitted.body.job_id);
     assert.equal(job.status, 'done');
+    assert.equal(job.delivery.status, 'sent');
+    assert.equal(h.discord.posts.length, 2);
     assert.equal(h.discord.posts[0]?.payload.content, COPY_WORKING_LINE);
     assert.equal(h.discord.posts[1]?.file?.name, 'copy.md');
-    assert.ok(typeof job.result.reply === 'string' || job.result.reply === undefined || job.result.versions);
-    assert.ok((h.discord.posts[0]?.at ?? 1) <= (h.discord.posts[1]?.at ?? 0));
   } finally {
     await h.close();
   }
@@ -540,31 +609,49 @@ test('9: a model failure posts one fixed-code line and no remote text', async ()
   }
 });
 
-test("10: tenant A's job never reads tenant B's key env or the shared key", async () => {
+test("10: tenant A's job reads only A's key reference, never B's or the shared GEMINI_API_KEY", async () => {
   const h = await startHarness();
   try {
-    assert.equal(h.envReads.keyB, 0);
-    assert.equal(h.envReads.shared, 0);
-    assert.equal(h.keyEnv[h.env.keyB], KEY_B);
-    assert.equal(h.envReads.keyB, 1);
-    h.envReads.keyB = 0;
+    assert.equal(h.keyEnv[SHARED_KEY_NAME], SHARED_KEY);
+    assert.deepEqual(h.envReads, [SHARED_KEY_NAME]);
+    h.envReads.length = 0;
+    const header = await postBearer(h, { headers: { 'x-gemini-key': SHARED_KEY } });
+    assert.equal(header.status, 400);
     const submitted = await postBearer(h);
     const job = await pollBearer(h, submitted.body.job_id);
     assert.equal(job.status, 'done');
-    assert.equal(h.envReads.keyB, 0);
-    assert.equal(h.envReads.shared, 0);
-    assert.ok(h.usedKeys.every((k) => k === KEY_A));
+    assert.ok(h.envReads.length > 0);
+    assert.deepEqual([...new Set(h.envReads)], [h.env.keyA]);
+    assert.ok(h.usedKeys.length > 0 && h.usedKeys.every((k) => k === KEY_A));
+    assert.ok(h.calls.every((c) => !c.body.includes(SHARED_KEY) && !JSON.stringify(c.headers).includes(SHARED_KEY)));
   } finally {
     await h.close();
   }
+  const bare = await startHarness();
+  try {
+    delete bare.keyEnv[bare.env.keyA];
+    bare.envReads.length = 0;
+    const denied = await postBearer(bare);
+    assert.equal(denied.status, 400);
+    assert.equal(denied.body.error.code, 'missing_key');
+    assert.deepEqual([...new Set(bare.envReads)], [bare.env.keyA]);
+    assert.equal(bare.usedKeys.length, 0);
+    assert.equal(bare.calls.length, 0);
+  } finally {
+    await bare.close();
+  }
 });
 
-test('11: log scan over the tenant jobs holds no brief, brand, token or key', async () => {
+test('11: log scan over successful and failed tenant jobs holds no brief, brand, token or key', async () => {
   const h = await startHarness();
   try {
     const seeded = JSON.stringify({ event: 'leaked', brief: BRIEF, brand: BRAND_A, token: TOKEN_A, key: KEY_A });
     assert.ok(leakHits([seeded], NEEDLES).length > 0);
     await pollBearer(h, (await postBearer(h)).body.job_id);
+    h.failWriterStatuses = [500, 500, 500, 500, 500, 500];
+    const failed = await pollBearer(h, (await postBearer(h)).body.job_id);
+    assert.equal(failed.status, 'failed');
+    assert.ok(h.logs.some((l) => l.includes('job_failed')));
     assert.deepEqual(leakHits(h.logs, NEEDLES), []);
   } finally {
     await h.close();
