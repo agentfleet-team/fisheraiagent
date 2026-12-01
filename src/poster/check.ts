@@ -22,9 +22,9 @@ import { MENU_FIELDS, type MemberLanguage } from './guide/menulabels.js';
 import { AUDIENCE_OPTIONS, MAX_QUESTIONS, claimHits, normalizeQuestions, withMenuOptions, type ClaimHit, type Pack } from './guide/checks.js';
 import { activeChecks, checklistFor, type CodeCheck } from './guide/copychecks.js';
 import type { VersionScore } from './score.js';
-import { memberHint } from './guide/memberhints.js';
+import { ASSETS_UNUSED_KEY, FIND_BUY_MISSING_KEY, memberHint } from './guide/memberhints.js';
 import { rankClaimsIn, rejectedWordsIn } from './guide/position.js';
-import { positionAdviceKeys, rivalNamedIn, versionProcedureKeys } from './guide/procedures.js';
+import { findBuyMissing, positionAdviceKeys, rivalNamedIn, versionProcedureKeys } from './guide/procedures.js';
 import { hardLabelPattern, internalTermPattern, methodLabelProblem, optionLabelProblem } from './vocabulary.js';
 
 // The check node: parse the model output into the agreed JSON object, then
@@ -91,7 +91,9 @@ export interface CheckPass {
 export type CheckResult =
   | CheckPass
   | { ok: false; kind: 'unreadable' | 'invented'; problems: string[] }
-  | { ok: false; kind: 'advisory' | 'unsupported'; problems: string[]; candidate: CheckPass };
+  // `required` is a hint the pipeline tries to repair once (S1/S2 of CP-24: a
+  // find-and-buy line, one or two signature items) before the candidate ships.
+  | { ok: false; kind: 'advisory' | 'unsupported' | 'required'; problems: string[]; candidate: CheckPass };
 
 const FENCE = /^```(?:json)?\s*([\s\S]*?)\s*```$/;
 
@@ -603,6 +605,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   const drafts = parsed.versions.map((v) => ({ ...v, selling_points: v.selling_points.map(sellingPointText) }));
   const quality: string[][] = drafts.map(() => []);
   const facts: string[] = [];
+  const rivals: string[][] = drafts.map(() => []);
   parsed.versions.forEach((v, i) => {
     const d = drafts[i];
     if (d === undefined) return;
@@ -617,7 +620,8 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     if (on('fields')) q?.push(...fieldRuleProblems(d, purpose, sources.brief));
     if (on('ctaVerb')) q?.push(...ctaVerbProblems(d, purpose, sources.brief));
     if (on('priceTalk')) q?.push(...priceTalkProblems(d, purpose));
-    q?.push(...rejectedProblems(d, sources.position?.rejected), ...rivalProblems(d, sources.position));
+    q?.push(...rejectedProblems(d, sources.position?.rejected));
+    rivals[i] = rivalProblems([...rivalFields(d), ['angle', v.angle], ['feeling', v.feeling]], sources.position);
   });
   const briefText = [parsed.brief.proposition.value, parsed.brief.offer.value, parsed.brief.period.value].join('\n');
   const memberText = [briefText, ...drafts.map((d) => `${draftText(d)}\n${d.note ?? ''}\n${d.angle}\n${d.feeling ?? ''}`)].join('\n');
@@ -625,11 +629,21 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   const pack = on('pack') ? sources.pack : undefined;
   // A rank claim needs a proof item: the brief's proof list or the position's own.
   const proof = [...parsed.brief.proof.items, ...(sources.position?.proof ?? [])];
+  // S1: the find-and-buy line is required in at least one version; S2: every version reuses one or two signature items.
+  const noFindBuy = drafts.length > 0 && drafts.every((d) => findBuyMissing(`${draftText(d)}\n${d.note ?? ''}`, sources.position));
+  const required: string[] = [
+    ...(noFindBuy ? ['no version carries a find-and-buy line: put the address, the opening hours or the way to order from the position lines, word for word, in at least one version'] : []),
+    ...drafts.flatMap((d, i) =>
+      versionProcedureKeys(`${draftText(d)}\n${d.note ?? ''}`, sources.position).includes(ASSETS_UNUSED_KEY)
+        ? [`version ${i + 1}: reuse one or two of the signature phrase and signature marks, never none and never more than two, word for word`]
+        : [],
+    ),
+  ];
   const codeHints: string[][] = drafts.map((d, i) => {
     const text = `${draftText(d)}\n${d.note ?? ''}\n${d.angle}\n${d.feeling ?? ''}`;
     const c = claimProblems(pack, text, own);
     facts.push(...c.unsupported.map((u) => `version ${i + 1}: ${u}`), ...rankProblems(text, proof, sources.scores?.[i]).map((p) => `version ${i + 1}: ${p}`));
-    return [...c.hints, ...procedureHints(`${draftText(d)}\n${d.note ?? ''}`, sources.position, purpose, languageOf(sources.brief))];
+    return [...c.hints, ...procedureHints(`${draftText(d)}\n${d.note ?? ''}`, sources.position, noFindBuy, languageOf(sources.brief))];
   });
   const advice24 = adviceHints(sources, languageOf(sources.brief));
   // A vocabulary or shape problem is a bad output, not a dishonest draft —
@@ -649,9 +663,12 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     formula: v.formula,
     ...(v.learned_want === undefined ? {} : { learned_want: v.learned_want }),
   }));
-  const unsupported = (sources.scores ?? []).flatMap((s, i) => (s.unsupported ? [i] : []));
+  const judgedUnsupported = (sources.scores ?? []).flatMap((s, i) => (s.unsupported ? [i] : []));
+  // P8: a version that names a rival the member listed is withheld like an unsupported claim.
+  const rivalVersions = rivals.flatMap((r, i) => (r.length > 0 ? [i] : []));
+  const unsupported = [...new Set([...judgedUnsupported, ...rivalVersions])].sort((a, b) => a - b);
   const unsupportedClaims: Record<number, string[]> = {};
-  for (const i of unsupported) {
+  for (const i of judgedUnsupported) {
     const s = sources.scores?.[i];
     const d = drafts[i];
     if (s === undefined || d === undefined) continue;
@@ -671,9 +688,13 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   };
   const judged = sources.headlineDesires;
   const s20 = judged === undefined ? [] : desireProblems(parsed.versions.map((v) => v.life_forces[0] ?? 0), judged);
-  const claims = unsupported.map((i) => `version ${i + 1}: ${sources.scores?.[i]?.claimsReason ?? 'a claim the sources do not hold'}`);
+  const claims = [
+    ...judgedUnsupported.map((i) => `version ${i + 1}: ${sources.scores?.[i]?.claimsReason ?? 'a claim the sources do not hold'}`),
+    ...rivals.flatMap((r, i) => r.map((p) => `version ${i + 1}: ${p}`)),
+  ];
   const advisory = [...advice, ...quality.flatMap((q, i) => q.map((p) => `version ${i + 1}: ${p}`)), ...s20];
-  if (claims.length > 0) return { ok: false, kind: 'unsupported', problems: [...claims, ...advisory], candidate: pass };
+  if (claims.length > 0) return { ok: false, kind: 'unsupported', problems: [...claims, ...required, ...advisory], candidate: pass };
+  if (required.length > 0) return { ok: false, kind: 'required', problems: [...required, ...advisory], candidate: pass };
   if (advisory.length > 0) return { ok: false, kind: 'advisory', problems: advisory, candidate: pass };
   return pass;
 }
@@ -749,13 +770,22 @@ const rejectedProblems = (d: FieldLike, rejected: readonly string[] | undefined)
 
 // A contrast never names a rival (CP-24, P8): a rival the member named that a
 // copy field still holds is a plain problem on that field.
-const rivalProblems = (d: FieldLike, position: BrandPosition | undefined): string[] =>
-  REJECT_FIELDS.flatMap((f) => rivalNamedIn(norm(d[f]), position).map((w) => `the ${f} names "${w}", which you listed as a rival; you can compare through a fact about the usual choice instead`));
+const rivalProblems = (fields: readonly (readonly [string, string | undefined])[], position: BrandPosition | undefined): string[] =>
+  fields.flatMap(([f, text]) => rivalNamedIn(norm(text ?? ''), position).map((w) => `the ${f} names "${w}", which the member listed as a rival; compare through one verifiable fact about the usual choice and never name a rival, a brand or a shop`));
+
+// Every copy field of a draft a rival name can hide in.
+const rivalFields = (d: FieldLike & { note?: string | undefined; selling_points: readonly string[] }): [string, string | undefined][] => [
+  ...REJECT_FIELDS.map((f): [string, string | undefined] => [f, d[f]]),
+  ['note', d.note],
+  ['selling_points', d.selling_points.join('\n')],
+];
 
 // The fixed hints of the positioning procedures a version earns (find-and-buy
 // line, signature items), in the member's language.
-const procedureHints = (text: string, position: BrandPosition | undefined, purpose: Purpose, language: MemberLanguage): string[] =>
-  versionProcedureKeys(text, position, purpose).flatMap((k) => memberHint(k, language) ?? []);
+const procedureHints = (text: string, position: BrandPosition | undefined, findBuy: boolean, language: MemberLanguage): string[] =>
+  versionProcedureKeys(text, position)
+    .filter((k) => findBuy || k !== FIND_BUY_MISSING_KEY)
+    .flatMap((k) => memberHint(k, language) ?? []);
 
 // The advice on the position block (red flags, stop condition), once per draft.
 const adviceHints = (sources: Pick<DraftSources, 'position' | 'audience'>, language: MemberLanguage): string[] =>
@@ -825,10 +855,14 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
       ...(on('ctaVerb') ? ctaVerbProblems(draft, purpose, sources.brief) : []),
       ...(on('priceTalk') ? priceTalkProblems(draft, purpose) : []),
       ...rejectedProblems(draft, sources.position?.rejected),
-      ...rivalProblems(draft, sources.position),
     ],
     written,
   );
+  // P8: a rival the member listed, newly written, withholds the revision.
+  const rivalHits = [
+    ...changedFieldProblems(rivalProblems(rivalFields(draft), sources.position), written),
+    ...rivalProblems([['angle', patch.angle], ['feeling', patch.feeling]], sources.position),
+  ];
   if (patch.life_forces !== undefined) {
     for (const d of driverProblems({
       life_forces: patch.life_forces,
@@ -854,8 +888,8 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
   const lead = patch.life_forces?.[0];
-  const hints = versionHints(sources.score, quality, [...claimed.hints, ...procedureHints(`${draftText(draft)}\n${version.note ?? ''}`, sources.position, purpose, languageOf(sources.brief))], languageOf(sources.brief));
-  const unsupported = sources.score?.unsupported === true ? [0] : [];
+  const hints = versionHints(sources.score, quality, [...claimed.hints, ...procedureHints(`${draftText(draft)}\n${version.note ?? ''}`, sources.position, false, languageOf(sources.brief))], languageOf(sources.brief));
+  const unsupported = sources.score?.unsupported === true || rivalHits.length > 0 ? [0] : [];
   const named = sources.score?.unsupported === true ? namedClaims(sources.score.claimsReason, memberText) : [];
   const pass: CheckPass = {
     ok: true,
@@ -869,6 +903,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   };
   const s20 = lead === undefined || sources.headlineDesire === undefined ? [] : desireProblems([lead], [sources.headlineDesire]);
   const advisory = [...quality, ...s20];
+  if (rivalHits.length > 0) return { ok: false, kind: 'unsupported', problems: [...(sources.score?.unsupported === true ? [sources.score.claimsReason] : []), ...rivalHits, ...advisory], candidate: pass };
   if (sources.score?.unsupported === true) return { ok: false, kind: 'unsupported', problems: [sources.score.claimsReason, ...advisory], candidate: pass };
   if (advisory.length > 0) return { ok: false, kind: 'advisory', problems: advisory, candidate: pass };
   return pass;

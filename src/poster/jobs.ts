@@ -380,6 +380,11 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
       if (attempt >= MAX_REPAIR_CALLS) return stand(checked.candidate, checked.problems, unchecked);
       standing = { candidate: checked.candidate, problems: checked.problems, unchecked };
     }
+    // A required hint (S1/S2) gets the one repair; a candidate that still misses it ships with the plain hint.
+    if (!checked.ok && checked.kind === 'required') {
+      if (attempt >= MAX_REPAIR_CALLS) return stand(checked.candidate, checked.problems, unchecked);
+      standing = { candidate: checked.candidate, problems: checked.problems, unchecked };
+    }
     if (checked.ok) {
       logLine(ctx.sink, 'node_end', { ...fields, score_reasons: scoreReasons, ms: ctx.now() - checkStart });
       return { ...(unchecked ? { unchecked: true } : {}), versions: checked.versions, assumptions: checked.assumptions, questions: checked.questions, strategies: checked.strategies, brief: checked.brief };

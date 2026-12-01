@@ -84,8 +84,8 @@ export const PROCEDURE_GUIDE_LINES: readonly string[] = [
   'Positioning procedures (internal; never name them, an id, the word ladder, rung or Sharp to the member). Apply a row when its trigger holds and its inputs are given. When an input is missing, skip the row: never guess, never invent a rival or a rank, and never ask the member for it in jargon:',
   ...PROCEDURES.map(lineOf),
   'Balance the brand\'s place in the customer\'s mind with how people find and buy, and with the signs customers already know it by: apply them together at the purpose stage. Neither alone decides the copy.',
-  'When the POSITION block holds an address, opening hours or how to order, each version carries one find-and-buy line (where to find the shop, when it is open or how to order), copied word for word from those lines. For a small shop with limited capacity this means easy to find and easy to buy, never a push to reach everyone.',
-  'When the POSITION block holds a signature phrase or signature marks, each version reuses one or two of them before it adds a fresh message; the phrase stays word for word and a mark keeps the name the member gave it.',
+  'When the POSITION block holds an address, opening hours or how to order, at least one version carries a find-and-buy line (where to find the shop, when it is open or how to order), copied word for word from those lines, whatever the purpose. For a small shop with limited capacity this means easy to find and easy to buy, never a push to reach everyone.',
+  'When the POSITION block holds a signature phrase or signature marks, every version reuses one or two of them (never all three or more) before it adds a fresh message; the phrase stays word for word and a mark keeps the name the member gave it.',
   'A rank claim keeps its scope in the same sentence: the place, the period or the measure the proof item names. A rank claim without that scope is rewritten as a plain claim the member can verify.',
   'A contrast never names a rival, a brand or a shop. Use one verifiable fact about the usual choice, then name what the brand offers instead. The lines marked reasoning only are for your thinking and never appear in the copy.',
   'A red flag or an unstable one-word choice is advice for the member, never a reason to refuse a poster.',
@@ -114,19 +114,21 @@ export function findBuyMissing(text: string, position: BrandPosition | undefined
   return values.length > 0 && !holdsAny(text, values);
 }
 
-// A version reuses one of the distinctive items.
-export function assetsUnused(text: string, position: BrandPosition | undefined): boolean {
+// A version reuses one or two of the distinctive items: none, or more than two,
+// is a miss (S2).
+export function assetsMisused(text: string, position: BrandPosition | undefined): boolean {
   const d = position?.distinctive;
   const values = [d?.phrase, ...nonEmpty(d?.marks)].filter((v): v is string => v !== undefined);
-  return values.length > 0 && !holdsAny(text, values);
+  if (values.length === 0) return false;
+  const used = values.filter((v) => holdsAny(text, [v])).length;
+  return used < 1 || used > 2;
 }
 
-// The hint keys one version earns, in the order the member reads them.
-export function versionProcedureKeys(text: string, position: BrandPosition | undefined, purpose: 'conversion' | 'social' | 'brand'): string[] {
-  return [
-    ...(purpose !== 'brand' && findBuyMissing(text, position) ? [FIND_BUY_MISSING_KEY] : []),
-    ...(assetsUnused(text, position) ? [ASSETS_UNUSED_KEY] : []),
-  ];
+// The hint keys one version earns, in the order the member reads them. The
+// find-and-buy key says this version lacks the line; a job shows it only when
+// no version has one.
+export function versionProcedureKeys(text: string, position: BrandPosition | undefined): string[] {
+  return [...(findBuyMissing(text, position) ? [FIND_BUY_MISSING_KEY] : []), ...(assetsMisused(text, position) ? [ASSETS_UNUSED_KEY] : [])];
 }
 
 // --- advice on the position block (red flags and the stop condition) ----------
@@ -162,8 +164,21 @@ export function positionAdviceKeys(input: AdviceInput): string[] {
   if (FLAGS.table_stakes.some((t) => lower(t) === w)) keys.push(FLAG_TABLE_STAKES_KEY);
   const proofless = nonEmpty(p.proof).length === 0;
   if (proofless && rankClaimsIn([word, p.ladder ?? ''].join('\n')).length > 0) keys.push(FLAG_RANK_NO_PROOF_KEY);
-  const noPlace = p.ladder === undefined && nonEmpty(p.alternatives).length === 0;
+  // Named alternatives are an input of P2, not a place: until the member says
+  // where the brand stands among them, the position is not yet stable.
+  const noPlace = p.ladder === undefined;
   const refused = holdsAny(word, nonEmpty(p.rejected));
   if (noPlace || input.audience.length === 0 || refused) keys.push(NOT_STABLE_KEY);
   return keys;
 }
+
+// The labels of the loaded rows a member never reads (CP-24): the rule ids, the
+// rule names without their bracket, and the bracket words (Sharp). The words
+// ladder and rung come from the position base (METHOD_TERMS).
+export const PROCEDURE_LABELS: readonly string[] = [
+  ...new Set(
+    PROCEDURES.flatMap((p) => [p.id, p.rule.replace(/\s*\([^)]*\)/g, ''), ...[...p.rule.matchAll(/\(([A-Za-z]+)\)/g)].map((m) => m[1] ?? '')])
+      .map((t) => t.trim().toLowerCase())
+      .filter((t) => t !== ''),
+  ),
+];

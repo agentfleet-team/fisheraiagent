@@ -5,6 +5,7 @@ import { COPY_CHECKLIST } from './guide/copychecks.js';
 import { expertSection, HOOKS, VARIANT_FORMULAS } from './guide/expert.js';
 import { FRAME_LIBRARY } from './guide/frames.js';
 import { METHOD_TERMS } from './guide/position.js';
+import { PROCEDURE_LABELS } from './guide/procedures.js';
 import { LEARNED_WANTS, LIFE_FORCE_8 } from './guide/lf8.js';
 import { RAW_MENU_CODES } from './guide/menulabels.js';
 import { PURPOSES } from './contract.js';
@@ -57,6 +58,9 @@ export const INTERNAL_TERMS: readonly string[] = [
       ...RUBRIC_ROW_IDS,
       // The checklist row ids (S5, K1, B1 ...) of the loaded copy checklist are internal too.
       ...COPY_CHECKLIST.map((r) => r.id),
+      // The labels of the positioning procedures (2.35): ids, rule names, Sharp; and the ladder of the position base.
+      ...PROCEDURE_LABELS,
+      ...METHOD_TERMS.filter((t) => t === 'ladder'),
     ].map((t) => t.trim()),
   ),
 ].sort((a, b) => b.length - a.length);
