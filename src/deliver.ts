@@ -155,13 +155,19 @@ export function createTranscriptDeliverer(
       return failed('invalid_config');
     }
     const extension = tenantExtension(tenant);
-    const meta =
-      extension === '.md' && outcome.transcript !== undefined && outcome.error === undefined
-        ? await metadata(outcome.transcript.video_id)
-        : {};
-    const now = deps.now?.() ?? new Date();
-    const { content, attachment } = renderDelivery(outcome, extension, meta, now);
-    const result = await deliverToTenant(tenant, deliverTo, { content, attachment }, { discord });
+    const result = await deliverToTenant(
+      tenant,
+      deliverTo,
+      async () => {
+        const meta =
+          extension === '.md' && outcome.transcript !== undefined && outcome.error === undefined
+            ? await metadata(outcome.transcript.video_id)
+            : {};
+        const now = deps.now?.() ?? new Date();
+        return renderDelivery(outcome, extension, meta, now);
+      },
+      { discord },
+    );
     if (result.status === 'sent') {
       log('delivery_sent', {
         ...fields,

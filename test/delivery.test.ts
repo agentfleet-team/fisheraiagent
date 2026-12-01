@@ -7,12 +7,13 @@ import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createService, type ServiceOptions } from '../src/service.js';
-import { createDiscordApi } from '../src/deliver.js';
+import { createDiscordApi, createTranscriptDeliverer } from '../src/deliver.js';
 import { deliverToTenant } from '../src/discord/deliver.js';
 import { TranscriptError } from '../src/errors.js';
 import type { GeminiCaller, GeminiVideoRequest } from '../src/gemini.js';
 import type { DriveStore } from '../src/drive.js';
 import { parseTenantsJson } from '../src/tenants.js';
+import { parseChannelId } from '../src/ids.js';
 
 // allen-ai-os#1506: service-side Discord delivery. A verified tenant caller
 // names `deliver_to`; the service resolves the target through Discord,
@@ -72,7 +73,7 @@ const jsonResponse = (body: unknown, status = 200): Response =>
 class FakeDiscord {
   readonly requests: DiscordRequest[] = [];
   readonly posts: DiscordPost[] = [];
-  readonly channels = new Map<string, { id: string; guild_id?: string; parent_id?: string }>();
+  readonly channels = new Map<string, { id: string; guild_id?: string; parent_id?: string; type?: number }>();
   failPost?: number;
   redirectTo?: string;
 
@@ -113,6 +114,10 @@ class FakeDiscord {
         return new Response('invalid payload_json', { status: 400 });
       }
       const upload = form?.get('files[0]');
+      // Discord rejects a message with no content and no file.
+      if ((payload.content ?? '') === '' && !(upload instanceof File)) {
+        return new Response('cannot send an empty message', { status: 400 });
+      }
       const file =
         upload instanceof File
           ? { name: upload.name, data: await upload.text(), type: upload.type }
@@ -658,9 +663,110 @@ test('D14: deliverToTenant posts a thread whose parent is listed and refuses one
     assert.ok(seed.includes(DELIVER_TOKEN), 'leak check must be able to fail');
     const haystack = JSON.stringify({ refused, sent, posts: discord.posts });
     assert.ok(!haystack.includes(DELIVER_TOKEN), `delivery token leaked: ${haystack}`);
+
+    // A thread whose own id is listed still needs a listed parent.
+    const listedThread = new FakeDiscord();
+    listedThread.channels.set(THREAD, channelInGuild(THREAD, OUTSIDE));
+    const listedTenant = { ...tenant, discord_channel_ids: [CHAN, THREAD] };
+    const refusedListed = await deliverToTenant(listedTenant, THREAD, message, {
+      discord: (token) => createDiscordApi({ token, fetchImpl: listedThread.fetchImpl }),
+    });
+    assert.deepEqual(refusedListed, { status: 'failed', code: 'delivery_refused' });
+    assert.equal(listedThread.posts.length, 0, 'a listed thread id must not bypass its parent');
+
+    // A listed channel inside a category (parent_id is the category) is not a thread.
+    const categorized = new FakeDiscord();
+    categorized.channels.set(CHAN, { ...channelInGuild(CHAN, OUTSIDE), type: 0 });
+    const inCategory = await deliverToTenant(tenant, CHAN, message, {
+      discord: (token) => createDiscordApi({ token, fetchImpl: categorized.fetchImpl }),
+    });
+    assert.deepEqual(inCategory, { status: 'sent', message_id: 'discord-msg-1' });
   } finally {
     clearTenantEnv();
   }
+});
+
+test('D15: a refused Markdown target resolves the Discord lookup before metadata or rendering', async () => {
+  const discord = new FakeDiscord();
+  discord.channels.set(THREAD, channelInGuild(THREAD, OUTSIDE));
+  setTenantEnv();
+  const calls: string[] = [];
+  const tenants = parseTenantsJson(
+    JSON.stringify({
+      tenants: [
+        tenantWithDelivery({
+          destination: { type: 'google-drive', folder_id: 'folder-fleet', extension: '.md' },
+        }),
+      ],
+    }),
+    'test',
+  );
+  const deliver = createTranscriptDeliverer({
+    loadTenants: () => tenants,
+    discord: (token) => {
+      const api = createDiscordApi({ token, fetchImpl: discord.fetchImpl });
+      return {
+        channel: async (id) => {
+          calls.push('lookup');
+          return api.channel(id);
+        },
+        postMessage: async (...args) => {
+          calls.push('post');
+          return api.postMessage(...args);
+        },
+      };
+    },
+    metadata: async () => {
+      calls.push('metadata');
+      return {};
+    },
+  });
+  const target = parseChannelId(THREAD);
+  assert.ok(target !== undefined);
+  try {
+    const view = await deliver(
+      { kind: 'discord', guild_id: GUILD, channel_id: CHAN },
+      target,
+      {
+        transcript: {
+          video_id: VIDEO_A,
+          source_url: `https://www.youtube.com/watch?v=${VIDEO_A}`,
+          language: 'en',
+          blocks: [{ start: 0, end: 5, text: 'hello' }],
+          source: 'gemini',
+        },
+      },
+    );
+    assert.equal(view?.status, 'failed');
+    assert.equal(view?.status === 'failed' ? view.code : undefined, 'delivery_refused');
+    assert.deepEqual(calls, ['lookup']);
+    assert.equal(discord.posts.length, 0);
+  } finally {
+    clearTenantEnv();
+  }
+});
+
+test('D16: the fake Discord rejects an empty multipart message and records no post', async () => {
+  const discord = new FakeDiscord();
+  const form = new FormData();
+  form.set('payload_json', '{}');
+  const res = await discord.fetchImpl(`https://discord.com/api/v10/channels/${CHAN}/messages`, {
+    method: 'POST',
+    headers: { authorization: 'Bot fixture-token' },
+    body: form,
+  });
+  assert.equal(res.status, 400);
+  assert.equal(discord.posts.length, 0);
+
+  const ok = new FormData();
+  ok.set('payload_json', JSON.stringify({ content: 'hi' }));
+  const accepted = await discord.fetchImpl(`https://discord.com/api/v10/channels/${CHAN}/messages`, {
+    method: 'POST',
+    headers: { authorization: 'Bot fixture-token' },
+    body: ok,
+  });
+  assert.equal(accepted.status, 200);
+  assert.equal(discord.posts.length, 1);
 });
 
 test('D13: a .md tenant gets a Markdown file in Drive and a .md attachment in Discord', async () => {

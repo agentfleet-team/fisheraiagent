@@ -14,6 +14,8 @@ export interface DiscordChannel {
   id: string;
   guild_id?: string;
   parent_id?: string;
+  // Discord channel type. Absent means unknown; 10, 11 and 12 are threads.
+  type?: number;
 }
 
 export interface DiscordAttachment {
@@ -47,6 +49,12 @@ export interface TenantDeliveryMessage {
 export type TenantDeliveryResult =
   | { status: 'sent'; message_id: string }
   | { status: 'failed'; code: 'delivery_failed' | 'delivery_refused' | 'invalid_config' };
+
+// The message may be built lazily: deliverToTenant calls it only after the
+// target is authorized, so a refused target costs no metadata or rendering.
+export type TenantDeliveryInput =
+  | TenantDeliveryMessage
+  | (() => Promise<TenantDeliveryMessage> | TenantDeliveryMessage);
 
 export interface DeliverToTenantDeps {
   discord?: DiscordApiFactory;
@@ -98,6 +106,8 @@ export function createDiscordApi(options: {
       const parent = str(field(body, 'parent_id'));
       if (guild !== undefined) channel.guild_id = guild;
       if (parent !== undefined) channel.parent_id = parent;
+      const type = field(body, 'type');
+      if (typeof type === 'number') channel.type = type;
       return channel;
     },
 
@@ -145,21 +155,30 @@ function tenantDeliveryToken(tenant: DiscordDeliveryTenant): string {
   return (process.env[tenant.discord_delivery?.token_env ?? ''] ?? '').trim();
 }
 
+const THREAD_TYPES = new Set([10, 11, 12]);
+
+// A thread carries a parent_id and is allowed only when that parent is
+// listed; its own id never counts. A channel inside a category also carries
+// a parent_id, but Discord reports it with a non-thread type and its own id
+// is checked. A channel with a parent and no type is treated as a thread.
 function targetAllowed(tenant: DiscordDeliveryTenant, targetId: string, channel: DiscordChannel | undefined): boolean {
+  if (channel === undefined) return false;
   const channels = tenant.discord_channel_ids ?? [];
-  const inChannels =
-    channel !== undefined &&
-    (channels.includes(targetId) ||
-      (channel.parent_id !== undefined && channels.includes(channel.parent_id)));
+  const isThread =
+    channel.parent_id !== undefined &&
+    (channel.type === undefined || THREAD_TYPES.has(channel.type));
+  const inChannels = isThread
+    ? channels.includes(channel.parent_id ?? '')
+    : channels.includes(targetId);
   const inGuild =
-    tenant.discord_guild_id === undefined || channel?.guild_id === tenant.discord_guild_id;
+    tenant.discord_guild_id === undefined || channel.guild_id === tenant.discord_guild_id;
   return inChannels && inGuild;
 }
 
 export async function deliverToTenant(
   tenant: DiscordDeliveryTenant,
   target: string,
-  message: TenantDeliveryMessage,
+  input: TenantDeliveryInput,
   deps: DeliverToTenantDeps = {},
 ): Promise<TenantDeliveryResult> {
   const token = tenantDeliveryToken(tenant);
@@ -178,6 +197,7 @@ export async function deliverToTenant(
     return { status: 'failed', code: 'delivery_refused' };
   }
   try {
+    const message = typeof input === 'function' ? await input() : input;
     const message_id = await api.postMessage(target, message.content, message.attachment);
     return { status: 'sent', message_id };
   } catch {
