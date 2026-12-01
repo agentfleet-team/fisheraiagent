@@ -1,0 +1,10 @@
+{
+  "schema": "locks.v1",
+  "entries": [
+    {
+      "id": "fixture-empty",
+      "source": "#237",
+      "tests": []
+    }
+  ]
+}
