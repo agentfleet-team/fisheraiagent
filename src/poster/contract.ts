@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { DEFAULT_FORMAT_ID, isFormatId } from './formats.js';
+import { isJoinLink } from './qr.js';
 import { isActiveTemplateId, resolveJobLayout } from './templates.js';
 
 // The copy job contract. Every input is explicit: a later stage can keep the
@@ -160,8 +161,14 @@ export const positionSchema = z.strictObject({
 });
 export type BrandPosition = z.infer<typeof positionSchema>;
 
+// A join link: an http or https address, at most 200 characters (qr.ts).
+export const joinLinkSchema = z.string().trim().refine(isJoinLink, { error: 'a join link is an http or https address of at most 200 characters' });
+
 export const brandProfileSchema = z
   .strictObject({
+    // The shop name, in the member's words: the QR template prints it beside
+    // the card as the join identity (template 1.4).
+    name: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
     story: z.string().max(MAX_BRAND_TEXT_CHARS).optional(),
     position: positionSchema.optional(),
     // The two words that select a prohibited-claim pack (guide: jurisdiction
@@ -174,6 +181,9 @@ export const brandProfileSchema = z
     colours: z.array(colourSchema).max(MAX_COLOURS).optional(),
     logo: assetSchema.optional(),
     photos: z.array(brandPhotoSchema).max(MAX_PHOTOS).optional(),
+    // Where the brand invites customers to join (a LINE official account,
+    // Instagram or group address); a QR template draws it as a scan code.
+    join_link: joinLinkSchema.optional(),
   });
 export type BrandProfile = z.infer<typeof brandProfileSchema>;
 
@@ -482,6 +492,10 @@ export const imageJobRequestSchema = z
     // The approved QR image (IM-07): code places its pixels after generation;
     // it never goes to an image model.
     qr: assetSchema.optional(),
+    // The member's join link for a template with a QR zone (template 1.4):
+    // code draws the QR and reads the poster back. The brand profile's
+    // join_link is the fallback.
+    join_link: joinLinkSchema.optional(),
     photos: z.array(assetSchema).max(MAX_PHOTOS).optional(),
     // The structured brand profile; when the job does not name a logo or
     // photos itself, the profile's assets are the job's (see the validate
@@ -513,6 +527,13 @@ export const imageJobRequestSchema = z
     // may stay empty; every other field is still required.
     const r = ctx.value;
     const { template } = resolveJobLayout(r, DEFAULT_FORMAT_ID);
+    // A code-text-only template (compose_only, template 1.4) draws its own
+    // text: its treatment and safe bands exist only in the compose path, so
+    // model-text mode is refused plainly rather than silently degrading.
+    const mode = r.text_mode ?? r.previous?.text_mode ?? 'compose';
+    if (template.compose_only && mode !== 'compose') {
+      ctx.issues.push({ code: 'custom', path: ['text_mode'], input: mode, message: 'this template draws its own text' });
+    }
     const optional = new Set(template.optional_fields);
     const check = (copy: z.infer<typeof jobCopySchema>, path: (string | number)[]): void => {
       for (const f of COPY_OPTIONAL_CAPABLE) {

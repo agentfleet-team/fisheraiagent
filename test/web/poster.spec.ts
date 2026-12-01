@@ -1453,3 +1453,59 @@ test('setup guide: the welcome can be dismissed and a Chinese page shows Chinese
   assert.match(await page.textContent('#guide-progress') ?? '', /已完成 0 \/ 8 項/);
   await context.close();
 });
+
+// Template 1.4 (agentfleet-team/fisheraiagent#223): the member's join link and
+// shop name are brand-profile fields saved and versioned like the rest, they
+// ride the image job's brand profile, and a code-text-only template offers no
+// model-text mode in the picker.
+test('a member sets the join link and shop name in Settings; the QR poster job carries them and offers no model-text mode', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+
+  await page.click('#settings-btn');
+  await page.fill('#brand-input', BRAND);
+  await page.fill('#key-openai', KEY);
+  await page.fill('#brand-name', '招牌小館');
+  await page.fill('#join-link', 'https://line.me/R/ti/p/@example-shop');
+  await page.click('#save-settings');
+  // The saved profile lists both in the "what we know" rows.
+  await waitText(page, '#know-counts', /Shop name: 招牌小館/);
+  assert.match((await page.textContent('#know-counts')) ?? '', /Join link: https:\/\/line\.me\/R\/ti\/p\/@example-shop/);
+  await page.click('#close-drawer');
+  await page.selectOption('#provider-select', 'openai');
+
+  setTexts(GOOD);
+  await page.fill('#brief-input', 'Poster for the autumn mug launch.');
+  await page.click('#submit-btn');
+  await page.waitForSelector('#result:not([hidden])');
+  await page.locator('#versions .version-card').nth(0).locator('.v-approve').click();
+  await page.waitForSelector('#final:not([hidden])');
+
+  // The join template is code-text only: picking it disables the model
+  // option and falls a stored model choice back to compose.
+  await page.selectOption('#text-mode-select', 'model');
+  await page.locator('#template-grid .template-card[data-template="split-panel-join-qr"]').click();
+  assert.equal(await page.locator('#text-mode-select option[value="model"]').isDisabled(), true);
+  assert.equal(await page.inputValue('#text-mode-select'), 'compose', 'a stored model choice falls back to compose');
+  // Picking a normal template offers the model option again.
+  await page.locator('#template-grid .template-card[data-template="full-bleed-bottom-band"]').click();
+  assert.equal(await page.locator('#text-mode-select option[value="model"]').isDisabled(), false);
+  await page.locator('#template-grid .template-card[data-template="split-panel-join-qr"]').click();
+
+  const jobPost = page.waitForRequest((r) => r.url().includes('/v1/image-jobs') && r.method() === 'POST');
+  await page.click('#image-btn');
+  const body = (await jobPost).postDataJSON();
+  assert.equal(body.template, 'split-panel-join-qr');
+  assert.equal(body.text_mode, 'compose');
+  assert.equal(body.brand_profile.join_link, 'https://line.me/R/ti/p/@example-shop');
+  assert.equal(body.brand_profile.name, '招牌小館');
+
+  // The poster comes back (the service QR-verified it); no join-link note shows.
+  await page.waitForSelector('#poster:not([hidden])', { timeout: 20_000 });
+  assert.doesNotMatch((await page.textContent('#poster-gaps')) ?? '', /join link|join_link/i);
+  await context.close();
+});

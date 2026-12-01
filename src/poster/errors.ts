@@ -13,6 +13,7 @@ export type PosterErrorCode =
   | 'invented_fact'
   | 'unapproved_copy'
   | 'compose_failed'
+  | 'qr_unreadable'
   | 'too_many_jobs'
   | 'unauthorized'
   | 'not_invited'
@@ -31,6 +32,7 @@ const MESSAGES: Readonly<Record<PosterErrorCode, string>> = Object.freeze({
   invented_fact: 'the draft contained facts that are in neither the brief nor the brand text',
   unapproved_copy: 'the copy is not the approved version',
   compose_failed: 'the poster could not be composed',
+  qr_unreadable: 'the join link is too long or not readable as a QR code; use a shorter link and try again',
   too_many_jobs: 'too many copy jobs are running for this member',
   unauthorized: 'sign in is required',
   not_invited: 'this account is not invited yet',

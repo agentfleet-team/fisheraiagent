@@ -218,6 +218,7 @@ components:
         format: { type: string, description: 'A format id from formats/poster.json (the page reads the list from /v1/config). A revision inherits the previous version’s format when absent.' }
         template: { type: string, description: 'An active template id from templates/ (the page reads the list from /v1/config). A revision inherits the previous version’s template when absent. A template or format other than the previous version’s draws a new picture and needs the provider key; combined with comment it is invalid_request.' }
         logo: { $ref: '#/components/schemas/ImageAsset' }
+        join_link: { type: string, maxLength: 200, pattern: '^https?://\S+$', description: 'The member’s join link (for example a LINE official account, Instagram or group address). A template with a QR zone (template 1.4) draws its QR by code and reads the finished poster back; the poster is refused with qr_unreadable when the code does not decode to this link. Absent, the poster still renders and shows an add-your-link note; the job result lists join_link in gaps. The job’s own join_link wins over the brand profile’s.' }
         qr: { $ref: '#/components/schemas/ImageAsset', description: 'The approved QR image. Code places its pixels on the poster; it is never sent to an image model. Same size cap as the logo.' }
         photos: { type: array, maxItems: 6, items: { $ref: '#/components/schemas/ImageAsset' } }
         brand_profile: { $ref: '#/components/schemas/BrandProfile', description: 'The structured brand profile; when the job does not name a logo or photos itself, the profile’s assets are the job’s.' }
@@ -307,6 +308,7 @@ components:
         story is the same text brand_text carries; logo and photos are the
         same uploads, each photo optionally linked to a product by name.
       properties:
+        name: { type: string, minLength: 1, maxLength: 120, description: 'The shop name, in the member’s words; the QR template prints it beside the card as the join identity (template 1.4).' }
         story: { type: string, maxLength: 50000, description: 'The free brand text.' }
         position: { $ref: '#/components/schemas/BrandPosition' }
         jurisdiction: { type: string, maxLength: 120, description: 'Where the brand advertises (for example TW). With industry it selects a prohibited-claim pack the guide carries; no pack applies unless both match.' }
@@ -316,6 +318,7 @@ components:
         colours: { type: array, maxItems: 3, items: { type: string, pattern: '^#[0-9a-fA-F]{6}$' }, description: 'Up to three brand colours as #rrggbb codes: one main plus tints and one accent.' }
         logo: { $ref: '#/components/schemas/ImageAsset' }
         photos: { type: array, maxItems: 6, items: { $ref: '#/components/schemas/BrandPhoto' } }
+        join_link: { type: string, maxLength: 200, pattern: '^https?://\S+$', description: 'Where the member invites customers to join (a LINE official account, Instagram or group address); the QR templates draw it as a scan code.' }
     BrandPosition:
       type: object
       additionalProperties: false
@@ -565,6 +568,7 @@ components:
               version: { type: integer }
               formats: { type: array, items: { type: string } }
               default_for_purpose: { type: boolean }
+              compose_only: { type: boolean, description: 'True when the template draws its own text (template 1.4): model-text mode is not offered for it and image jobs with text_mode `model` are refused.' }
               required_fields: { type: array, items: { type: string } }
               optional_fields: { type: array, items: { type: string } }
               thumb: { type: object }
@@ -628,5 +632,6 @@ components:
             - not_found
             - unapproved_copy
             - compose_failed
+            - qr_unreadable
             - internal_error
         message: { type: string }

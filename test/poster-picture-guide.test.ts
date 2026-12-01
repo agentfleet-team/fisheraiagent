@@ -1210,8 +1210,12 @@ test('IM-13: a secondary-dominant template names the same lead and accent in eve
   raw.picture.dominant = 'brand.secondary';
   const tpl = parseTemplate(raw);
   const svg = posterSvg({ picture: { data: PIC_A, mime_type: 'image/png' }, copy: TEST_DRAFT, text_mode: 'compose', format: FMT, template: tpl, colours });
-  // The compositor leads with the second colour and spends the first as the one accent (lightened).
-  assert.ok(svg.includes('#362c1c') && svg.includes('fill="#538cc6"'), 'the compositor selected #cc9944 as lead and #336699 as accent');
+  // The compositor leads with the second colour. The first, lightened, is
+  // the one accent — but #538cc6 carries no 4.5:1 ink, so the chip keeps the
+  // neutral pair while the prompt still names the member's accent for the
+  // picture itself.
+  assert.ok(svg.includes('#362c1c'), 'the compositor selected #cc9944 as lead');
+  assert.ok(/rx="[\d.]+" fill="#362c1c"/.test(svg) && !svg.includes('fill="#538cc6"'), 'the unreadable accent falls back to the neutral chip');
   for (const provider of PROVIDERS) {
     for (const hasPrevious of [false, true]) {
       const text = buildImagePrompt({

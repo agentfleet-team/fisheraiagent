@@ -3,9 +3,10 @@ import { fileURLToPath } from 'node:url';
 import { Resvg, type ResvgRenderOptions } from '@resvg/resvg-js';
 import type { CopyDraft, ImageMime, TextMode } from './contract.js';
 import { PosterError } from './errors.js';
+import { qrCardSvg } from './qr.js';
 import { selectLeadColours } from './leadcolour.js';
 import type { PosterFormat } from './formats.js';
-import { backingPaint, type Backing, type Box, type LogoCorner, type TextZone, type Template } from './templates.js';
+import { backingPaint, MIN_QR_WIDTH, type Backing, type Box, type LogoCorner, type TextZone, type Template } from './templates.js';
 
 // The compose node: one SVG layout rendered to PNG by resvg — the renderer
 // runs in the Linux ARM64 container through the @resvg/resvg-js prebuilt
@@ -223,8 +224,12 @@ const ELLIPSIS = '…';
 // spent on the CTA chip only. No colours: the fixed fallbacks stay.
 interface Paint {
   backing: string;
+  // The brand-colour panel: the lead colour, darkened only as far as the
+  // light text needs for 4.5:1 contrast (the dark tint when no colour).
+  panel: string;
   text: string;
-  accent: string;
+  // The CTA chip's fill and ink (chipPaint).
+  chip: string;
   chipText: string;
 }
 
@@ -264,7 +269,7 @@ function hslToHex({ h, s, l }: { h: number; s: number; l: number }): string {
 }
 
 function paintOf(input: ComposeInput): Paint {
-  const fallback: Paint = { backing: BACKING, text: TEXT_FILL, accent: CTA_FILL, chipText: BACKING };
+  const fallback: Paint = { backing: BACKING, panel: BACKING, text: TEXT_FILL, ...chipPaint(CTA_FILL, BACKING) };
   const picked = selectLeadColours(input.colours ?? [], input.template.picture.dominant);
   const lead = picked === undefined ? undefined : hexToHsl(picked.lead);
   if (picked === undefined || lead === undefined) return fallback;
@@ -275,7 +280,39 @@ function paintOf(input: ComposeInput): Paint {
   const own = picked.accent === undefined ? undefined : hexToHsl(picked.accent);
   const accentHsl = own === undefined ? { h: lead.h + 180, s: 0.62, l: 0.6 } : { ...own, l: clamp(own.l, 0.55, 0.68) };
   const accent = hslToHex({ h: accentHsl.h, s: accentHsl.s, l: accentHsl.l });
-  return { backing, text: TEXT_FILL, accent, chipText: backing };
+  return { backing, panel: panelColour(lead), text: TEXT_FILL, ...chipPaint(accent, backing) };
+}
+
+const channel = (c: number): number => {
+  const v = c / 255;
+  return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+};
+const luminanceOf = (hex: string): number =>
+  0.2126 * channel(parseInt(hex.slice(1, 3), 16)) + 0.7152 * channel(parseInt(hex.slice(3, 5), 16)) + 0.0722 * channel(parseInt(hex.slice(5, 7), 16));
+export const contrastRatio = (a: string, b: string): number => {
+  const [hi, lo] = [luminanceOf(a), luminanceOf(b)].sort((p, q) => q - p);
+  return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
+};
+
+// The CTA chip's paint by contrast (WCAG AA 4.5:1): the accent colour keeps
+// the chip when the dark backing ink or the light text reads on it; when
+// neither does, the chip falls back to the neutral dark backing with light
+// ink rather than sit under text nobody can read.
+function chipPaint(accent: string, backing: string): { chip: string; chipText: string } {
+  if (contrastRatio(accent, backing) >= 4.5) return { chip: accent, chipText: backing };
+  if (contrastRatio(accent, TEXT_FILL) >= 4.5) return { chip: accent, chipText: TEXT_FILL };
+  return { chip: backing, chipText: TEXT_FILL };
+}
+
+// The lead colour as a panel: hue and saturation kept, lightness lowered in
+// steps until the light text reads on it at 4.8:1 (a margin over 4.5:1 for
+// the rounding of the render).
+function panelColour(lead: { h: number; s: number; l: number }): string {
+  for (let l = Math.min(lead.l, 0.6); l >= 0.05; l -= 0.01) {
+    const hex = hslToHex({ h: lead.h, s: clamp(lead.s, 0, 0.85), l });
+    if (contrastRatio(hex, TEXT_FILL) >= 4.8) return hex;
+  }
+  return BACKING;
 }
 
 export interface ComposeInput {
@@ -289,6 +326,9 @@ export interface ComposeInput {
   // contact details, legal copy). Code draws them in the code layer in every
   // text mode.
   overlay?: readonly string[];
+  // The member's join link: code draws its QR in the template's `qr` zone and
+  // the job reads the poster back to prove the code scans (qrcheck.ts).
+  join_link?: string;
   // The approved QR image: code places its pixels, the model never sees it.
   qr?: { data: Buffer; mime_type: ImageMime };
   text_mode: TextMode;
@@ -321,21 +361,38 @@ interface Placed {
   cut: boolean;
 }
 
+// One line that stays inside a width, cut with an ellipsis when it does
+// not fit (the one-line zone rule: a row is truncated, never wrapped).
+const ellipsize = (text: string, size: number, maxWidth: number): string => {
+  if (textWidth(text, size) <= maxWidth) return text;
+  let t = text.trimEnd();
+  while (t !== '' && textWidth(t + ELLIPSIS, size) > maxWidth) t = t.slice(0, -1);
+  return t === '' ? ELLIPSIS : t + ELLIPSIS;
+};
+
 // Fits rows of text into a pixel box: the largest whole-pixel size between
-// the zone's size and min_pt at which every wrapped line fits. At min_pt a
-// remaining overflow is cut with an ellipsis, never drawn outside the box.
+// the zone's size and min_pt at which every line fits. A `one_line` zone
+// keeps one visual line per row — a row too wide shrinks and then cuts with
+// an ellipsis rather than wrapping to a second line. At min_pt a remaining
+// overflow is cut with an ellipsis, never drawn outside the box.
 function fitRows(rows: string[], zone: TextZone, boxW: number, boxH: number): Placed {
   const chip = zone.style === 'chip';
   const padX = (size: number): number => (chip ? size * CTA_PAD_X : 0);
   const lineH = (size: number): number => size * (chip ? 1.4 : zone.line_height);
   const extra = (size: number): number => (chip ? size * CTA_PAD_Y : 0);
-  const wrap = (size: number): string[] => rows.flatMap((r) => wrapText(r, size, boxW - 2 * padX(size)));
+  const wrap = (size: number): string[] => (zone.one_line ? rows.slice() : rows.flatMap((r) => wrapText(r, size, boxW - 2 * padX(size))));
   const fits = (n: number, size: number): boolean => n * lineH(size) + extra(size) <= boxH + 1e-6;
+  const wide = (size: number): boolean => !zone.one_line || rows.every((r) => textWidth(r.trimEnd(), size) <= boxW - 2 * padX(size));
   const top = Math.floor(zone.size_pt);
   const bottom = Math.min(top, Math.ceil(zone.min_pt));
   for (let size = top; size >= bottom; size -= 1) {
     const lines = wrap(size);
-    if (fits(lines.length, size)) return { lines, size, cut: false };
+    if (fits(lines.length, size) && wide(size)) return { lines, size, cut: false };
+  }
+  if (zone.one_line) {
+    const room = Math.max(0, Math.floor((boxH - extra(bottom)) / lineH(bottom)));
+    const lines = rows.slice(0, room).map((r) => ellipsize(r, bottom, boxW - 2 * padX(bottom)));
+    return { lines, size: bottom, cut: true };
   }
   const lines = wrap(bottom);
   let keep = lines.slice(0, Math.max(0, Math.floor((boxH - extra(bottom)) / lineH(bottom))));
@@ -352,7 +409,8 @@ const num = (n: number): string => String(Math.round(n * 100) / 100);
 // One backing as SVG: a flat panel at its opacity and, when it has a
 // feather, a gradient over the strip beyond the edge that is not the canvas
 // edge (lesson 7: the model is not trusted to leave the area empty).
-function backingSvg(name: string, b: Backing, W: number, H: number, backing: string): string[] {
+function backingSvg(name: string, b: Backing, W: number, H: number, paint: Paint): string[] {
+  const backing = b.tone === 'lead' ? paint.panel : paint.backing;
   const [x, y, w, h] = b.box;
   const out: string[] = [];
   const fade = b.feather * H;
@@ -373,6 +431,40 @@ function backingSvg(name: string, b: Backing, W: number, H: number, backing: str
   }
   out.push(`<rect x="${num(px)}" y="${num(y * H)}" width="${num(pw)}" height="${num(h * H)}" fill="${backing}" fill-opacity="${b.opacity}"/>`);
   return out;
+}
+
+const copyIsCjk = (copy: CopyDraft): boolean => [...copy.headline].some(isCjk);
+
+// The note shown in the QR card when the member gave no join link.
+function joinNoteSvg(cjk: boolean, x: number, y: number, w: number, h: number): string[] {
+  const note = cjk ? '請補上加入連結' : 'Add your join link';
+  const zone: TextZone = {
+    id: 'join-note',
+    kind: 'text',
+    box: [0, 0, 1, 1],
+    var: 'join_link',
+    max_chars: 40,
+    size_pt: Math.floor(w * 0.12),
+    min_pt: 10,
+    weight: 700,
+    line_height: 1.3,
+    style: 'plain',
+    align: 'center',
+    one_line: false,
+    backing: null,
+  };
+  const pad = w * 0.08;
+  const placed = fitRows([note], zone, w - 2 * pad, h - 2 * pad);
+  const lineH = placed.size * zone.line_height;
+  const top = y + (h - placed.lines.length * lineH) / 2;
+  return [
+    `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" fill="#ffffff"/>`,
+    `<rect x="${num(x + pad / 2)}" y="${num(y + pad / 2)}" width="${num(w - pad)}" height="${num(h - pad)}" fill="none" stroke="#6b6b6b" stroke-width="3" stroke-dasharray="14 10"/>`,
+    ...placed.lines.map(
+      (line, i) =>
+        `<text x="${num(x + w / 2)}" y="${num(top + i * lineH + (lineH - placed.size) / 2 + placed.size * 0.88)}" text-anchor="middle" font-family="Noto Sans TC" font-weight="700" font-size="${placed.size}" fill="#1a1a1a">${esc(line)}</text>`,
+    ),
+  ];
 }
 
 function copyValue(copy: CopyDraft, name: string): string | string[] | undefined {
@@ -401,7 +493,11 @@ function rowsFor(
   flags: string[],
 ): string[] {
   const raw = copyValue(input.copy, zone.var) ?? input.values?.[zone.var];
-  const list = (Array.isArray(raw) ? raw : raw === undefined ? [] : [raw]).map((r) => r.trim()).filter((r) => r !== '');
+  let list = (Array.isArray(raw) ? raw : raw === undefined ? [] : [raw]).map((r) => r.trim()).filter((r) => r !== '');
+  // A variable with a fallback (the default call to action) fills an empty
+  // field in the language of the headline.
+  const fallback = input.template.variables.find((v) => v.name === zone.var)?.fallback;
+  if (list.length === 0 && fallback !== undefined) list = [copyIsCjk(input.copy) ? fallback['zh-TW'] : fallback.en];
   const rows = repeatMax === undefined ? list.slice(0, 1) : list.slice(0, repeatMax);
   if (repeatMax !== undefined && list.length > repeatMax) flags.push(`too_many:${zone.id}`);
   if (rows.some((r) => [...r].length > zone.max_chars)) flags.push(`too_long:${zone.id}`);
@@ -420,27 +516,46 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
   const { width: W, height: H } = input.format.canvas;
   const zones = input.template.formats[input.format.id];
   if (zones === undefined) throw new PosterError('compose_failed');
+  // A code-text-only template's layout (treatment, safe bands, zone inks)
+  // exists only in the compose path; the job contract already refuses model
+  // mode for it, so reaching it here is a caller error.
+  if (input.template.compose_only && input.text_mode !== 'compose') throw new PosterError('invalid_request');
   const gaps: string[] = [];
   const flags: string[] = [];
-  const parts: string[] = [
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`,
-    `<image href="data:${input.picture.mime_type};base64,${input.picture.data.toString('base64')}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/>`,
-  ];
-  input.fixed?.regions.forEach(([rx, ry, rw, rh], i) => {
+  const composing = input.text_mode === 'compose';
+  const paint = paintOf(input);
+  // A treated picture (template 1.4 Story) is blurred and dimmed by code, in
+  // compose mode only; it replaces the sharp picture and the fixed regions.
+  const treatment = composing ? zones.treatment : undefined;
+  const parts: string[] = [`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`];
+  if (treatment === undefined) {
+    parts.push(
+      `<image href="data:${input.picture.mime_type};base64,${input.picture.data.toString('base64')}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/>`,
+    );
+  } else {
+    // The blurred picture is drawn past the canvas edge so the blur has no
+    // transparent rim; the canvas clips it.
+    const sigma = treatment.blur * W;
+    const pad = Math.ceil(sigma * 3);
+    parts.push(
+      `<defs><filter id="soft" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="${num(sigma)}"/></filter><clipPath id="canvas"><rect x="0" y="0" width="${W}" height="${H}"/></clipPath></defs>`,
+      `<g clip-path="url(#canvas)"><image href="data:${input.picture.mime_type};base64,${input.picture.data.toString('base64')}" x="${-pad}" y="${-pad}" width="${W + 2 * pad}" height="${H + 2 * pad}" preserveAspectRatio="xMidYMid slice" filter="url(#soft)"/></g>`,
+      `<rect x="0" y="0" width="${W}" height="${H}" fill="${paint.backing}" fill-opacity="${treatment.dim}"/>`,
+    );
+  }
+  for (const [i, [rx, ry, rw, rh]] of (treatment === undefined ? (input.fixed?.regions ?? []) : []).entries()) {
     // Whole canvas pixels, so the clip edge never blends the two pictures.
     const x = Math.round(rx * W);
     const y = Math.round(ry * H);
     const w = Math.round(rw * W);
     const h = Math.round(rh * H);
     const original = input.fixed?.original;
-    if (original === undefined || w < 1 || h < 1) return;
+    if (original === undefined || w < 1 || h < 1) continue;
     parts.push(
       `<clipPath id="fixed${i}"><rect x="${x}" y="${y}" width="${w}" height="${h}"/></clipPath>`,
       `<image href="data:${original.mime_type};base64,${original.data.toString('base64')}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice" clip-path="url(#fixed${i})"/>`,
     );
-  });
-  const composing = input.text_mode === 'compose';
-  const paint = paintOf(input);
+  }
   let qrDrawn = false;
   const missing = (name: string): void => {
     if (!gaps.includes(name)) gaps.push(name);
@@ -451,13 +566,13 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
   // code composites in every mode (IM-03, the composited-only text kinds).
   const sourceOf = (name: string): string | undefined => input.template.variables.find((v) => v.name === name)?.source;
   const tenantZones = zones.zones.filter((z): z is TextZone => z.kind === 'text' && sourceOf(z.var) === 'tenant');
-  if (composing) for (const [name, b] of Object.entries(zones.backings)) parts.push(...backingSvg(name, b, W, H, paint.backing));
+  if (composing) for (const [name, b] of Object.entries(zones.backings)) parts.push(...backingSvg(name, b, W, H, paint));
   else {
     // In model mode the only backings drawn are the ones the tenant zones
     // sit on: the approved exact fields keep the code layer under them.
     const named = new Set(tenantZones.map((z) => z.backing).filter((n): n is string => n !== null));
     for (const [name, b] of Object.entries(zones.backings)) {
-      if (named.has(name)) parts.push(...backingSvg(name, b, W, H, paint.backing));
+      if (named.has(name)) parts.push(...backingSvg(name, b, W, H, paint));
     }
   }
   for (const zone of zones.zones) {
@@ -475,6 +590,21 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
       parts.push(
         `<image href="data:${input.logo.mime_type};base64,${input.logo.data.toString('base64')}" x="${Math.round(x * W)}" y="${Math.round(y * H)}" width="${Math.round(w * W)}" height="${Math.round(h * H)}" preserveAspectRatio="xMidYMid meet"/>`,
       );
+    } else if (zone.kind === 'qr') {
+      // The scan-code card: code draws the QR of the member's link. With no
+      // link the zone shows a plain note and the gap is listed; the rest of
+      // the poster still renders.
+      const link = input.join_link?.trim() ?? '';
+      const [x, y, w, h] = zone.box;
+      if (link === '') {
+        missing(zone.var);
+        parts.push(...joinNoteSvg(copyIsCjk(input.copy), x * W, y * H, w * W, h * H));
+      } else {
+        // The symbol's own width carries the size rule (MIN_QR_WIDTH of the
+        // canvas), the quiet zone excluded.
+        parts.push(...qrCardSvg(link, x * W, y * H, w * W, Math.ceil(MIN_QR_WIDTH * W)));
+        qrDrawn = true;
+      }
     } else if (zone.kind === 'image') {
       // A QR zone takes the approved QR image; any other image zone (a menu
       // photo) has no tenant image source yet, so the gap is listed.
@@ -493,15 +623,20 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
       const boxW = w * W;
       const boxH = h * H;
       const placed = fitRows(rows, zone, boxW, boxH);
-      if (placed.cut) flags.push(`cut:${zone.id}`);
+      if (placed.cut) {
+        // A one-line zone's truncation is a too-long row, not a cut block.
+        const flag = `${zone.one_line ? 'too_long' : 'cut'}:${zone.id}`;
+        if (!flags.includes(flag)) flags.push(flag);
+      }
       const chip = zone.style === 'chip';
       const lineH = placed.size * (chip ? 1.4 : zone.line_height);
       const padX = chip ? placed.size * CTA_PAD_X : 0;
       const padY = chip ? placed.size * CTA_PAD_Y : 0;
+      const centred = zone.align === 'center';
       if (chip && placed.lines.length > 0) {
         const chipW = Math.min(boxW, Math.max(...placed.lines.map((l) => textWidth(l, placed.size))) + 2 * padX);
         parts.push(
-          `<rect x="${num(x * W)}" y="${num(y * H)}" width="${num(chipW)}" height="${num(placed.lines.length * lineH + padY)}" rx="${num(placed.size * CTA_RADIUS)}" fill="${paint.accent}"/>`,
+          `<rect x="${num(centred ? x * W + (boxW - chipW) / 2 : x * W)}" y="${num(y * H)}" width="${num(chipW)}" height="${num(placed.lines.length * lineH + padY)}" rx="${num(placed.size * CTA_RADIUS)}" fill="${paint.chip}"/>`,
         );
       }
       placed.lines.forEach((line, i) => {
@@ -509,7 +644,7 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
         // ascent) is centred in it.
         const base = y * H + padY / 2 + i * lineH + (lineH - placed.size) / 2 + placed.size * 0.88;
         parts.push(
-          `<text x="${num(x * W + padX)}" y="${num(base)}" font-family="Noto Sans TC" font-weight="${chip ? 700 : zone.weight}" font-size="${placed.size}" fill="${chip ? paint.chipText : paint.text}">${esc(line)}</text>`,
+          `<text x="${num(centred ? x * W + boxW / 2 : x * W + padX)}" y="${num(base)}"${centred ? ' text-anchor="middle"' : ''} font-family="Noto Sans TC" font-weight="${chip ? 700 : zone.weight}" font-size="${placed.size}" fill="${chip ? paint.chipText : paint.text}">${esc(line)}</text>`,
         );
       });
     }
@@ -558,6 +693,8 @@ function overlayLayer(input: ComposeInput, W: number, H: number, paint: Paint, q
     weight: 400,
     line_height: 1.35,
     style: 'plain',
+    align: 'left',
+    one_line: false,
     backing: null,
   };
   const placed = fitRows(rows, zone, boxW, 0.2 * H - margin);
