@@ -67,13 +67,24 @@ for (const t of activeTemplates()) {
   for (const id of Object.keys(t.formats)) {
     test(`backing (${t.id} ${id}): pixels behind the text keep WCAG AA large-text contrast on a bright busy picture`, () => {
       const f = fmt(id);
+      // A treated format (blurred, dimmed picture, no backing) has its own
+      // contrast test in the template's file.
+      if (t.formats[id]?.treatment !== undefined) return;
       const input = { picture: { data: BRIGHT, mime_type: 'image/png' as const }, copy: TEST_DRAFT, text_mode: 'compose' as const, format: f, template: t };
       // Skip the logo corner and the logo-free margin has no glyphs; the band's own left margin is pure backing.
       const worst = worstBacking(renderPoster(input).png, t, f, 0);
       assert.ok(contrast(worst) >= 3, `contrast ${contrast(worst).toFixed(2)} below 3:1 (backing luminance ${worst.toFixed(3)})`);
       // The leak check must be able to fail: the same picture without a
-      // backing (text_mode model, no text layer) has bright pixels there.
-      const bare = worstBacking(renderPoster({ ...input, text_mode: 'model' }).png, t, f, 0);
+      // backing has bright pixels there. A code-text-only template (1.4)
+      // draws no model layer, so its bare baseline is the same layout with
+      // the backings removed rather than the model mode.
+      let bareInput: Record<string, unknown> = { ...input, text_mode: 'model' };
+      if (t.compose_only) {
+        const stripped: any = structuredClone(t);
+        stripped.formats[id].backings = {};
+        bareInput = { ...input, template: stripped };
+      }
+      const bare = worstBacking(renderPoster(bareInput).png, t, f, 0);
       assert.ok(contrast(bare) < 3, 'the bright fixture is not bright enough to prove the check');
     });
   }
@@ -260,9 +271,13 @@ test('IM-13: a three-colour brand yields the selected dominant tint and exactly 
   // The third colour is never spent: swapping it changes nothing.
   assert.equal(svg, posterSvg({ ...input, colours: ['#336699', '#cc9944', '#ff0000'] }), 'the one-accent limit');
   // A template naming brand.secondary moves the dominant and the accent slot.
+  // The next colour (#336699, lightened to #538cc6) reads at neither 4.5:1
+  // against the dark backing nor the light text, so the chip is not spent on
+  // it: it falls back to the neutral pair — the backing fill with light ink.
   const svg2 = posterSvg({ ...input, template: parseTemplate(withDominant(LEGACY, 'brand.secondary')) });
   assert.ok(svg2.includes('#362c1c'), 'the secondary-derived backing');
-  assert.ok(svg2.includes('fill="#538cc6"'), 'the accent follows the next colour');
+  assert.ok(/rx="[\d.]+" fill="#362c1c"/.test(svg2), 'the unreadable accent falls back to the neutral chip');
+  assert.ok(!svg2.includes('fill="#538cc6"'), 'an accent the chip cannot read is not spent');
 });
 
 // --- IM-09: the layout teardown's accent rule is the one the template check reads

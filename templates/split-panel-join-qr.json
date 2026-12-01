@@ -1,0 +1,455 @@
+{
+  "id": "split-panel-join-qr",
+  "name": {
+    "zh-TW": "分割版面，加入頻道掃碼",
+    "en": "Join our channel: photo above, brand panel with a QR"
+  },
+  "category": "food-beverage",
+  "purpose": "conversion",
+  "version": 1,
+  "status": "active",
+  "default_for_purpose": false,
+  "compose_only": true,
+  "formats": {
+    "ig-4x5": {
+      "zones": [
+        {
+          "id": "picture",
+          "kind": "picture",
+          "box": [
+            0,
+            0,
+            1,
+            0.55
+          ]
+        },
+        {
+          "id": "headline",
+          "kind": "text",
+          "box": [
+            0.06,
+            0.575,
+            0.52,
+            0.115
+          ],
+          "var": "headline",
+          "max_chars": 20,
+          "size_pt": 56,
+          "min_pt": 40,
+          "weight": 700,
+          "line_height": 1.3,
+          "style": "plain",
+          "backing": "panel"
+        },
+        {
+          "id": "benefits",
+          "kind": "text",
+          "box": [
+            0.06,
+            0.705,
+            0.52,
+            0.17
+          ],
+          "var": "selling_points",
+          "max_chars": 12,
+          "size_pt": 42,
+          "min_pt": 32,
+          "weight": 400,
+          "line_height": 1.4,
+          "style": "plain",
+          "one_line": true,
+          "backing": "panel"
+        },
+        {
+          "id": "qr",
+          "kind": "qr",
+          "box": [
+            0.62,
+            0.575,
+            0.33,
+            0.264
+          ],
+          "var": "join_link"
+        },
+        {
+          "id": "logo",
+          "kind": "logo",
+          "box": [
+            0.62,
+            0.848,
+            0.05,
+            0.04
+          ],
+          "var": "logo"
+        },
+        {
+          "id": "shop-name",
+          "kind": "text",
+          "box": [
+            0.68,
+            0.848,
+            0.27,
+            0.04
+          ],
+          "var": "shop_name",
+          "max_chars": 20,
+          "size_pt": 28,
+          "min_pt": 16,
+          "weight": 400,
+          "line_height": 1.3,
+          "style": "plain",
+          "one_line": true,
+          "backing": "panel"
+        },
+        {
+          "id": "cta",
+          "kind": "text",
+          "box": [
+            0.62,
+            0.898,
+            0.33,
+            0.07
+          ],
+          "var": "cta",
+          "max_chars": 12,
+          "size_pt": 38,
+          "min_pt": 26,
+          "weight": 700,
+          "line_height": 1.4,
+          "style": "chip",
+          "align": "center",
+          "backing": "panel"
+        }
+      ],
+      "backings": {
+        "panel": {
+          "box": [
+            0,
+            0.55,
+            1,
+            0.45
+          ],
+          "opacity": 1,
+          "feather": 0,
+          "tone": "lead"
+        }
+      }
+    },
+    "square-1x1": {
+      "zones": [
+        {
+          "id": "picture",
+          "kind": "picture",
+          "box": [
+            0,
+            0,
+            1,
+            0.5
+          ]
+        },
+        {
+          "id": "headline",
+          "kind": "text",
+          "box": [
+            0.06,
+            0.52,
+            0.54,
+            0.14
+          ],
+          "var": "headline",
+          "max_chars": 20,
+          "size_pt": 52,
+          "min_pt": 38,
+          "weight": 700,
+          "line_height": 1.3,
+          "style": "plain",
+          "backing": "panel"
+        },
+        {
+          "id": "benefits",
+          "kind": "text",
+          "box": [
+            0.06,
+            0.67,
+            0.54,
+            0.19
+          ],
+          "var": "selling_points",
+          "max_chars": 12,
+          "size_pt": 42,
+          "min_pt": 32,
+          "weight": 400,
+          "line_height": 1.4,
+          "style": "plain",
+          "one_line": true,
+          "backing": "panel"
+        },
+        {
+          "id": "qr",
+          "kind": "qr",
+          "box": [
+            0.62,
+            0.5,
+            0.33,
+            0.33
+          ],
+          "var": "join_link"
+        },
+        {
+          "id": "logo",
+          "kind": "logo",
+          "box": [
+            0.62,
+            0.845,
+            0.05,
+            0.05
+          ],
+          "var": "logo"
+        },
+        {
+          "id": "shop-name",
+          "kind": "text",
+          "box": [
+            0.68,
+            0.845,
+            0.27,
+            0.05
+          ],
+          "var": "shop_name",
+          "max_chars": 20,
+          "size_pt": 28,
+          "min_pt": 16,
+          "weight": 400,
+          "line_height": 1.3,
+          "style": "plain",
+          "one_line": true,
+          "backing": "panel"
+        },
+        {
+          "id": "cta",
+          "kind": "text",
+          "box": [
+            0.62,
+            0.905,
+            0.33,
+            0.075
+          ],
+          "var": "cta",
+          "max_chars": 12,
+          "size_pt": 36,
+          "min_pt": 26,
+          "weight": 700,
+          "line_height": 1.4,
+          "style": "chip",
+          "align": "center",
+          "backing": "panel"
+        }
+      ],
+      "backings": {
+        "panel": {
+          "box": [
+            0,
+            0.5,
+            1,
+            0.5
+          ],
+          "opacity": 1,
+          "feather": 0,
+          "tone": "lead"
+        }
+      }
+    },
+    "story-9x16": {
+      "zones": [
+        {
+          "id": "picture",
+          "kind": "picture",
+          "box": [
+            0,
+            0.65,
+            1,
+            0.35
+          ]
+        },
+        {
+          "id": "headline",
+          "kind": "text",
+          "box": [
+            0.08,
+            0.21,
+            0.84,
+            0.09
+          ],
+          "var": "headline",
+          "max_chars": 26,
+          "size_pt": 60,
+          "min_pt": 44,
+          "weight": 700,
+          "line_height": 1.3,
+          "style": "plain",
+          "align": "center",
+          "backing": null
+        },
+        {
+          "id": "qr",
+          "kind": "qr",
+          "box": [
+            0.31,
+            0.32,
+            0.38,
+            0.21375
+          ],
+          "var": "join_link"
+        },
+        {
+          "id": "logo",
+          "kind": "logo",
+          "box": [
+            0.29,
+            0.545,
+            0.055,
+            0.0309375
+          ],
+          "var": "logo"
+        },
+        {
+          "id": "shop-name",
+          "kind": "text",
+          "box": [
+            0.355,
+            0.545,
+            0.345,
+            0.032
+          ],
+          "var": "shop_name",
+          "max_chars": 20,
+          "size_pt": 30,
+          "min_pt": 16,
+          "weight": 400,
+          "line_height": 1.3,
+          "style": "plain",
+          "one_line": true,
+          "backing": null
+        },
+        {
+          "id": "cta",
+          "kind": "text",
+          "box": [
+            0.25,
+            0.59,
+            0.5,
+            0.045
+          ],
+          "var": "cta",
+          "max_chars": 12,
+          "size_pt": 40,
+          "min_pt": 28,
+          "weight": 700,
+          "line_height": 1.4,
+          "style": "chip",
+          "align": "center",
+          "backing": null
+        }
+      ],
+      "backings": {},
+      "treatment": {
+        "blur": 0.012,
+        "dim": 0.75
+      }
+    }
+  },
+  "variables": [
+    {
+      "name": "headline",
+      "source": "copy"
+    },
+    {
+      "name": "sub",
+      "source": "copy"
+    },
+    {
+      "name": "body",
+      "source": "copy"
+    },
+    {
+      "name": "selling_points",
+      "source": "copy",
+      "repeat": {
+        "max": 3
+      }
+    },
+    {
+      "name": "cta",
+      "source": "copy",
+      "fallback": {
+        "zh-TW": "掃碼加入",
+        "en": "Scan to join"
+      }
+    },
+    {
+      "name": "join_link",
+      "source": "tenant"
+    },
+    {
+      "name": "logo",
+      "source": "tenant"
+    },
+    {
+      "name": "shop_name",
+      "source": "tenant"
+    }
+  ],
+  "picture": {
+    "subject": "the hero subject the brief and the brand profile describe, filling the upper half of the frame on a calm, simple background",
+    "frame_share": 0.5,
+    "position": "upper",
+    "empty_area": {
+      "position": "lower",
+      "share": 0.45
+    },
+    "light": "soft warm light from the left, diffused, with a gentle glow on the subject's edge and a soft shadow falling to the right",
+    "text_in_picture": false,
+    "composition": "HERO_THREE_QUARTER",
+    "dominant": "brand.primary",
+    "per_format": {
+      "square-1x1": {
+        "empty_area": {
+          "position": "lower",
+          "share": 0.5
+        }
+      },
+      "story-9x16": {
+        "frame_share": 0.35,
+        "position": "lower",
+        "empty_area": {
+          "position": "upper",
+          "share": 0.65
+        }
+      }
+    }
+  },
+  "required_fields": [
+    "headline"
+  ],
+  "optional_fields": [
+    "sub",
+    "body",
+    "selling_points",
+    "cta",
+    "join_link",
+    "logo",
+    "shop_name"
+  ],
+  "copy_shape": {
+    "include": [
+      "headline",
+      "selling_points",
+      "cta"
+    ],
+    "omit": [
+      "sub",
+      "body"
+    ],
+    "note": "A benefit headline (4-14 Chinese characters or 2-6 English words), up to three join benefits of one short line each (at most 12 Chinese characters), and a call to action (default: scan to join). Story shows the headline and the call only. No price, no discount figure the brief did not give."
+  }
+}
