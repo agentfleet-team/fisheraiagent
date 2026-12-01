@@ -172,12 +172,17 @@ export function positionAdviceKeys(input: AdviceInput): string[] {
   return keys;
 }
 
-// The labels of the loaded rows a member never reads (CP-24): the rule ids, the
-// rule names without their bracket, and the bracket words (Sharp). The words
-// ladder and rung come from the position base (METHOD_TERMS).
+const bracketWords = (p: Procedure): string[] => [...p.rule.matchAll(/\(([A-Za-z]+)\)/g)].map((m) => (m[1] ?? '').trim().toLowerCase());
+
+// The bracket words of the rule names (Sharp) are plain English: refused only
+// as a label (vocabulary.ts), never inside a sentence.
+export const PROCEDURE_LABEL_WORDS: readonly string[] = [...new Set(PROCEDURES.flatMap(bracketWords).filter((t) => t !== ''))];
+
+// The labels of the loaded rows a member never reads (CP-24): the rule ids and
+// the rule names without their bracket. They are refused in any position.
 export const PROCEDURE_LABELS: readonly string[] = [
   ...new Set(
-    PROCEDURES.flatMap((p) => [p.id, p.rule.replace(/\s*\([^)]*\)/g, ''), ...[...p.rule.matchAll(/\(([A-Za-z]+)\)/g)].map((m) => m[1] ?? '')])
+    PROCEDURES.flatMap((p) => [p.id, p.rule.replace(/\s*\([^)]*\)/g, '')])
       .map((t) => t.trim().toLowerCase())
       .filter((t) => t !== ''),
   ),

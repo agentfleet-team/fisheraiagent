@@ -338,11 +338,15 @@ test('P8: a newly written contrast in a revision that names a rival is withheld;
 });
 
 test('label rule: procedure labels are refused in every member-visible field; ordinary words and the member\'s own words pass', async () => {
-  for (const patch of [{ sub: 'Sharp tea with orange peel' }, { sub: 'A ladder for a warmer winter' }, { angle: 'Two-step contrast' }, { angle: 'P13' }, { feeling: 'S1 calm' }, { cta: 'Role stance' }]) {
+  for (const patch of [{ angle: 'Sharp' }, { angle: 'Method: Sharp' }, { sub: 'Ladder' }, { angle: 'Two-step contrast' }, { angle: 'P13' }, { feeling: 'S1 calm' }, { cta: 'Role stance' }]) {
     const r = checkDraft(withVersions([patch]), SOURCES);
     assert.equal(!r.ok && r.kind, 'unreadable', JSON.stringify(patch));
   }
-  const repaired = await runJob([withVersions([{ sub: 'Sharp tea with orange peel' }, { angle: 'P13' }]), withVersions([])], A_PROFILE);
+  for (const ordinary of [{ sub: 'Sharp tea with orange peel' }, { sub: 'Smoked tea with a sharp orange note' }, { sub: 'Climb a ladder to a warm cup' }]) {
+    const ok = checkDraft(withVersions([ordinary]), SOURCES);
+    assert.ok(ok.ok || ok.kind !== 'unreadable', `ordinary use passes: ${JSON.stringify(ordinary)}`);
+  }
+  const repaired = await runJob([withVersions([{ angle: 'P13' }]), withVersions([])], A_PROFILE);
   assert.equal(repaired.view?.status, 'done');
   assert.doesNotMatch(JSON.stringify(repaired.view?.result), /sharp|\bP13\b|ladder/i);
   const stuck = await runJob([withVersions([{ angle: 'Two-step contrast' }])], A_PROFILE);
@@ -351,6 +355,26 @@ test('label rule: procedure labels are refused in every member-visible field; or
   assert.ok(clean.ok || clean.kind !== 'unreadable', 'control: a clean draft passes');
   const own = checkDraft(withVersions([{ sub: 'Sharp tea with orange peel' }]), { ...SOURCES, brief: `${GOLDEN.brief} Our tea is called Sharp.` });
   assert.ok(own.ok || own.kind !== 'unreadable', 'the member\'s own word stays');
-  const rev = checkRevision(JSON.stringify({ changes: { sub: 'A ladder for a warmer winter' }, angle: 'Two-step contrast' }), { brief: GOLDEN.brief, brandText: GOLDEN.brand_text, comment: 'x', previous: { headline: 'A', sub: 'B', body: 'C', cta: 'D', selling_points: [] }, assumptions: { purpose: { value: 'conversion', given: true }, audience: { value: 'x', given: false }, platform: { value: 'y', given: false } }, lockedFields: new Set<string>(), questions: [], replacements: {}, givenPurpose: GOLDEN.purpose });
+  const rev = checkRevision(JSON.stringify({ changes: { sub: 'Ladder' }, angle: 'Two-step contrast' }), { brief: GOLDEN.brief, brandText: GOLDEN.brand_text, comment: 'x', previous: { headline: 'A', sub: 'B', body: 'C', cta: 'D', selling_points: [] }, assumptions: { purpose: { value: 'conversion', given: true }, audience: { value: 'x', given: false }, platform: { value: 'y', given: false } }, lockedFields: new Set<string>(), questions: [], replacements: {}, givenPurpose: GOLDEN.purpose });
   assert.equal(!rev.ok && rev.kind, 'unreadable');
+});
+
+test('P8 in a revision: a rival named in a revised selling point is withheld', () => {
+  const previous = { headline: 'A winter tin', sub: 'Smoked black tea', body: 'The tin keeps the tea fresh.', cta: 'Order your winter tin', selling_points: [] };
+  const base = { brief: GOLDEN.brief, brandText: GOLDEN.brand_text, comment: 'more vivid', previous, assumptions: GOLDEN.model_output.assumptions ?? { purpose: { value: 'conversion', given: true }, audience: { value: 'commuters', given: false }, platform: { value: 'poster', given: false } }, lockedFields: new Set<string>(), questions: [], replacements: {}, givenPurpose: GOLDEN.purpose, position: A_PROFILE.position };
+  const point = (benefit: string) => JSON.stringify({ changes: { selling_points: [{ feature: 'reusable tin', benefit, source: 'BRAND', quote: 'pack it in a reusable tin' }] } });
+  const named = checkRevision(point('less waste than corner mart'), base);
+  assert.equal(!named.ok && named.kind, 'unsupported');
+  const factual = checkRevision(point('less waste than a paper bag'), base);
+  assert.notEqual(!factual.ok && factual.kind, 'unsupported', 'control: a factual contrast stays');
+});
+
+test('S1: the find-and-buy line is counted over the versions that ship', () => {
+  const position = { ...A_PROFILE.position, availability: { address: '12 Harbour Lane' } };
+  const src = { ...SOURCES, brief: `${SOURCES.brief} Shop at 12 Harbour Lane.`, position };
+  const r = checkDraft(withVersions([{ sub: 'Unlike corner mart, find us at 12 Harbour Lane' }]), src);
+  assert.equal(!r.ok && r.kind, 'unsupported');
+  assert.ok(!r.ok && r.problems.some((p) => p.includes('no version carries a find-and-buy line')), 'the repair asks for the line in a version that can ship');
+  const carried = checkDraft(withVersions([{ sub: 'Unlike corner mart, find us at 12 Harbour Lane' }, { sub: 'Find us at 12 Harbour Lane' }]), src);
+  assert.ok(!carried.ok && !carried.problems.some((p) => p.includes('no version carries a find-and-buy line')), 'control: a shipping version holds the line');
 });

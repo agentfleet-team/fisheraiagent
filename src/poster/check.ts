@@ -630,11 +630,16 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   // A rank claim needs a proof item: the brief's proof list or the position's own.
   const proof = [...parsed.brief.proof.items, ...(sources.position?.proof ?? [])];
   // S1: the find-and-buy line is required in at least one version; S2: every version reuses one or two signature items.
-  const noFindBuy = drafts.length > 0 && drafts.every((d) => findBuyMissing(`${draftText(d)}\n${d.note ?? ''}`, sources.position));
+  // Both are counted over the versions that ship: P8 and the claims judge withhold first.
+  const judgedUnsupported = (sources.scores ?? []).flatMap((s, i) => (s.unsupported ? [i] : []));
+  const rivalVersions = rivals.flatMap((r, i) => (r.length > 0 ? [i] : []));
+  const withheld = new Set([...judgedUnsupported, ...rivalVersions]);
+  const shipping = drafts.filter((_, i) => !withheld.has(i));
+  const noFindBuy = shipping.length > 0 && shipping.every((d) => findBuyMissing(`${draftText(d)}\n${d.note ?? ''}`, sources.position));
   const required: string[] = [
     ...(noFindBuy ? ['no version carries a find-and-buy line: put the address, the opening hours or the way to order from the position lines, word for word, in at least one version'] : []),
     ...drafts.flatMap((d, i) =>
-      versionProcedureKeys(`${draftText(d)}\n${d.note ?? ''}`, sources.position).includes(ASSETS_UNUSED_KEY)
+      withheld.has(i) ? [] : versionProcedureKeys(`${draftText(d)}\n${d.note ?? ''}`, sources.position).includes(ASSETS_UNUSED_KEY)
         ? [`version ${i + 1}: reuse one or two of the signature phrase and signature marks, never none and never more than two, word for word`]
         : [],
     ),
@@ -663,9 +668,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     formula: v.formula,
     ...(v.learned_want === undefined ? {} : { learned_want: v.learned_want }),
   }));
-  const judgedUnsupported = (sources.scores ?? []).flatMap((s, i) => (s.unsupported ? [i] : []));
   // P8: a version that names a rival the member listed is withheld like an unsupported claim.
-  const rivalVersions = rivals.flatMap((r, i) => (r.length > 0 ? [i] : []));
   const unsupported = [...new Set([...judgedUnsupported, ...rivalVersions])].sort((a, b) => a - b);
   const unsupportedClaims: Record<number, string[]> = {};
   for (const i of judgedUnsupported) {
@@ -848,7 +851,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   // are the member's own text and are not held to the guide's length rules.
   if (patchedPoints !== undefined) problems.push(...fabProblems(patchedPoints, `${sources.brief}\n${sources.comment}`, sources.brandText));
   const replaced = new Set(Object.keys(sources.replacements));
-  const written = new Set(Object.keys(patchedText).filter((f) => !replaced.has(f)));
+  const written = new Set([...Object.keys(patchedText), ...(patchedPoints === undefined ? [] : ['selling_points'])].filter((f) => !replaced.has(f)));
   const quality = changedFieldProblems(
     [
       ...(on('fields') ? fieldRuleProblems(draft, purpose, sources.brief) : []),
