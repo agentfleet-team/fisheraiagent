@@ -350,7 +350,8 @@ test('label rule: procedure labels are refused in every member-visible field; or
   assert.equal(repaired.view?.status, 'done');
   assert.doesNotMatch(JSON.stringify(repaired.view?.result), /sharp|\bP13\b|ladder/i);
   const stuck = await runJob([withVersions([{ angle: 'Two-step contrast' }])], A_PROFILE);
-  assert.equal(stuck.view?.status, 'failed', 'a label never reaches the member');
+  assert.equal(stuck.view?.status, 'done', 'a refused label ships the fixed fallback, not a failed job');
+  assert.doesNotMatch(JSON.stringify(stuck.view?.result), /two-step contrast/i, 'a label never reaches the member');
   const clean = checkDraft(withVersions([]), SOURCES);
   assert.ok(clean.ok || clean.kind !== 'unreadable', 'control: a clean draft passes');
   const own = checkDraft(withVersions([{ sub: 'Sharp tea with orange peel' }]), { ...SOURCES, brief: `${GOLDEN.brief} Our tea is called Sharp.` });
