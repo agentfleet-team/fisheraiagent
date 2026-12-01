@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import type { BrandProfile } from '../src/poster/contract.js';
 import { COPY_GUIDE_BLOCK } from '../src/poster/copyprompt.js';
 import { expertSection } from '../src/poster/guide/expert.js';
-import { REPLY_REPAIR_SYSTEM, buildReplyRepairPrompt, parseReplyRepair, replyProblems, trimReply, type ReplyCheckInput, type ReplyProblemId } from '../src/poster/guide/replycheck.js';
+import { REPLY_REPAIR_SYSTEM, buildReplyRepairPrompt, fallbackReply, parseReplyRepair, replyProblems, trimReply, type ReplyCheckInput, type ReplyProblemId } from '../src/poster/guide/replycheck.js';
 import { REPLY_BANDS, REPLY_GUIDE_LINES, TONE_DEFAULTS, memberWords, replyLocale, replyPromptLines, toneFor } from '../src/poster/guide/replystyle.js';
 import { CopyJobStore } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
@@ -184,6 +184,36 @@ test('pre-check: a term the member wrote is the member\'s own word', () => {
   assert.ok(!ids(`${REPLY_EN} ${swot}`, inputEn({ memberSource: `${GOLDEN.brief} Please run a SWOT.` })).includes('framework'));
 });
 
+test('pre-check: each framework name in a sentence is judged on its own', () => {
+  const mixed = 'We chose AIDA and SWOT.';
+  // The member owns SWOT only: AIDA is still a leak.
+  assert.ok(ids(`${REPLY_EN} ${mixed}`, inputEn({ memberSource: `${GOLDEN.brief} Please run a SWOT.` })).includes('code'), 'AIDA unowned beside owned SWOT');
+  // The member owns both: no finding.
+  assert.deepEqual(ids(`${REPLY_EN} ${mixed}`, inputEn({ memberSource: `${GOLDEN.brief} We ran AIDA and SWOT.` })), []);
+});
+
+test('pre-check: a reply of valid length that shows no insight, change or next step fails the shape check', () => {
+  const shapeless = `You asked for Copper Fern. ${'I have the brief in front of me and can see the page clearly. '.repeat(5)}`;
+  const input = inputEn({ memberSource: 'Copper Fern poster.', words: ['Copper Fern'], profile: undefined });
+  assert.ok(ids(shapeless, input).includes('shape'));
+  assert.deepEqual(replyProblems(REPLY_EN, inputEn()), []);
+  assert.deepEqual(replyProblems(REPLY_ZH, inputZh()), []);
+});
+
+test('pre-check: a reply still below the band has no safe form left after removal', () => {
+  const short = 'You asked for Copper Fern. Would you like another angle?';
+  const input = inputEn({ memberSource: 'Copper Fern poster.', words: ['Copper Fern'], profile: undefined });
+  assert.deepEqual(ids(short, input), ['length']);
+  assert.equal(trimReply(short, input), undefined);
+});
+
+test('fallback: the guide reply passes the same pre-check in every locale, for a missing reply and for a literal revision', () => {
+  for (const input of [inputEn(), inputZh(), inputZh({ locale: 'zh-CN' }), inputEn({ words: [] })]) {
+    assert.deepEqual(replyProblems(fallbackReply(input), input), []);
+    assert.deepEqual(replyProblems(fallbackReply(input, true), input), []);
+  }
+});
+
 // --- removal after the repair -----------------------------------------------
 
 test('removal: failing sentences are dropped, the rest ships; nothing banned survives', () => {
@@ -202,8 +232,8 @@ test('removal: failing sentences are dropped, the rest ships; nothing banned sur
   assert.deepEqual(replyProblems(cut, inputEn()).filter((p) => p.id === 'length'), []);
   // Nothing safe left: no reply.
   assert.equal(trimReply('As an AI I am sorry. I am sorry again.', inputEn()), undefined);
-  // A too-short reply has nothing to remove and stays.
-  assert.equal(trimReply('You asked for the winter tin of Tidewater Tea. Which angle do you want?', inputEn()), 'You asked for the winter tin of Tidewater Tea. Which angle do you want?');
+  // A reply still below the band after removal has no safe form: undefined, and the job decides between the fallback and no reply.
+  assert.equal(trimReply('You asked for the winter tin of Tidewater Tea. Which angle do you want?', inputEn()), undefined);
 });
 
 test('repair call: one targeted prompt with the reply as data; the answer is one strict JSON key', () => {
@@ -218,12 +248,16 @@ test('repair call: one targeted prompt with the reply as data; the answer is one
 
 // --- the job -----------------------------------------------------------------
 
-const withReply = (reply: string | undefined): string => JSON.stringify({ ...GOLDEN.model_output, ...(reply === undefined ? {} : { reply }) });
+const withReply = (reply: unknown): string => JSON.stringify({ ...GOLDEN.model_output, ...(reply === undefined ? {} : { reply }) });
 
-async function run(texts: string[], profile: BrandProfile = PROFILE_EN, brief: string = GOLDEN.brief) {
+// The job is done once its versions exist; a reply that still needs its one
+// repair call lands on the stored result a moment later. `awaitReply` polls for
+// that landing; a run that never delivers a reply passes `false`.
+async function run(texts: string[], profile: BrandProfile = PROFILE_EN, brief: string = GOLDEN.brief, opts: { writerLimitsMs?: { reply?: number }; awaitReply?: boolean } = {}) {
   const calls: FakeCall[] = [];
   const store = new CopyJobStore({
     logSink: () => undefined,
+    ...(opts.writerLimitsMs === undefined ? {} : { writerLimitsMs: opts.writerLimitsMs }),
     modelFactory: (provider, apiKey) => createCopyModel({ provider, apiKey, model: MODEL, fetchImpl: fakeProviderFetch({ provider: 'gemini', apiKey: apiKey === KEY ? KEY : apiKey, texts, calls }, MODEL) }),
   });
   const out = store.submit('m', { provider: 'gemini', brief, brand_text: GOLDEN.brand_text, purpose: GOLDEN.purpose, brand_profile: profile }, KEY);
@@ -232,6 +266,12 @@ async function run(texts: string[], profile: BrandProfile = PROFILE_EN, brief: s
   for (let i = 0; i < 400 && view && view.status !== 'done' && view.status !== 'failed'; i += 1) {
     await new Promise((r) => setTimeout(r, 5));
     view = store.get('m', out.jobId);
+  }
+  if (opts.awaitReply !== false) {
+    for (let i = 0; i < 200 && view?.status === 'done' && view.result?.reply === undefined; i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+      view = store.get('m', out.jobId);
+    }
   }
   return { view, writer: calls.filter((c) => c.body.includes('<brief>')), repairs: calls.filter((c) => c.body.includes('<reply>')) };
 }
@@ -262,15 +302,85 @@ test('job: when the repair is unusable the failing sentence is removed; the copy
   assert.ok((view?.result?.reply ?? '').includes('Tidewater Tea'));
 });
 
-test('job: a reply with nothing safe left is dropped and the copy still ships', async () => {
+test('job: a reply with nothing safe left is replaced by the guide fallback; the copy still ships', async () => {
   const { view } = await run([withReply('As an AI I am sorry. I am sorry again.'), JSON.stringify({ reply: 'As an AI I am sorry. I am sorry again.' })]);
   assert.equal(view?.status, 'done');
-  assert.equal(view?.result?.reply, undefined);
+  const reply = view?.result?.reply;
+  assert.ok(reply !== undefined);
+  assert.doesNotMatch(reply, /as an ai/i);
+  assert.deepEqual(replyProblems(reply, inputEn()), []);
   assert.equal(view?.result?.versions.length, 3);
 });
 
+test('job: a reply below the band after its one repair is replaced by the guide fallback', async () => {
+  const short = 'You asked for tea. Which angle do you want?';
+  const { view, repairs } = await run([withReply(short), JSON.stringify({ reply: short })]);
+  assert.equal(view?.status, 'done');
+  assert.equal(repairs.length, 1);
+  assert.equal(view?.result?.versions.length, 3);
+  const reply = view?.result?.reply;
+  assert.ok(reply !== undefined && reply !== short);
+  assert.deepEqual(replyProblems(reply, inputEn()), []);
+});
+
+test('job: a reply of the wrong type is ignored and costs no extra call', async () => {
+  const { view, repairs } = await run([withReply(42)], PROFILE_EN, GOLDEN.brief, { awaitReply: false });
+  assert.equal(view?.status, 'done', JSON.stringify(view?.error));
+  assert.equal(view?.result?.versions.length, 3);
+  assert.equal(view?.result?.reply, undefined);
+  assert.equal(repairs.length, 0);
+});
+
+test('job: a reply of valid length that shows only reflection is never delivered; the copy ships', async () => {
+  const shapeless = `You asked for Copper Fern. ${'I have the brief in front of me and can see the page clearly. '.repeat(5)}`;
+  // The seed is proven caught before the route is trusted to refuse it.
+  assert.ok(ids(shapeless, inputEn({ memberSource: 'Copper Fern poster.', words: ['Copper Fern'], profile: undefined })).includes('shape'));
+  const { view, repairs } = await run([withReply(shapeless), JSON.stringify({ reply: shapeless })]);
+  assert.equal(view?.status, 'done');
+  assert.equal(repairs.length, 1);
+  assert.equal(view?.result?.versions.length, 3);
+  const reply = view?.result?.reply;
+  assert.ok(reply !== undefined && reply !== shapeless);
+  assert.deepEqual(replyProblems(reply, inputEn()), []);
+});
+
+test('job: a stalled reply repair never holds the copy; one bounded attempt at most', async () => {
+  const calls: FakeCall[] = [];
+  let repairCalls = 0;
+  const provider = createCopyModel({ provider: 'gemini', apiKey: KEY, model: MODEL, fetchImpl: fakeProviderFetch({ provider: 'gemini', apiKey: KEY, texts: [withReply(`${REPLY_EN} As an AI I cannot taste the tea.`)], calls }, MODEL) });
+  const store = new CopyJobStore({
+    logSink: () => undefined,
+    writerLimitsMs: { reply: 50 },
+    modelFactory: () => (input) => {
+      if (input.prompt.includes('<reply>')) {
+        repairCalls += 1;
+        return new Promise(() => undefined);
+      }
+      return provider(input);
+    },
+  });
+  const out = store.submit('m', { provider: 'gemini', brief: GOLDEN.brief, brand_text: GOLDEN.brand_text, purpose: GOLDEN.purpose, brand_profile: PROFILE_EN }, KEY);
+  if (out.kind !== 'accepted') throw new Error('not accepted');
+  let view = store.get('m', out.jobId);
+  for (let i = 0; i < 400 && repairCalls === 0; i += 1) {
+    await new Promise((r) => setTimeout(r, 5));
+    view = store.get('m', out.jobId);
+  }
+  // The repair call is still in flight and the copy is already delivered.
+  assert.equal(repairCalls, 1);
+  assert.equal(view?.status, 'done');
+  assert.equal(view?.result?.versions.length, 3);
+  // The one attempt hits its limit; the trimmed reply lands and there is no retry.
+  for (let i = 0; i < 200 && view?.result?.reply === undefined; i += 1) {
+    await new Promise((r) => setTimeout(r, 5));
+    view = store.get('m', out.jobId);
+  }
+  assert.equal(view?.result?.reply, REPLY_EN);
+  assert.equal(repairCalls, 1);
+});
+
 test('job: no reply from the writer means no reply and no extra call', async () => {
-  const { view, repairs } = await run([withReply(undefined)]);
+  const { view, repairs } = await run([withReply(undefined)], PROFILE_EN, GOLDEN.brief, { awaitReply: false });
   assert.equal(view?.status, 'done');
   assert.equal(view?.result?.reply, undefined);
   assert.equal(repairs.length, 0);
@@ -283,7 +393,7 @@ test('job: the reply never shows an internal code even when the writer leaks one
   assert.doesNotMatch(JSON.stringify(view?.result?.reply ?? ''), /step 3/i);
 });
 
-test('job: a revision carries the reply of its own; a literal replacement makes no model call and carries none', async () => {
+test('job: a revision carries the reply of its own; a literal replacement makes no model call and gets the guide acknowledgment', async () => {
   const prev = { headline: GOLDEN.model_output.versions[0].headline, sub: GOLDEN.model_output.versions[0].sub, body: GOLDEN.model_output.versions[0].body, selling_points: [], cta: GOLDEN.model_output.versions[0].cta };
   const revise = async (comment: string, texts: string[]) => {
     const calls: FakeCall[] = [];
@@ -298,6 +408,10 @@ test('job: a revision carries the reply of its own; a literal replacement makes 
       await new Promise((r) => setTimeout(r, 5));
       view = store.get('m', out.jobId);
     }
+    for (let i = 0; i < 200 && view?.status === 'done' && view.result?.reply === undefined; i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+      view = store.get('m', out.jobId);
+    }
     return { view, calls };
   };
   const done = await revise('make the sub friendlier', [JSON.stringify({ changes: { sub: 'A friendlier line for the tin' }, reply: REPLY_EN })]);
@@ -308,5 +422,15 @@ test('job: a revision carries the reply of its own; a literal replacement makes 
   const literal = await revise('headline: A warmer cup for winter', []);
   assert.equal(literal.view?.status, 'done');
   assert.equal(literal.calls.length, 0);
-  assert.equal(literal.view?.result?.reply, undefined);
+  // No model call was made, so the guide acknowledges the member's own words
+  // in its own voice — a reply that passes the same pre-check it stands in for.
+  const ack = literal.view?.result?.reply;
+  assert.ok(typeof ack === 'string' && ack !== '');
+  assert.deepEqual(replyProblems(ack, inputEn({ memberSource: `${GOLDEN.brief}\n${GOLDEN.brand_text}\nheadline: A warmer cup for winter` })), []);
+  // The member's text still goes in byte-exact.
+  const version = literal.view?.result?.versions[0];
+  assert.equal(version?.headline, 'A warmer cup for winter');
+  assert.equal(version?.sub, prev.sub);
+  assert.equal(version?.body, prev.body);
+  assert.equal(version?.cta, prev.cta);
 });

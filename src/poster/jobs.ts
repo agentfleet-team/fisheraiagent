@@ -5,7 +5,7 @@ import { scoreVersions, type ScoreInput, type VersionScore } from './score.js';
 import { BLOCK_ORDER, FIELD_ORDER, NOTES_TITLE, SUGGESTIONS_TITLE, assumptionsHead, assumptionsLine, noteBlocks, normalizeQuestions, packFor, scopeLine } from './guide/checks.js';
 import { localizeLines } from './localize.js';
 import { isCjkBrief } from './guide/expert.js';
-import { REPLY_REPAIR_SYSTEM, buildReplyRepairPrompt, parseReplyRepair, replyProblems, trimReply, type ReplyCheckInput } from './guide/replycheck.js';
+import { REPLY_REPAIR_SYSTEM, buildReplyRepairPrompt, fallbackReply, parseReplyRepair, replyProblems, trimReply, type ReplyCheckInput } from './guide/replycheck.js';
 import { memberWords, replyLocale } from './guide/replystyle.js';
 import { positionProof, positionWord } from './guide/position.js';
 import { applyAnswers, applyReplacements, parseComment, type ParsedComment } from './comment.js';
@@ -43,7 +43,7 @@ export interface JobStoreDeps {
   now?: () => number;
   // Per-attempt limits of the writer calls, in milliseconds. Defaults:
   // WRITER_LIMIT_MS. The judge and score calls keep the provider limit.
-  writerLimitsMs?: Partial<Record<'draft' | 'revise', number>>;
+  writerLimitsMs?: Partial<Record<'draft' | 'revise' | 'reply', number>>;
 }
 
 // One repair call after a failed check, then the job fails.
@@ -132,8 +132,17 @@ export class CopyJobStore {
         ? await reviseAndCheck(model, request, ctx)
         : await draftAndCheck(model, request, ctx);
       record.result = await resultOf(made, request, model, ctx);
-      const reply = await settleReply(made, request, model, ctx);
-      if (reply !== undefined) record.result.reply = reply;
+      // The reply never holds the job: the job is done once its versions
+      // exist. A reply that is still settling (one repair call at most) lands
+      // on the stored result when it resolves; the member polls it in.
+      void settleReply(made, request, model, ctx)
+        .then((reply) => {
+          if (reply !== undefined && record.result !== undefined) record.result.reply = reply;
+        })
+        .catch(() => undefined);
+      // A reply that needs no repair is already resolved; let it land on the
+      // result before the member-visible status flips.
+      await Promise.resolve();
       record.status = 'done';
       // The frame and the drivers stay in the record and the logs; the
       // member-facing result above holds none of them.
@@ -172,7 +181,7 @@ interface NodeLogContext {
   // The clock for per-node durations and the setter of the member-visible step.
   now: () => number;
   step: (step: CopyStep) => void;
-  writerLimitsMs: Record<'draft' | 'revise', number>;
+  writerLimitsMs: Record<'draft' | 'revise' | 'reply', number>;
 }
 
 function addTokens(tokens: PosterLogFields, u: { promptTokens?: number | undefined; outputTokens?: number | undefined; thoughtTokens?: number | undefined }): void {
@@ -188,7 +197,9 @@ const MAX_TIMEOUT_RETRIES = 1;
 // Per-attempt limit of one writer call. Live successful calls took up to 64 s
 // (draft) and 31 s (revise); a provider hang past the limit is cut and
 // retried once, so the worst case is two limits, not two provider timeouts.
-export const WRITER_LIMIT_MS: Readonly<Record<'draft' | 'revise', number>> = { draft: 90_000, revise: 60_000 };
+// The reply repair gets a shorter limit and no retry: it is one bounded call,
+// and the copy stands without it.
+export const WRITER_LIMIT_MS: Readonly<Record<'draft' | 'revise' | 'reply', number>> = { draft: 90_000, revise: 60_000, reply: 30_000 };
 
 // Runs one model-call node and logs node_start, then node_end or node_fail,
 // each end with the whole milliseconds the node took (never member text).
@@ -197,8 +208,9 @@ export const WRITER_LIMIT_MS: Readonly<Record<'draft' | 'revise', number>> = { d
 // is retried once: the retried call logs the same attempt with `retry: 1`.
 // With `limitMs`, an attempt that is not done by then is aborted and logs
 // node_fail with code `attempt_timeout` and `limit_ms`; it counts as an
-// upstream_timeout, so the same single retry applies.
-async function timed<T>(ctx: NodeLogContext, fields: PosterLogFields, model: CopyModel, run: (model: CopyModel) => Promise<T>, limitMs?: number): Promise<T> {
+// upstream_timeout, so the same single retry applies. `retries` caps the
+// upstream-timeout retries (0 = one attempt only, as for the reply repair).
+async function timed<T>(ctx: NodeLogContext, fields: PosterLogFields, model: CopyModel, run: (model: CopyModel) => Promise<T>, limitMs?: number, retries = MAX_TIMEOUT_RETRIES): Promise<T> {
   const tokens: PosterLogFields = {};
   for (let retry = 0; ; retry += 1) {
     const f: PosterLogFields = retry === 0 ? fields : { ...fields, retry };
@@ -226,6 +238,9 @@ async function timed<T>(ctx: NodeLogContext, fields: PosterLogFields, model: Cop
             abort.abort();
             reject(new PosterError('upstream_timeout'));
           }, limitMs);
+          // The limit bounds the call, not the process: a job already done
+          // (a still-pending reply repair) never holds the event loop open.
+          timer.unref?.();
         });
         out = await Promise.race([attempt, limit]);
       }
@@ -241,7 +256,7 @@ async function timed<T>(ctx: NodeLogContext, fields: PosterLogFields, model: Cop
         ...(reason === undefined ? {} : { reason }),
         ms: ctx.now() - t0,
       });
-      if (code !== 'upstream_timeout' || retry >= MAX_TIMEOUT_RETRIES) throw cut ? new PosterError('upstream_timeout') : err;
+      if (code !== 'upstream_timeout' || retry >= retries) throw cut ? new PosterError('upstream_timeout') : err;
     } finally {
       clearTimeout(timer);
     }
@@ -607,11 +622,11 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
 const COPY_FIELDS: readonly (keyof CopyDraft)[] = ['headline', 'sub', 'body', 'selling_points', 'cta'];
 
 // The conversational reply (CP-25): the writer's text is checked in code before
-// delivery. A failing reply gets one targeted repair; what still fails is
-// removed sentence by sentence. A reply never blocks the copy: any fault here
-// leaves the result without a reply.
+// delivery. A failing reply gets one targeted, time-bounded repair call; what
+// still fails is removed sentence by sentence, and a reply that survives none
+// of that is replaced by the guide's own reply. A reply never blocks the copy:
+// the job is already done, and any fault here leaves the result as it is.
 async function settleReply(made: Made, request: CopyJobRequest, model: CopyModel, ctx: NodeLogContext): Promise<string | undefined> {
-  if (made.reply === undefined || made.literal === true) return undefined;
   const locale = replyLocale(request.brief);
   const words = memberWords(request.brief, request.brand_profile);
   const profile = request.brand_profile;
@@ -622,6 +637,10 @@ async function settleReply(made: Made, request: CopyJobRequest, model: CopyModel
     memberSource: [request.brief, brandSourceText(request), isReviseRequest(request) ? request.comment : '', profile?.name ?? '', profile?.industry ?? ''].join('\n'),
     versionText: made.versions.map((v) => [v.headline, v.sub, v.body, v.cta, ...v.selling_points].join('\n')).join('\n'),
   };
+  // A literal revision made no model call: the member's own words went in
+  // byte-exact, and the guide acknowledges that in its own voice.
+  if (made.literal === true) return fallbackReply(input, true);
+  if (made.reply === undefined) return undefined;
   let reply = made.reply;
   let problems = replyProblems(reply, input);
   const logged = (attempt: number): PosterLogFields => ({ node: 'reply', job_id: ctx.job_id, provider: ctx.provider, attempt });
@@ -630,7 +649,7 @@ async function settleReply(made: Made, request: CopyJobRequest, model: CopyModel
   logLine(ctx.sink, 'node_start', logged(0));
   try {
     ctx.step('improving');
-    const repaired = parseReplyRepair(await timed(ctx, { node: 'reply', job_id: ctx.job_id, provider: ctx.provider, attempt: 1 }, model, (m) => m({ system: REPLY_REPAIR_SYSTEM, prompt: buildReplyRepairPrompt(reply, problems, words, locale), thinking: 'low' })));
+    const repaired = parseReplyRepair(await timed(ctx, { node: 'reply', job_id: ctx.job_id, provider: ctx.provider, attempt: 1 }, model, (m) => m({ system: REPLY_REPAIR_SYSTEM, prompt: buildReplyRepairPrompt(reply, problems, words, locale), thinking: 'low' }), ctx.writerLimitsMs.reply, 0));
     if (repaired !== undefined) {
       reply = repaired;
       problems = replyProblems(reply, input);
@@ -638,7 +657,7 @@ async function settleReply(made: Made, request: CopyJobRequest, model: CopyModel
   } catch {
     // The repair is optional: the writer's reply goes on to the removal step.
   }
-  const shipped = problems.length === 0 ? reply : trimReply(reply, input);
+  const shipped = problems.length === 0 ? reply : (trimReply(reply, input) ?? fallbackReply(input));
   logLine(ctx.sink, 'node_end', { ...logged(0), mismatches: problems.length, ms: ctx.now() - start });
   return shipped;
 }

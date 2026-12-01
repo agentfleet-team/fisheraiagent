@@ -521,7 +521,7 @@ components:
         assumptions: { $ref: '#/components/schemas/Assumptions' }
         assumptions_line: { type: string, description: 'The assumptions line, in the language of the brief.' }
         scope_line: { type: string, description: 'After a revision: the fields it changed, in the language of the brief.' }
-        reply: { type: string, description: 'The strategist reply in the language of the brief: reflect the member words, one insight with its reason, what changed, one next step. Absent when none passed the pre-check.' }
+        reply: { type: string, description: 'The strategist reply in the language of the brief: reflect the member words, one insight with its reason, what changed, one next step. Absent when the writer gave none; it may settle onto a done job a moment after the versions.' }
         field_order: { type: array, items: { type: string, enum: [headline, sub, body, note, cta, feeling, selling_points] }, description: 'The version fields in the order of the output template.' }
         questions: { type: array, items: { $ref: '#/components/schemas/Question' } }
         # Echo back on a revision so the situational notes recompute; absent,

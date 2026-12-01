@@ -196,7 +196,7 @@ const modelDraftSchema = z
     open_questions: z.array(openQuestionSchema).max(MAX_QUESTIONS).optional(),
     versions: z.array(versionInputSchema).length(3),
     // The conversational reply (CP-25). Optional here: a missing reply never fails the copy.
-    reply: z.string().trim().min(1).max(MAX_REPLY_CHARS).optional(),
+    reply: z.string().trim().min(1).max(MAX_REPLY_CHARS).optional().catch(undefined),
   });
 
 // The revision patch: a {"changes": {...}} object. Fields it does not name
@@ -226,7 +226,7 @@ const modelReviseSchema = z
       })
       .optional(),
     questions: z.array(questionSchema).max(MAX_QUESTIONS).optional(),
-    reply: z.string().trim().min(1).max(MAX_REPLY_CHARS).optional(),
+    reply: z.string().trim().min(1).max(MAX_REPLY_CHARS).optional().catch(undefined),
   });
 
 export type ModelDraft = z.infer<typeof modelDraftSchema>;

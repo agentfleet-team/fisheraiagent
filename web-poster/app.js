@@ -2142,6 +2142,29 @@
     }
   }
 
+  // The copy is done once its versions exist; the strategist's reply can
+  // settle onto the result a moment later (one bounded repair call). Poll the
+  // finished job briefly and patch a late reply into the rendered lines.
+  const REPLY_POLL_TIMES = 24;
+  async function pickUpReply(jobId) {
+    for (let i = 0; i < REPLY_POLL_TIMES; i += 1) {
+      await sleep(POLL_MS);
+      let body;
+      try {
+        const res = await fetch(`/v1/copy-jobs/${encodeURIComponent(jobId)}`);
+        body = await res.json().catch(() => ({}));
+      } catch {
+        return;
+      }
+      const reply = body?.result?.reply;
+      if (typeof reply !== 'string' || reply === '' || reply === replyLines.reply) return;
+      replyLines.reply = reply;
+      saveMeta();
+      renderAssumptions();
+      return;
+    }
+  }
+
   // The chosen provider's config row and stored key, or null (and the
   // member told to add the key in Settings).
   function providerAuth() {
@@ -2195,6 +2218,7 @@
         addVersions(job.result, null, null);
         setStage('copy');
         hideStatus();
+        void pickUpReply(job.job_id);
       } else {
         showStatus(codeMessage(job?.error?.code), { error: true });
       }
@@ -2246,6 +2270,7 @@
         commentInput.value = '';
         setStage('copy');
         hideStatus();
+        void pickUpReply(job.job_id);
       } else {
         showStatus(codeMessage(job?.error?.code), { error: true });
       }
