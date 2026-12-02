@@ -2,7 +2,9 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyTextProblem } from '../src/poster/check.js';
-import { replyProblems } from '../src/poster/guide/replycheck.js';
+import { brandProfileSchema, type BrandProfile } from '../src/poster/contract.js';
+import { brandSourceText } from '../src/poster/prompt.js';
+import { finalReplyGate, type ReplyCheckInput } from '../src/poster/guide/replycheck.js';
 import { memberWords, replyLocale } from '../src/poster/guide/replystyle.js';
 
 interface FixedBrief {
@@ -33,6 +35,7 @@ interface Args {
   url: string;
   receipt: string;
   commit: string;
+  profile: string;
   knownGood?: string;
   pollMs: number;
   timeoutMs: number;
@@ -63,7 +66,7 @@ interface JobRun {
 const SHA = /^[0-9a-f]{40}$/;
 function usage(message?: string): never {
   if (message !== undefined) console.error(`canary: ERROR ${message}`);
-  console.error('usage: tsx tools/canary.ts --url <base-url> --receipt <path> --commit <40-hex-sha> [--known-good <path>] [--poll-ms <ms>] [--timeout-ms <ms>]');
+  console.error('usage: tsx tools/canary.ts --url <base-url> --receipt <path> --commit <40-hex-sha> --profile <path> [--known-good <path>] [--poll-ms <ms>] [--timeout-ms <ms>]');
   process.exit(2);
 }
 
@@ -86,6 +89,7 @@ export function parseArgs(argv: readonly string[], env: NodeJS.Dict<string> = pr
     if (arg === '--url') out.url = valueOf(argv, i++, arg);
     else if (arg === '--receipt') out.receipt = valueOf(argv, i++, arg);
     else if (arg === '--commit') out.commit = valueOf(argv, i++, arg);
+    else if (arg === '--profile') out.profile = valueOf(argv, i++, arg);
     else if (arg === '--known-good') out.knownGood = valueOf(argv, i++, arg);
     else if (arg === '--poll-ms') out.pollMs = positiveInt(valueOf(argv, i++, arg), arg, 1, 60000);
     else if (arg === '--timeout-ms') out.timeoutMs = positiveInt(valueOf(argv, i++, arg), arg, 1000, 600000);
@@ -103,7 +107,20 @@ export function parseArgs(argv: readonly string[], env: NodeJS.Dict<string> = pr
   }
   if (out.receipt === undefined || out.receipt === '') usage('--receipt is required');
   if (out.commit === undefined || !SHA.test(out.commit)) usage('--commit must be the deployed commit as 40 lowercase hex characters');
+  if (out.profile === undefined || out.profile === '') usage('--profile is required: a JSON file with the test tenant brand profile');
   return out as Args;
+}
+
+export async function readProfile(path: string): Promise<BrandProfile> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await readFile(path, 'utf8'));
+  } catch {
+    throw new Error('profile file is missing or is not valid JSON');
+  }
+  const checked = brandProfileSchema.safeParse(parsed);
+  if (!checked.success) throw new Error('profile file is not a valid brand profile');
+  return checked.data;
 }
 
 function secondsOf(x: unknown): number | undefined {
@@ -227,9 +244,11 @@ function memberText(result: Record<string, unknown> | undefined): { label: strin
 }
 
 function copyOnlyText(result: Record<string, unknown> | undefined): string {
-  return memberText(result)
-    .filter((row) => row.label.startsWith('versions['))
-    .map((row) => row.text)
+  return objectRows(result?.versions)
+    .map((version) => {
+      const sellingPoints = Array.isArray(version.selling_points) ? version.selling_points.filter((line): line is string => typeof line === 'string') : [];
+      return [version.headline, version.sub, version.body, version.cta, ...sellingPoints].filter((line): line is string => typeof line === 'string').join('\n');
+    })
     .join('\n');
 }
 
@@ -242,7 +261,17 @@ function normalized(text: string): string {
   return text.normalize('NFKC').toLowerCase();
 }
 
-export function evaluateRuns(runs: readonly JobRun[], knownGood: KnownGood | undefined): CheckRow[] {
+export function replyGateInput(brief: string, profile: BrandProfile, versionText: string): ReplyCheckInput {
+  return {
+    locale: replyLocale(brief),
+    words: memberWords(brief, profile),
+    profile,
+    memberSource: [brief, brandSourceText({ brand_text: profile.story ?? '', brand_profile: profile }), '', profile.name ?? '', profile.industry ?? ''].join('\n'),
+    versionText,
+  };
+}
+
+export function evaluateRuns(runs: readonly JobRun[], knownGood: KnownGood | undefined, profile: BrandProfile): CheckRow[] {
   const rows: CheckRow[] = [];
   for (const run of runs) {
     const briefId = run.brief.id;
@@ -276,15 +305,8 @@ export function evaluateRuns(runs: readonly JobRun[], knownGood: KnownGood | und
     });
 
     const reply = typeof result?.reply === 'string' ? result.reply.trim() : '';
-    const locale = replyLocale(run.brief.brief);
-    const replyInput = {
-      locale,
-      memberSource: run.brief.brief,
-      words: memberWords(run.brief.brief, undefined),
-      profile: undefined,
-      versionText: copyOnlyText(result),
-    };
-    const replyPass = complete && reply !== '' && replyProblems(reply, replyInput).length === 0;
+    const replyInput = replyGateInput(run.brief.brief, profile, copyOnlyText(result));
+    const replyPass = complete && reply !== '' && finalReplyGate(reply, replyInput) !== undefined;
     rows.push({ id: 'strategist_reply_gate', brief: briefId, pass: replyPass, ...(replyPass ? {} : { detail: complete ? (reply === '' ? 'reply_absent' : 'reply_gate_failed') : 'not_run' }) });
 
     if (knownGood !== undefined) {
@@ -300,6 +322,12 @@ async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const token = process.env.FISHERAIAGENT_TOKEN?.trim() ?? '';
   if (token === '') usage('FISHERAIAGENT_TOKEN is required');
+  let profile: BrandProfile;
+  try {
+    profile = await readProfile(args.profile);
+  } catch (error) {
+    usage(error instanceof Error ? error.message : 'profile file is invalid');
+  }
   let knownGood: KnownGood | undefined;
   if (args.knownGood === undefined) {
     console.log('CANARY NOTE latency check skipped: no known-good file given');
@@ -314,7 +342,7 @@ async function main(): Promise<void> {
 
   const started = Date.now();
   const runs = await Promise.all(FIXED_BRIEFS.map((brief) => runBrief(args.url, token, brief, args.pollMs, args.timeoutMs)));
-  const checks = evaluateRuns(runs, knownGood);
+  const checks = evaluateRuns(runs, knownGood, profile);
   const failed = checks.filter((row) => !row.pass);
   const finished = Date.now();
   const receipt = {

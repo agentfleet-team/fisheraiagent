@@ -6,7 +6,10 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { FIXED_BRIEFS, readKnownGood } from '../tools/canary.js';
+import { brandProfileSchema, type BrandProfile } from '../src/poster/contract.js';
+import { memberWords, replyLocale } from '../src/poster/guide/replystyle.js';
+import { brandSourceText } from '../src/poster/prompt.js';
+import { FIXED_BRIEFS, readKnownGood, replyGateInput } from '../tools/canary.js';
 
 const ROOT = join(import.meta.dirname, '..');
 const CANARY = join(ROOT, 'tools', 'canary.ts');
@@ -14,7 +17,7 @@ const TOKEN = 'SEEDED-CANARY-TOKEN-7c3f7c3f7c3f';
 const DEPLOYED = '2222222222222222222222222222222222222222';
 const LAST_GOOD = '1111111111111111111111111111111111111111';
 
-type Mutation = 'clean' | 'two_versions' | 'label' | 'rival' | 'no_reply' | 'bad_reply' | 'shape_reply' | 'failed_job';
+type Mutation = 'clean' | 'two_versions' | 'label' | 'rival' | 'no_reply' | 'bad_reply' | 'shape_reply' | 'repeat_reply' | 'control_reply' | 'failed_job';
 
 interface SeenPost {
   body: Record<string, unknown>;
@@ -111,11 +114,19 @@ function resultFor(brief: string, mutation: Mutation): Record<string, unknown> {
     (versions[0] as Record<string, unknown>).body = `${(versions[0] as Record<string, unknown>).body} ${rival}`;
   }
   if (mutation === 'no_reply') delete result.reply;
-  if (mutation === 'bad_reply') result.reply = 'P7';
+  if (mutation === 'bad_reply') {
+    result.reply = zh
+      ? REPLY_ZH.replace('你想先強調', '檢查代號 P7 已保留。你想先強調')
+      : REPLY_EN.replace('Do you want', 'I kept the P7 check in this draft. Do you want');
+  }
   if (mutation === 'shape_reply') {
     result.reply = zh
       ? '你為 AgentFleet 提出的重點是軟體服務推廣，我也看見你希望營運主管理解可稽核流程的價值。這類讀者最在意重複知識工作是否真的能交付、能追蹤，所以我把主標集中在流程可信與導入後的管理感。三個版本已經放在下面，行動呼籲都收在預約流程盤點。'
       : 'You asked for software service launch copy for AgentFleet, and the workflow assessment is the clearest promise in your brief. Operations leaders care about repeated knowledge-work steps because unclear handoffs make every result hard to trust. I led each version with auditable software workflows and kept the invitation focused on the assessment. The copy below keeps your assessment invitation clear.';
+  }
+  if (!zh && (mutation === 'repeat_reply' || mutation === 'control_reply')) {
+    const ask = mutation === 'repeat_reply' ? 'What is your brand story?' : 'Would you like the assessment to focus on handoffs?';
+    result.reply = `${REPLY_EN.replace('Do you want the next pass to sound more executive or more practical?', '')}${ask}`.replace('  ', ' ');
   }
   return result;
 }
@@ -237,11 +248,18 @@ function writeKnownGood(dir: string, seconds = 30): string {
   return path;
 }
 
+// A synthetic test tenant profile; the real one is extracted at run time.
+function writeProfile(dir: string): string {
+  const path = join(dir, 'profile.json');
+  writeFileSync(path, `${JSON.stringify({ name: 'AgentFleet', industry: 'software', story: 'AgentFleet builds software for brand teams and keeps each client brand data apart.' })}\n`);
+  return path;
+}
+
 function canaryArgs(base: string, dir: string, seconds = 30): { args: string[]; receipt: string } {
   const receipt = join(dir, 'receipt.json');
   return {
     receipt,
-    args: ['--url', base, '--receipt', receipt, '--commit', DEPLOYED, '--known-good', writeKnownGood(dir, seconds), '--poll-ms', '1', '--timeout-ms', '5000'],
+    args: ['--url', base, '--receipt', receipt, '--commit', DEPLOYED, '--profile', writeProfile(dir), '--known-good', writeKnownGood(dir, seconds), '--poll-ms', '1', '--timeout-ms', '5000'],
   };
 }
 
@@ -316,14 +334,73 @@ test('passing canary: bearer copy jobs carry no deliver_to or provider key, all 
   }
 });
 
+test('strategist reply gate: a reply with only a shape problem passes the shipping code gate', async () => {
+  const fake = await startFake('shape_reply');
+  const dir = fixtureDir();
+  try {
+    const { args, receipt } = canaryArgs(fake.base, dir);
+    const run = await runCanary(args);
+    assert.equal(run.code, 0, `${run.stdout}
+${run.stderr}`);
+    const doc = JSON.parse(readFileSync(receipt, 'utf8')) as { checks?: { id: string; pass: boolean }[] };
+    const rows = doc.checks?.filter((check) => check.id === 'strategist_reply_gate') ?? [];
+    assert.equal(rows.length, 2);
+    assert.equal(rows.every((check) => check.pass === true), true);
+  } finally {
+    await fake.close();
+  }
+});
+
+test('strategist reply gate: a control question the profile does not hold passes', async () => {
+  const fake = await startFake('control_reply');
+  const dir = fixtureDir();
+  try {
+    const { args, receipt } = canaryArgs(fake.base, dir);
+    const run = await runCanary(args);
+    assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}`);
+    const doc = JSON.parse(readFileSync(receipt, 'utf8')) as { checks?: { id: string; pass: boolean }[] };
+    const rows = doc.checks?.filter((check) => check.id === 'strategist_reply_gate') ?? [];
+    assert.equal(rows.length, 2);
+  } finally {
+    await fake.close();
+  }
+});
+
+for (const [label, profileText] of [
+  ['missing', undefined],
+  ['not JSON', 'not json'],
+  ['not a brand profile', '{"unknown_key":1}'],
+] as const) {
+  test(`--profile ${label} exits with a usage error and makes no request`, async () => {
+    const fake = await startFake();
+    const dir = fixtureDir();
+    try {
+      const path = join(dir, 'p.json');
+      if (profileText !== undefined) writeFileSync(path, profileText);
+      const run = await runCanary(['--url', fake.base, '--receipt', join(dir, 'r.json'), '--commit', DEPLOYED, '--profile', path]);
+      assert.equal(run.code, 2, `${run.stdout}\n${run.stderr}`);
+      assert.match(run.stderr, /profile/);
+      assert.equal(fake.posts.length, 0);
+    } finally {
+      await fake.close();
+    }
+  });
+}
+
+test('--profile is required', async () => {
+  const run = await runCanary(['--url', 'http://127.0.0.1:1', '--receipt', '/dev/null', '--commit', DEPLOYED]);
+  assert.equal(run.code, 2);
+  assert.match(run.stderr, /--profile is required/);
+});
+
 const FAILURES: { mutation: Mutation; check: string; label: string }[] = [
   { mutation: 'failed_job', check: 'job_completed', label: 'a failed job' },
   { mutation: 'two_versions', check: 'three_versions', label: 'two versions' },
   { mutation: 'label', check: 'member_text_plain', label: 'a procedure label in member text' },
   { mutation: 'rival', check: 'member_rivals_absent', label: 'a member-named rival in member text' },
   { mutation: 'no_reply', check: 'strategist_reply_gate', label: 'a missing strategist reply' },
-  { mutation: 'bad_reply', check: 'strategist_reply_gate', label: 'a strategist reply rejected by the code gate' },
-  { mutation: 'shape_reply', check: 'strategist_reply_gate', label: 'a strategist reply missing its next step' },
+  { mutation: 'repeat_reply', check: 'strategist_reply_gate', label: 'a strategist reply asking for the brand story the profile already holds' },
+  { mutation: 'bad_reply', check: 'strategist_reply_gate', label: 'a strategist reply holding a banned code' },
 ];
 
 for (const failure of FAILURES) {
@@ -379,12 +456,46 @@ test('seeded failure can fail: latency over 1.2 times the known-good seconds exi
   }
 });
 
+function parseProfile(raw: unknown): BrandProfile {
+  const checked = brandProfileSchema.safeParse(raw);
+  assert.equal(checked.success, true, `profile rejected: ${JSON.stringify(raw)}`);
+  return checked.data;
+}
+
+function bearerReplyInput(brief: string, profile: BrandProfile, versionText: string) {
+  return {
+    locale: replyLocale(brief),
+    words: memberWords(brief, profile),
+    profile,
+    memberSource: [brief, brandSourceText({ brand_text: profile.story ?? '', brand_profile: profile }), '', profile.name ?? '', profile.industry ?? ''].join('\n'),
+    versionText,
+  };
+}
+
+const PARITY_PROFILES: { label: string; raw: unknown }[] = [
+  { label: 'story present', raw: { name: 'AgentFleet', industry: 'software', story: 'AgentFleet builds software for brand teams and keeps each client brand data apart.' } },
+  { label: 'story absent with audience', raw: { name: 'AgentFleet', industry: 'software', audience: [{ name: 'Operations leaders' }] } },
+  { label: 'products only', raw: { products: [{ name: 'Workflow assessment', contents: ['handoff map'] }] } },
+  { label: 'name and industry only', raw: { name: 'AgentFleet', industry: 'software' } },
+  { label: 'empty optional arrays', raw: { name: 'AgentFleet', industry: 'software', audience: [], products: [] } },
+];
+
+for (const row of PARITY_PROFILES) {
+  test(`replyGateInput matches bearer settleReply input: ${row.label}`, () => {
+    const brief = FIXED_BRIEFS.find((entry) => entry.id === 'en-software-workflows')?.brief;
+    assert.ok(brief);
+    const profile = parseProfile(row.raw);
+    const versionText = 'Turn repeated work into auditable workflows\nBook a workflow assessment';
+    assert.deepEqual(replyGateInput(brief, profile, versionText), bearerReplyInput(brief, profile, versionText));
+  });
+}
+
 test('without a known-good path the latency check is skipped with a printed note', async () => {
   const fake = await startFake();
   const dir = fixtureDir();
   try {
     const receipt = join(dir, 'receipt.json');
-    const run = await runCanary(['--url', fake.base, '--receipt', receipt, '--commit', DEPLOYED, '--poll-ms', '1', '--timeout-ms', '5000']);
+    const run = await runCanary(['--url', fake.base, '--receipt', receipt, '--commit', DEPLOYED, '--profile', writeProfile(dir), '--poll-ms', '1', '--timeout-ms', '5000']);
     assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}`);
     assert.match(run.stdout, /latency check skipped: no known-good file given/);
     const doc = JSON.parse(readFileSync(receipt, 'utf8')) as { checks?: { id: string }[] };
