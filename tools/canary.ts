@@ -2,7 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyTextProblem } from '../src/poster/check.js';
-import { replyProblems } from '../src/poster/guide/replycheck.js';
+import { finalReplyGate } from '../src/poster/guide/replycheck.js';
 import { memberWords, replyLocale } from '../src/poster/guide/replystyle.js';
 
 interface FixedBrief {
@@ -227,9 +227,11 @@ function memberText(result: Record<string, unknown> | undefined): { label: strin
 }
 
 function copyOnlyText(result: Record<string, unknown> | undefined): string {
-  return memberText(result)
-    .filter((row) => row.label.startsWith('versions['))
-    .map((row) => row.text)
+  return objectRows(result?.versions)
+    .map((version) => {
+      const sellingPoints = Array.isArray(version.selling_points) ? version.selling_points.filter((line): line is string => typeof line === 'string') : [];
+      return [version.headline, version.sub, version.body, version.cta, ...sellingPoints].filter((line): line is string => typeof line === 'string').join('\n');
+    })
     .join('\n');
 }
 
@@ -284,7 +286,7 @@ export function evaluateRuns(runs: readonly JobRun[], knownGood: KnownGood | und
       profile: undefined,
       versionText: copyOnlyText(result),
     };
-    const replyPass = complete && reply !== '' && replyProblems(reply, replyInput).length === 0;
+    const replyPass = complete && reply !== '' && finalReplyGate(reply, replyInput) !== undefined;
     rows.push({ id: 'strategist_reply_gate', brief: briefId, pass: replyPass, ...(replyPass ? {} : { detail: complete ? (reply === '' ? 'reply_absent' : 'reply_gate_failed') : 'not_run' }) });
 
     if (knownGood !== undefined) {

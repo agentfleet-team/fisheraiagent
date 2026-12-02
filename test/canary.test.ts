@@ -111,7 +111,11 @@ function resultFor(brief: string, mutation: Mutation): Record<string, unknown> {
     (versions[0] as Record<string, unknown>).body = `${(versions[0] as Record<string, unknown>).body} ${rival}`;
   }
   if (mutation === 'no_reply') delete result.reply;
-  if (mutation === 'bad_reply') result.reply = 'P7';
+  if (mutation === 'bad_reply') {
+    result.reply = zh
+      ? REPLY_ZH.replace('你想先強調', '檢查代號 P7 已保留。你想先強調')
+      : REPLY_EN.replace('Do you want', 'I kept the P7 check in this draft. Do you want');
+  }
   if (mutation === 'shape_reply') {
     result.reply = zh
       ? '你為 AgentFleet 提出的重點是軟體服務推廣，我也看見你希望營運主管理解可稽核流程的價值。這類讀者最在意重複知識工作是否真的能交付、能追蹤，所以我把主標集中在流程可信與導入後的管理感。三個版本已經放在下面，行動呼籲都收在預約流程盤點。'
@@ -316,14 +320,30 @@ test('passing canary: bearer copy jobs carry no deliver_to or provider key, all 
   }
 });
 
+test('strategist reply gate: a reply with only a shape problem passes the shipping code gate', async () => {
+  const fake = await startFake('shape_reply');
+  const dir = fixtureDir();
+  try {
+    const { args, receipt } = canaryArgs(fake.base, dir);
+    const run = await runCanary(args);
+    assert.equal(run.code, 0, `${run.stdout}
+${run.stderr}`);
+    const doc = JSON.parse(readFileSync(receipt, 'utf8')) as { checks?: { id: string; pass: boolean }[] };
+    const rows = doc.checks?.filter((check) => check.id === 'strategist_reply_gate') ?? [];
+    assert.equal(rows.length, 2);
+    assert.equal(rows.every((check) => check.pass === true), true);
+  } finally {
+    await fake.close();
+  }
+});
+
 const FAILURES: { mutation: Mutation; check: string; label: string }[] = [
   { mutation: 'failed_job', check: 'job_completed', label: 'a failed job' },
   { mutation: 'two_versions', check: 'three_versions', label: 'two versions' },
   { mutation: 'label', check: 'member_text_plain', label: 'a procedure label in member text' },
   { mutation: 'rival', check: 'member_rivals_absent', label: 'a member-named rival in member text' },
   { mutation: 'no_reply', check: 'strategist_reply_gate', label: 'a missing strategist reply' },
-  { mutation: 'bad_reply', check: 'strategist_reply_gate', label: 'a strategist reply rejected by the code gate' },
-  { mutation: 'shape_reply', check: 'strategist_reply_gate', label: 'a strategist reply missing its next step' },
+  { mutation: 'bad_reply', check: 'strategist_reply_gate', label: 'a strategist reply holding a banned code' },
 ];
 
 for (const failure of FAILURES) {
