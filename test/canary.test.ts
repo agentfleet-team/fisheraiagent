@@ -6,7 +6,10 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { FIXED_BRIEFS, readKnownGood } from '../tools/canary.js';
+import { brandProfileSchema, type BrandProfile } from '../src/poster/contract.js';
+import { memberWords, replyLocale } from '../src/poster/guide/replystyle.js';
+import { brandSourceText } from '../src/poster/prompt.js';
+import { FIXED_BRIEFS, readKnownGood, replyGateInput } from '../tools/canary.js';
 
 const ROOT = join(import.meta.dirname, '..');
 const CANARY = join(ROOT, 'tools', 'canary.ts');
@@ -452,6 +455,40 @@ test('seeded failure can fail: latency over 1.2 times the known-good seconds exi
     await fake.close();
   }
 });
+
+function parseProfile(raw: unknown): BrandProfile {
+  const checked = brandProfileSchema.safeParse(raw);
+  assert.equal(checked.success, true, `profile rejected: ${JSON.stringify(raw)}`);
+  return checked.data;
+}
+
+function bearerReplyInput(brief: string, profile: BrandProfile, versionText: string) {
+  return {
+    locale: replyLocale(brief),
+    words: memberWords(brief, profile),
+    profile,
+    memberSource: [brief, brandSourceText({ brand_text: profile.story ?? '', brand_profile: profile }), '', profile.name ?? '', profile.industry ?? ''].join('\n'),
+    versionText,
+  };
+}
+
+const PARITY_PROFILES: { label: string; raw: unknown }[] = [
+  { label: 'story present', raw: { name: 'AgentFleet', industry: 'software', story: 'AgentFleet builds software for brand teams and keeps each client brand data apart.' } },
+  { label: 'story absent with audience', raw: { name: 'AgentFleet', industry: 'software', audience: [{ name: 'Operations leaders' }] } },
+  { label: 'products only', raw: { products: [{ name: 'Workflow assessment', contents: ['handoff map'] }] } },
+  { label: 'name and industry only', raw: { name: 'AgentFleet', industry: 'software' } },
+  { label: 'empty optional arrays', raw: { name: 'AgentFleet', industry: 'software', audience: [], products: [] } },
+];
+
+for (const row of PARITY_PROFILES) {
+  test(`replyGateInput matches bearer settleReply input: ${row.label}`, () => {
+    const brief = FIXED_BRIEFS.find((entry) => entry.id === 'en-software-workflows')?.brief;
+    assert.ok(brief);
+    const profile = parseProfile(row.raw);
+    const versionText = 'Turn repeated work into auditable workflows\nBook a workflow assessment';
+    assert.deepEqual(replyGateInput(brief, profile, versionText), bearerReplyInput(brief, profile, versionText));
+  });
+}
 
 test('without a known-good path the latency check is skipped with a printed note', async () => {
   const fake = await startFake();

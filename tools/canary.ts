@@ -261,15 +261,12 @@ function normalized(text: string): string {
   return text.normalize('NFKC').toLowerCase();
 }
 
-// The same input settleReply (src/poster/jobs.ts) builds for a bearer job: the
-// bearer route supplies the profile story as the brand text, and a copy job has
-// no comment.
 export function replyGateInput(brief: string, profile: BrandProfile, versionText: string): ReplyCheckInput {
   return {
     locale: replyLocale(brief),
     words: memberWords(brief, profile),
     profile,
-    memberSource: [brief, brandSourceText({ brand_text: profile.story, brand_profile: profile }), '', profile.name ?? '', profile.industry ?? ''].join('\n'),
+    memberSource: [brief, brandSourceText({ brand_text: profile.story ?? '', brand_profile: profile }), '', profile.name ?? '', profile.industry ?? ''].join('\n'),
     versionText,
   };
 }
