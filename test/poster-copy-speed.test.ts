@@ -51,18 +51,17 @@ async function run(opts: { delay: Record<Kind, number>; score?: (count: number) 
   }
   // The translation is late side text (#233): the job is already done when it
   // runs. These timings still drain it so the node duration is measured.
-  if (view?.status === 'done') {
-    let doneLocalize = false;
-    for (let i = 0; i < 200; i += 1) {
-      doneLocalize = lines.some((l) => {
-        const line = JSON.parse(l) as Record<string, unknown>;
-        return line.node === 'localize' && (line.event === 'node_end' || line.event === 'node_fail');
-      });
-      if (doneLocalize) break;
-      await new Promise((r) => setTimeout(r, 5));
-    }
-    assert.ok(doneLocalize, 'the late translation did not reach a terminal node event');
+  assert.equal(view?.status, 'done', JSON.stringify(view?.error));
+  let doneLocalize = false;
+  for (let i = 0; i < 200; i += 1) {
+    doneLocalize = lines.some((l) => {
+      const line = JSON.parse(l) as Record<string, unknown>;
+      return line.node === 'localize' && (line.event === 'node_end' || line.event === 'node_fail');
+    });
+    if (doneLocalize) break;
+    await new Promise((r) => setTimeout(r, 5));
   }
+  assert.ok(doneLocalize, 'the late translation did not reach a terminal node event');
   return { view, calls, lines: lines.map((l) => JSON.parse(l) as Record<string, unknown>), spans, steps };
 }
 
