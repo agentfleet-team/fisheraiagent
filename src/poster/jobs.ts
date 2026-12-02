@@ -12,7 +12,7 @@ import { positionProof, positionWord } from './guide/position.js';
 import { applyAnswers, applyReplacements, parseComment, type ParsedComment } from './comment.js';
 import { menuLabel } from './guide/menulabels.js';
 import { COPY_PROMPT_VERSION, FRAME_OF } from './copyprompt.js';
-import { draftToMarkdown, isOpenField, isReviseRequest, type Assumptions, type CopyDraft, type CopyResult, type CopyVersion, type CopyJobRequest, type CopyRequest, type Provider, type Purpose, type Question, type ReviseRequest, type Stage } from './contract.js';
+import { draftToMarkdown, isOpenField, isReviseRequest, type Assumptions, type CopyDraft, type CopyResult, type CopyVersion, type CopyJobRequest, type CopyRequest, type Provider, type Purpose, type Question, type ReviseRequest, type Stage, type NoteFacts } from './contract.js';
 import { bound, deliverToTenant, type DiscordApiFactory, type TenantDeliveryInput } from '../discord/deliver.js';
 import { errorView, faultOf, PosterError, posterCodeOf, type PosterErrorCode, type PosterErrorView } from './errors.js';
 import { logLine, type PosterLogFields, type PosterLogSink, type PosterNode } from './log.js';
@@ -161,10 +161,22 @@ export class CopyJobStore {
       const made = isReviseRequest(request)
         ? await reviseAndCheck(model, request, ctx)
         : await draftAndCheck(model, request, ctx);
-      record.result = await resultOf(made, request, model, ctx);
+      const prepared = prepareResult(made, request);
+      record.result = prepared.result;
+      record.status = 'done';
+      logLine(this.deps.logSink, 'job_done', {
+        job_id: id,
+        provider: request.provider,
+        purpose: made.assumptions.purpose.value,
+        frames: made.strategies.map((s) => `${s.frame.toLowerCase()}:${s.life_forces.join(',')}:${(s.hook ?? '').toLowerCase()}:${(s.formula ?? '').toLowerCase()}`).join('|'),
+      });
+      if (prepared.translation !== undefined) {
+        void localizeAfterDone(record, made, request, prepared.translation, model, ctx).catch(() => undefined);
+      }
       if (delivery !== undefined) {
-        // Delivery waits for the reply to settle so the thread summary
-        // never races the copy. Cookie jobs keep the fire-and-forget reply.
+        // The job is already done. Delivery still waits for the reply to
+        // settle so the thread summary never races the copy; cookie jobs keep
+        // the fire-and-forget reply.
         const reply = await settleReply(made, request, model, ctx).catch(() => undefined);
         if (reply !== undefined && record.result !== undefined) record.result.reply = reply;
         if (delivery.deliverTo !== undefined && record.delivery?.status !== 'refused') {
@@ -178,13 +190,6 @@ export class CopyJobStore {
           .catch(() => undefined);
         await Promise.resolve();
       }
-      record.status = 'done';
-      logLine(this.deps.logSink, 'job_done', {
-        job_id: id,
-        provider: request.provider,
-        purpose: made.assumptions.purpose.value,
-        frames: made.strategies.map((s) => `${s.frame.toLowerCase()}:${s.life_forces.join(',')}:${(s.hook ?? '').toLowerCase()}:${(s.formula ?? '').toLowerCase()}`).join('|'),
-      });
     } catch (err) {
       const code = posterCodeOf(err);
       record.error = errorView(code);
@@ -846,7 +851,88 @@ function rebuild(g: GuideLines, lines: readonly string[]): GuideLines {
 const UNCHECKED_LINE_EN = 'Some facts could not be checked automatically; please confirm prices, dates and claims.';
 const UNCHECKED_LINE_CJK = '部分事實無法自動查核，請自行確認價格、日期與宣稱是否正確。';
 
-async function resultOf(made: Made, request: CopyJobRequest, model: CopyModel, ctx: NodeLogContext): Promise<CopyResult> {
+interface PreparedResult {
+  result: CopyResult;
+  translation?: {
+    guide: GuideLines;
+    noteFacts: NoteFacts | undefined;
+  };
+}
+
+function withoutGuideAdjust(version: CopyVersion): CopyVersion {
+  const next = { ...version };
+  delete next.adjust;
+  return next;
+}
+
+// The guide-line fields of one result. `base` carries every non-guide field;
+// this function never touches them. The revision and draft shapes differ as
+// the output template does: a revision with echoed note facts always carries
+// its reminders, empty or not, while a draft carries them only when a note is
+// present.
+function withGuideLines(base: CopyResult, made: Made, request: CopyJobRequest, lines: GuideLines, noteFacts: NoteFacts | undefined): CopyResult {
+  const out: CopyResult = { ...base, versions: [...base.versions] };
+  out.assumptions_line = lines.assumptions;
+  if (lines.scope === undefined) delete out.scope_line;
+  else out.scope_line = lines.scope;
+  const noteBlocksOut = noteFacts !== undefined && made.literal !== true;
+  if (isReviseRequest(request)) {
+    if (noteBlocksOut) {
+      out.reminders = { title: lines.notesTitle ?? NOTES_TITLE, items: lines.notes };
+      if (lines.adjustTitle === undefined) delete out.adjust_title;
+      else out.adjust_title = lines.adjustTitle;
+      out.versions = made.versions.map((v) => ({ ...v, adjust: lines.suggestions.map((t) => t.replaceAll('{{cta}}', v.cta)) }));
+    } else {
+      delete out.reminders;
+      delete out.adjust_title;
+      out.versions = base.versions.map(withoutGuideAdjust);
+    }
+    return out;
+  }
+  out.versions = made.versions.map((v) => {
+    const adjust = lines.suggestions.map((t) => t.replaceAll('{{cta}}', v.cta));
+    return adjust.length === 0 ? withoutGuideAdjust(v) : { ...v, adjust };
+  });
+  const parts: [number, () => void][] = [
+    [BLOCK_ORDER.notes, () => {
+      if (lines.notesTitle !== undefined && lines.notes.length > 0) out.reminders = { title: lines.notesTitle, items: lines.notes };
+      else delete out.reminders;
+    }],
+    [BLOCK_ORDER.adjust, () => {
+      if (lines.adjustTitle !== undefined) out.adjust_title = lines.adjustTitle;
+      else delete out.adjust_title;
+    }],
+  ];
+  for (const [, put] of [...parts].sort((a, b) => a[0] - b[0])) put();
+  return out;
+}
+
+// A late translation replaces the guide-line fields in place. Everything
+// else, including the copy fields, hints, note facts, prompt version and a
+// reply that settled first, keeps its object and value.
+function replaceGuideLineFields(target: CopyResult, source: CopyResult): void {
+  if (source.assumptions_line === undefined) delete target.assumptions_line;
+  else target.assumptions_line = source.assumptions_line;
+  if (source.scope_line === undefined) delete target.scope_line;
+  else target.scope_line = source.scope_line;
+  if (source.reminders === undefined) delete target.reminders;
+  else target.reminders = source.reminders;
+  if (source.adjust_title === undefined) delete target.adjust_title;
+  else target.adjust_title = source.adjust_title;
+  target.versions.forEach((version, index) => {
+    const adjust = source.versions[index]?.adjust;
+    if (adjust === undefined) delete version.adjust;
+    else version.adjust = adjust;
+  });
+}
+
+// Build the result the member can use as soon as the versions exist. A CJK
+// brief uses the guide's rows directly; a literal or fallback job of another
+// language uses the fixed English rows, exactly as before. Only an ordinary
+// non-CJK job needs the translation model: it starts from the same shape a
+// failed translation produces today, and the successful translation joins it
+// after `done`.
+function prepareResult(made: Made, request: CopyJobRequest): PreparedResult {
   const cjk = isCjkBrief(request.brief);
   const revising = isReviseRequest(request);
   const base: CopyResult = {
@@ -899,50 +985,36 @@ async function resultOf(made: Made, request: CopyJobRequest, model: CopyModel, c
       guide.notesTitle ??= NOTES_TITLE;
     }
   }
-  let lines: GuideLines | undefined = guide;
-  if (!cjk && (made.literal === true || made.fallback === true)) lines = englishLiteralLines(made.assumptions, changedFields(made, request));
-  else if (!cjk) {
-    const logged: PosterLogFields = { node: 'localize', job_id: ctx.job_id, provider: ctx.provider };
-    ctx.step('translating');
-    logLine(ctx.sink, 'node_start', logged);
-    const t0 = ctx.now();
-    const tokens: PosterLogFields = {};
-    const counted: CopyModel = (req) => model({ ...req, onUsage: (u) => addTokens(tokens, u) });
-    const translated = await localizeLines(counted, request.brief, flatten(guide));
-    logLine(ctx.sink, translated === undefined ? 'node_fail' : 'node_end', translated === undefined ? { ...logged, code: 'bad_model_output', ms: ctx.now() - t0 } : { ...logged, ...tokens, ms: ctx.now() - t0 });
-    lines = translated === undefined ? undefined : rebuild(guide, translated);
-    // The plain unchecked line is required: it stays in English when the translation fails.
-    if (lines === undefined && made.unchecked === true) {
-      if (revising) base.scope_line = guide.scope ?? UNCHECKED_LINE_EN;
-      else base.reminders = { title: NOTES_TITLE, items: [UNCHECKED_LINE_EN] };
-    }
+  if (cjk) return { result: withGuideLines(base, made, request, guide, noteFacts) };
+  if (made.literal === true || made.fallback === true) {
+    return { result: withGuideLines(base, made, request, englishLiteralLines(made.assumptions, changedFields(made, request)), noteFacts) };
   }
-  if (lines === undefined) return base;
-  base.assumptions_line = lines.assumptions;
-  if (lines.scope !== undefined) base.scope_line = lines.scope;
-  // A literal revision changes no assumption: its notes stay the draft's and
-  // carry no recomputed lines.
-  const noteBlocksOut = noteFacts !== undefined && made.literal !== true;
-  if (revising) {
-    if (noteBlocksOut) {
-      // The reminders always travel, empty or not: a note whose condition no
-      // longer holds (the platform was named) must leave the page, and the
-      // version's adjust lines replace the carried-over ones.
-      base.reminders = { title: lines.notesTitle ?? NOTES_TITLE, items: lines.notes };
-      if (lines.adjustTitle !== undefined) base.adjust_title = lines.adjustTitle;
-      base.versions = made.versions.map((v) => ({ ...v, adjust: lines.suggestions.map((t) => t.replaceAll('{{cta}}', v.cta)) }));
-    }
-    return base;
+  // The failed-translation shape: no translated guide lines, except the plain
+  // unchecked line, which stays in English when the translation never lands.
+  if (made.unchecked === true) {
+    if (revising) base.scope_line = guide.scope ?? UNCHECKED_LINE_EN;
+    else base.reminders = { title: NOTES_TITLE, items: [UNCHECKED_LINE_EN] };
   }
-  const adjusts = lines;
-  base.versions = made.versions.map((v) => {
-    const adjust = adjusts.suggestions.map((t) => t.replaceAll('{{cta}}', v.cta));
-    return adjust.length === 0 ? v : { ...v, adjust };
-  });
-  const parts: [number, () => void][] = [
-    [BLOCK_ORDER.notes, () => { if (lines.notesTitle !== undefined && lines.notes.length > 0) base.reminders = { title: lines.notesTitle, items: lines.notes }; }],
-    [BLOCK_ORDER.adjust, () => { if (lines.adjustTitle !== undefined) base.adjust_title = lines.adjustTitle; }],
-  ];
-  for (const [, put] of [...parts].sort((a, b) => a[0] - b[0])) put();
-  return base;
+  return { result: base, translation: { guide, noteFacts } };
+}
+
+async function localizeAfterDone(
+  record: JobRecord,
+  made: Made,
+  request: CopyJobRequest,
+  translation: { guide: GuideLines; noteFacts: NoteFacts | undefined },
+  model: CopyModel,
+  ctx: NodeLogContext,
+): Promise<void> {
+  const logged: PosterLogFields = { node: 'localize', job_id: ctx.job_id, provider: ctx.provider };
+  ctx.step('translating');
+  logLine(ctx.sink, 'node_start', logged);
+  const t0 = ctx.now();
+  const tokens: PosterLogFields = {};
+  const counted: CopyModel = (req) => model({ ...req, onUsage: (u) => addTokens(tokens, u) });
+  const translated = await localizeLines(counted, request.brief, flatten(translation.guide));
+  logLine(ctx.sink, translated === undefined ? 'node_fail' : 'node_end', translated === undefined ? { ...logged, code: 'bad_model_output', ms: ctx.now() - t0 } : { ...logged, ...tokens, ms: ctx.now() - t0 });
+  if (translated === undefined || record.result === undefined) return;
+  const localized = withGuideLines(record.result, made, request, rebuild(translation.guide, translated), translation.noteFacts);
+  replaceGuideLineFields(record.result, localized);
 }

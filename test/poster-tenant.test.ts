@@ -553,7 +553,9 @@ test('7: working line first; no summary is posted until the reply settles', asyn
     await new Promise((r) => setTimeout(r, 100));
     assert.deepEqual(h.discord.posts.map((p) => p.payload.content), [COPY_WORKING_LINE]);
     const pending = await fetch(`${h.base}/v1/copy-jobs/${submitted.body.job_id}`, { headers: { authorization: `Bearer ${TOKEN_A}` } });
-    assert.notEqual(((await pending.json()) as any).status, 'done');
+    const pendingBody = (await pending.json()) as any;
+    assert.equal(pendingBody.status, 'done', 'the versions are done; only the summary waits for the reply');
+    assert.equal(pendingBody.result.versions.length, 3);
     hold.release();
     const job = await pollBearer(h, submitted.body.job_id);
     assert.equal(job.status, 'done');
