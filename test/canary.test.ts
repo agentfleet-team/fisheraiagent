@@ -141,13 +141,18 @@ async function startFake(mutation: Mutation = 'clean'): Promise<{ base: string; 
       };
       const url = new URL(req.url ?? '/', 'http://fake.local');
       const keyHeader = ['x-gemini-key', 'x-openai-key', 'x-xai-key'].find((h) => req.headers[h] !== undefined);
-      const authorized = req.headers.authorization === `Bearer ${TOKEN}`;
-      if (!authorized) {
-        send(403, { error: { code: 'tenant_forbidden' } });
+      const header = req.headers.authorization ?? '';
+      const token = header.startsWith('Bearer ') ? header.slice(7).trim() || undefined : undefined;
+      if (token === undefined) {
+        send(401, { error: { code: 'unauthorized' } });
         return;
       }
       if (keyHeader !== undefined) {
         send(400, { error: { code: 'invalid_request' } });
+        return;
+      }
+      if (token !== TOKEN) {
+        send(403, { error: { code: 'tenant_forbidden' } });
         return;
       }
       if (req.method === 'POST' && url.pathname === '/v1/copy-jobs') {
@@ -240,18 +245,26 @@ function canaryArgs(base: string, dir: string, seconds = 30): { args: string[]; 
   };
 }
 
-test('fake service boundary: missing bearer is 403 tenant_forbidden; a provider key on a bearer request is 400', async () => {
+test('fake service boundary: no credentials 401 unauthorized; unrecognized bearer 403 tenant_forbidden; bearer plus provider key 400 invalid_request', async () => {
   const fake = await startFake();
   try {
-    const missing = await fetch(`${fake.base}/v1/copy-jobs`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ brief: 'x' }) });
-    assert.equal(missing.status, 403);
-    assert.equal(((await missing.json()) as { error?: { code?: string } }).error?.code, 'tenant_forbidden');
-    const keyed = await fetch(`${fake.base}/v1/copy-jobs`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json', 'x-gemini-key': 'seeded-provider-key' },
-      body: JSON.stringify({ brief: 'x' }),
-    });
-    assert.equal(keyed.status, 400);
+    const cases: { extra: Record<string, string>; status: number; code: string }[] = [
+      { extra: {}, status: 401, code: 'unauthorized' },
+      { extra: { authorization: 'Bearer unknown-fixture' }, status: 403, code: 'tenant_forbidden' },
+      { extra: { authorization: `Bearer ${TOKEN}`, 'x-gemini-key': 'fixture-key' }, status: 400, code: 'invalid_request' },
+    ];
+    for (const method of ['POST', 'GET'] as const) {
+      const url = method === 'POST' ? `${fake.base}/v1/copy-jobs` : `${fake.base}/v1/copy-jobs/fixture`;
+      for (const row of cases) {
+        const response = await fetch(url, {
+          method,
+          headers: { 'content-type': 'application/json', ...row.extra },
+          ...(method === 'POST' ? { body: '{"brief":"Software launch"}' } : {}),
+        });
+        assert.equal(response.status, row.status, `${method} ${row.code}`);
+        assert.equal(((await response.json()) as { error?: { code?: string } }).error?.code, row.code);
+      }
+    }
   } finally {
     await fake.close();
   }
@@ -288,12 +301,12 @@ test('passing canary: bearer copy jobs carry no deliver_to or provider key, all 
       assert.equal(post.body.deliver_to, undefined);
     }
     const text = readFileSync(receipt, 'utf8');
-    const doc = JSON.parse(text) as { ok?: boolean; checks?: { pass?: boolean }[]; commit?: string; briefs?: unknown[] };
-    assert.equal(doc.ok, true);
+    assert.deepEqual(Object.keys(JSON.parse(text)).sort(), ['checks', 'commit', 'seconds']);
+    const doc = JSON.parse(text) as { checks?: { pass?: boolean }[]; commit?: string; seconds?: number };
     assert.equal(doc.commit, DEPLOYED);
+    assert.equal(typeof doc.seconds, 'number');
     assert.equal(doc.checks?.length, 12);
     assert.equal(doc.checks?.every((check) => check.pass === true), true);
-    assert.equal(doc.briefs?.length, 2);
     assert.ok(!text.includes(TOKEN), 'receipt must not contain the bearer token');
     assert.ok(!run.stdout.includes(TOKEN), 'stdout must not contain the bearer token');
     assert.ok(!run.stderr.includes(TOKEN), 'stderr must not contain the bearer token');
@@ -342,8 +355,10 @@ test('seeded failure can fail: a bearer the fake service rejects exits non-zero 
     assert.equal(run.code, 1, `${run.stdout}\n${run.stderr}`);
     assert.match(run.stdout, new RegExp(`CANARY_ROLLBACK_COMMIT ${LAST_GOOD}`));
     assert.ok(!run.stdout.includes('SEEDED-WRONG-TOKEN-never-in-output'));
-    const doc = JSON.parse(readFileSync(receipt, 'utf8')) as { jobs?: { transport?: string }[] };
-    assert.deepEqual(doc.jobs?.map((job) => job.transport), ['post_status_403', 'post_status_403']);
+    const doc = JSON.parse(readFileSync(receipt, 'utf8')) as { checks?: { id: string; pass: boolean; detail?: string }[] };
+    const rows = doc.checks?.filter((check) => check.id === 'job_completed') ?? [];
+    assert.equal(rows.length, 2);
+    assert.equal(rows.every((row) => row.pass === false && row.detail === 'post_status_403'), true);
   } finally {
     await fake.close();
   }
@@ -372,8 +387,7 @@ test('without a known-good path the latency check is skipped with a printed note
     const run = await runCanary(['--url', fake.base, '--receipt', receipt, '--commit', DEPLOYED, '--poll-ms', '1', '--timeout-ms', '5000']);
     assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}`);
     assert.match(run.stdout, /latency check skipped: no known-good file given/);
-    const doc = JSON.parse(readFileSync(receipt, 'utf8')) as { checks?: { id: string }[]; latency_check?: string };
-    assert.equal(doc.latency_check, 'skipped_no_known_good_file');
+    const doc = JSON.parse(readFileSync(receipt, 'utf8')) as { checks?: { id: string }[] };
     assert.equal(doc.checks?.some((check) => check.id === 'latency_within_known_good'), false);
   } finally {
     await fake.close();

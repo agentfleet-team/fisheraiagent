@@ -318,16 +318,9 @@ async function main(): Promise<void> {
   const failed = checks.filter((row) => !row.pass);
   const finished = Date.now();
   const receipt = {
-    schema: 'poster-copy-canary-receipt.v1',
-    ok: failed.length === 0,
     commit: args.commit,
-    started_at: new Date(started).toISOString(),
-    finished_at: new Date(finished).toISOString(),
-    seconds: Math.round((finished - started) / 10) / 100,
-    ...(knownGood === undefined ? { latency_check: 'skipped_no_known_good_file' } : { known_good: { commit: knownGood.commit, copy_seconds: knownGood.seconds, latency_limit_seconds: Math.round(knownGood.seconds * 1.2 * 1000) / 1000 } }),
-    briefs: FIXED_BRIEFS.map((brief) => ({ id: brief.id, brief: brief.brief, purpose: brief.purpose, rival_terms: brief.rivals })),
-    jobs: runs.map((run) => ({ brief: run.brief.id, ...(run.jobId === undefined ? {} : { job_id: run.jobId }), seconds: run.seconds, ...(run.transport === undefined ? {} : { transport: run.transport }) })),
     checks,
+    seconds: Math.round((finished - started) / 10) / 100,
   };
   await writeFile(args.receipt, `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
 
