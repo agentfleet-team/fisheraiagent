@@ -163,25 +163,29 @@ export class CopyJobStore {
         : await draftAndCheck(model, request, ctx);
       const prepared = prepareResult(made, request);
       record.result = prepared.result;
-      record.status = 'done';
-      logLine(this.deps.logSink, 'job_done', {
-        job_id: id,
-        provider: request.provider,
-        purpose: made.assumptions.purpose.value,
-        frames: made.strategies.map((s) => `${s.frame.toLowerCase()}:${s.life_forces.join(',')}:${(s.hook ?? '').toLowerCase()}:${(s.formula ?? '').toLowerCase()}`).join('|'),
-      });
+      const finish = (): void => {
+        record.status = 'done';
+        logLine(this.deps.logSink, 'job_done', {
+          job_id: id,
+          provider: request.provider,
+          purpose: made.assumptions.purpose.value,
+          frames: made.strategies.map((s) => `${s.frame.toLowerCase()}:${s.life_forces.join(',')}:${(s.hook ?? '').toLowerCase()}:${(s.formula ?? '').toLowerCase()}`).join('|'),
+        });
+      };
+      if (delivery === undefined) finish();
       if (prepared.translation !== undefined) {
         void localizeAfterDone(record, made, request, prepared.translation, model, ctx).catch(() => undefined);
       }
       if (delivery !== undefined) {
-        // The job is already done. Delivery still waits for the reply to
-        // settle so the thread summary never races the copy; cookie jobs keep
-        // the fire-and-forget reply.
+        // Delivery waits for the reply to settle so the thread summary never
+        // races the copy. A bearer job is terminal only when its reply and
+        // delivery receipt are final; cookie jobs keep the fire-and-forget reply.
         const reply = await settleReply(made, request, model, ctx).catch(() => undefined);
         if (reply !== undefined && record.result !== undefined) record.result.reply = reply;
         if (delivery.deliverTo !== undefined && record.delivery?.status !== 'refused') {
           record.delivery = await postCopyDelivery(delivery, () => summaryMessage(record.result));
         }
+        finish();
       } else {
         void settleReply(made, request, model, ctx)
           .then((reply) => {
