@@ -24,7 +24,8 @@
     "bot": "tsx src/bot.ts",
     "smoke": "node scripts/smoke.mjs",
     "mcp": "tsx src/mcp.ts",
-    "voice:probe": "tsx src/voice/probe.ts"
+    "voice:probe": "tsx src/voice/probe.ts",
+    "canary": "tsx tools/canary.ts"
   },
   "dependencies": {
     "@google/genai": "3.3.0",
