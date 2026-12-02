@@ -49,6 +49,19 @@ async function run(opts: { delay: Record<Kind, number>; score?: (count: number) 
     view = store.get('m', out.jobId);
     if (view?.step !== undefined && steps[steps.length - 1] !== view.step) steps.push(view.step);
   }
+  // The translation is late side text (#233): the job is already done when it
+  // runs. These timings still drain it so the node duration is measured.
+  assert.equal(view?.status, 'done', JSON.stringify(view?.error));
+  let doneLocalize = false;
+  for (let i = 0; i < 200; i += 1) {
+    doneLocalize = lines.some((l) => {
+      const line = JSON.parse(l) as Record<string, unknown>;
+      return line.node === 'localize' && (line.event === 'node_end' || line.event === 'node_fail');
+    });
+    if (doneLocalize) break;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  assert.ok(doneLocalize, 'the late translation did not reach a terminal node event');
   return { view, calls, lines: lines.map((l) => JSON.parse(l) as Record<string, unknown>), spans, steps };
 }
 
@@ -96,15 +109,15 @@ test('speed: a failed call logs its node_fail with the milliseconds it took', as
 
 test('speed: a running job reports what it is doing, in the order of the work, and a finished job reports none', async () => {
   const r = await run({ delay: DELAY });
-  assert.deepEqual(r.steps, ['writing', 'checking', 'translating']);
+  assert.deepEqual(r.steps, ['writing', 'checking']);
   assert.equal(r.view?.step, undefined);
   const repaired = JSON.parse(RAW);
   repaired.versions[0].body = 'A warm cup. A reusable tin. A quiet evening.';
   const again = await run({ delay: DELAY, texts: [JSON.stringify(repaired), RAW] });
   assert.equal(again.calls.length, 1, 'quality-only draft skips repair');
-  assert.deepEqual(again.steps, ['writing', 'checking', 'translating']);
+  assert.deepEqual(again.steps, ['writing', 'checking']);
   const bad = await run({ delay: DELAY, texts: ['not json', RAW] });
-  assert.deepEqual(bad.steps, ['writing', 'improving', 'checking', 'translating']);
+  assert.deepEqual(bad.steps, ['writing', 'improving', 'checking']);
 });
 
 test('speed: failed scorer rows are hints and cost no repair call; an unsupported claim still does and is still withheld', async () => {

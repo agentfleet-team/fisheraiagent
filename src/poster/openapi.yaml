@@ -483,7 +483,7 @@ components:
               type: array
               maxItems: 12
               items: { type: string, maxLength: 400 }
-              description: 'The "you can adjust" lines of the draft.'
+              description: 'The "you can adjust" lines of the draft. On a non-CJK job whose lines need translation, these may arrive on a later GET after the job is done.'
     GivenValue:
       type: object
       additionalProperties: false
@@ -531,28 +531,36 @@ components:
         the assumptions line, the pending questions (at most three, in
         canonical field order) and the id of the prompt version that wrote
         them. Send only the five copy fields of a version on to an image job.
+        A cookie job is done when its versions exist. A bearer job is done when
+        its versions exist and its reply and delivery receipt are final. On a
+        non-CJK job whose guide lines need translation, assumptions_line,
+        scope_line, reminders, adjust_title and each version's adjust lines are
+        late fields: they may be absent at done, appear on a later GET when the
+        translation succeeds, and stay absent when it fails. CJK,
+        literal-revision and fixed-fallback jobs carry their lines at done.
       type: object
       additionalProperties: false
       required: [versions, assumptions, questions, prompt_version]
       properties:
         versions: { type: array, items: { $ref: '#/components/schemas/CopyVersion' } }
         assumptions: { $ref: '#/components/schemas/Assumptions' }
-        assumptions_line: { type: string, description: 'The assumptions line, in the language of the brief.' }
-        scope_line: { type: string, description: 'After a revision: the fields it changed, in the language of the brief.' }
-        reply: { type: string, description: 'The strategist reply in the language of the brief: reflect the member words, one insight with its reason, what changed, one next step. Absent when the writer gave none; it may settle onto a done job a moment after the versions.' }
+        assumptions_line: { type: string, description: 'The assumptions line, in the language of the brief. A late field on a non-CJK job whose lines need translation.' }
+        scope_line: { type: string, description: 'After a revision: the fields it changed, in the language of the brief. A late field on a non-CJK job whose lines need translation.' }
+        reply: { type: string, description: 'The strategist reply in the language of the brief: reflect the member words, one insight with its reason, what changed, one next step. Absent when the writer gave none. On a cookie job it may settle onto a done job a moment after the versions; a bearer job waits for it before done.' }
         field_order: { type: array, items: { type: string, enum: [headline, sub, body, note, cta, feeling, selling_points] }, description: 'The version fields in the order of the output template.' }
         questions: { type: array, items: { $ref: '#/components/schemas/Question' } }
         # Echo back on a revision so the situational notes recompute; absent,
         # the page's notes stay as they are.
         note_facts: { $ref: '#/components/schemas/NoteFacts' }
         reminders:
+          description: 'The situational notes. A late field on a non-CJK job whose lines need translation.'
           type: object
           additionalProperties: false
           required: [title, items]
           properties:
             title: { type: string }
             items: { type: array, items: { type: string } }
-        adjust_title: { type: string, description: 'The title of each version`s adjust block.' }
+        adjust_title: { type: string, description: 'The title of each version`s adjust block. A late field on a non-CJK job whose lines need translation.' }
         prompt_version: { type: string }
     CopyJobView:
       type: object
@@ -561,7 +569,7 @@ components:
         job_id: { type: string }
         status: { type: string, enum: [queued, running, done, failed] }
         stage: { $ref: '#/components/schemas/Stage' }
-        step: { type: string, enum: [writing, checking, improving, translating], description: 'What a running job is doing now. The page words it in plain language. Absent unless the job is running.' }
+        step: { type: string, enum: [writing, checking, improving, translating], description: 'What a running job is doing now. The page words it in plain language. Absent unless the job is running. Translation is off the completion path, so a running job reports writing, checking or improving; translating remains in the enum for compatibility.' }
         provider: { $ref: '#/components/schemas/Provider' }
         brand_profile_version: { type: integer, minimum: 1, description: 'The brand-profile version the job carried, when it named one.' }
         result: { $ref: '#/components/schemas/CopyResult' }

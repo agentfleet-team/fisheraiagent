@@ -496,6 +496,28 @@
           "name": "an empty profile never blocks a job and names no version"
         }
       ]
+    },
+    {
+      "id": "copy-done-at-versions",
+      "source": "#233",
+      "tests": [
+        {
+          "file": "test/poster-copy-late-localize.test.ts",
+          "name": "late localize: a stalled translation model does not hold the job open"
+        },
+        {
+          "file": "test/poster-copy-late-localize.test.ts",
+          "name": "late localize: a translation that succeeds later replaces only the guide-line fields"
+        },
+        {
+          "file": "test/poster-copy-late-localize.test.ts",
+          "name": "late localize: a translation that fails later leaves the done-time result byte-identical"
+        },
+        {
+          "file": "test/poster-copy-late-localize.test.ts",
+          "name": "late localize: CJK, literal and fallback jobs keep their lines and make no translation call"
+        }
+      ]
     }
   ]
 }
