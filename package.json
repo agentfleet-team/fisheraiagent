@@ -37,6 +37,9 @@
     "zod": "^4.6.7",
     "zxing-wasm": "3.1.8"
   },
+  "overrides": {
+    "cross-spawn": "7.1.0"
+  },
   "devDependencies": {
     "@types/node": "22.20.5",
     "@types/qrcode": "1.5.6",
