@@ -65,7 +65,13 @@ async function run(opts: { delay: Record<Kind, number>; score?: (count: number) 
   return { view, calls, lines: lines.map((l) => JSON.parse(l) as Record<string, unknown>), spans, steps };
 }
 
-const DELAY: Record<Kind, number> = { draft: 60, judge: 30, score: 90, localize: 30 };
+// POSTER_CPU_SLOWDOWN (the same knob the web spec reads) stretches the fake
+// latencies, so the same assertions run against slower calls. Bounds below
+// are lower bounds or structure only: a loaded machine can make a call longer,
+// never shorter, so none of them depends on how the calls are ordered in time.
+const SLOWDOWN = Number(process.env.POSTER_CPU_SLOWDOWN ?? '1');
+const BASE_DELAY: Record<Kind, number> = { draft: 60, judge: 30, score: 90, localize: 30 };
+const DELAY: Record<Kind, number> = { draft: BASE_DELAY.draft * SLOWDOWN, judge: BASE_DELAY.judge * SLOWDOWN, score: BASE_DELAY.score * SLOWDOWN, localize: BASE_DELAY.localize * SLOWDOWN };
 
 test('speed: the headline judge and the scorer overlap, so the check takes as long as the slower call', async () => {
   const r = await run({ delay: DELAY });
@@ -77,16 +83,18 @@ test('speed: the headline judge and the scorer overlap, so the check takes as lo
   assert.equal(r.view?.result?.versions.length, 3);
 });
 
-test('speed: every node end line carries whole milliseconds, and the scorer line is the slowest of the check', async () => {
+test('speed: every node end line carries whole milliseconds, and the check line spans both of its calls', async () => {
   const r = await run({ delay: DELAY });
   const ends = r.lines.filter((l) => l.event === 'node_end' && l.job_id !== undefined);
-  assert.deepEqual(ends.map((l) => l.node), ['draft', 'judge', 'score', 'check', 'localize']);
+  // Structure only: the judge and the scorer run together, so their end lines may arrive in either order.
+  assert.deepEqual(ends.map((l) => String(l.node)).sort(), ['check', 'draft', 'judge', 'localize', 'score']);
   for (const l of ends) assert.ok(Number.isInteger(l.ms) && (l.ms as number) >= 0, `${String(l.node)} has ms`);
   const ms = (node: string): number => Number(ends.find((l) => l.node === node)?.ms);
   assert.ok(ms('draft') >= DELAY.draft - 5);
+  assert.ok(ms('judge') >= DELAY.judge - 5);
   assert.ok(ms('score') >= DELAY.score - 5);
-  assert.ok(ms('check') >= ms('score'), 'the check spans its scorer call');
-  assert.ok(ms('check') < DELAY.judge + DELAY.score - 5, 'the check is not the sum of the two calls');
+  // The check node is timed around both calls, so it is at least as long as each one.
+  assert.ok(ms('check') >= Math.max(ms('judge'), ms('score')), 'the check spans its judge and scorer calls');
   // The field holds a number only; a value that is not a whole number is dropped.
   assert.ok(r.lines.every((l) => l.ms === undefined || Number.isInteger(l.ms)));
 });
