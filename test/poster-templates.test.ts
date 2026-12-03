@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { Resvg } from '@resvg/resvg-js';
 import { decodeRaster, renderPoster } from '../src/poster/compose.js';
@@ -24,8 +25,8 @@ import {
 } from '../src/poster/templates.js';
 import { TEST_DRAFT, TEST_LOGO } from './poster-image-helpers.js';
 
-const REAL_DIR = new URL('../templates/', import.meta.url).pathname;
-const FIXTURE_DIR = new URL('./fixtures/templates/', import.meta.url).pathname;
+const REAL_DIR = fileURLToPath(new URL('../templates/', import.meta.url));
+const FIXTURE_DIR = fileURLToPath(new URL('./fixtures/templates/', import.meta.url));
 
 // The shipped templates plus the fixture, loaded by the same loader.
 function withFixture(): Record<string, Template> {

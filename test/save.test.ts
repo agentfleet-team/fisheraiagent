@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createService } from '../src/service.js';
 import type { GeminiCaller } from '../src/gemini.js';
 import { DriveError, type DriveStore } from '../src/drive.js';
@@ -671,7 +672,7 @@ test('E6: the written file is named by slug, video id and date, with the header 
 // --- E7: no credentials or tenant data in the repo ------------------------------
 
 test('E7: no credential material is tracked, and the README documents the setup', () => {
-  const repo = dirname(new URL('../package.json', import.meta.url).pathname);
+  const repo = dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
   const tracked = execFileSync('git', ['ls-files'], { cwd: repo, encoding: 'utf8' })
     .split('\n')
     .filter(Boolean)
