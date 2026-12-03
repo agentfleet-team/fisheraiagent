@@ -164,6 +164,36 @@ export type BrandPosition = z.infer<typeof positionSchema>;
 // A join link: an http or https address, at most 200 characters (qr.ts).
 export const joinLinkSchema = z.string().trim().refine(isJoinLink, { error: 'a join link is an http or https address of at most 200 characters' });
 
+// The industry ids the member can choose (#240). The list lives in the
+// profile contract until #241 moves the rows into guides/data/industries.json.
+export const INDUSTRY_IDS: readonly [
+  'general',
+  'food',
+  'lodging',
+  'retail',
+  'construction',
+  'manufacturing',
+  'interior-design',
+  'professional-services',
+] = [
+  'general',
+  'food',
+  'lodging',
+  'retail',
+  'construction',
+  'manufacturing',
+  'interior-design',
+  'professional-services',
+];
+export type IndustryId = (typeof INDUSTRY_IDS)[number];
+export const industryIdSchema = z.enum(INDUSTRY_IDS);
+
+// The locales the brand profile can name. Copy still follows the brief in
+// this ticket; the field is tenant data for the industry workflow.
+export const BRAND_LOCALES: readonly ['zh-TW', 'zh-CN', 'en'] = ['zh-TW', 'zh-CN', 'en'];
+export type BrandLocale = (typeof BRAND_LOCALES)[number];
+export const brandLocaleSchema = z.enum(BRAND_LOCALES);
+
 export const brandProfileSchema = z
   .strictObject({
     // The shop name, in the member's words: the QR template prints it beside
@@ -175,7 +205,10 @@ export const brandProfileSchema = z
     // pack): where the brand advertises and what it sells. No pack applies
     // unless both match a pack the guide carries.
     jurisdiction: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
-    industry: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
+    industry: industryIdSchema.optional(),
+    // The member's locale as tenant data. The copy locale still follows the
+    // brief here; later industry rows read this field.
+    locale: brandLocaleSchema.optional(),
     products: z.array(brandProductSchema).max(MAX_PRODUCTS).optional(),
     audience: z.array(audienceSegmentSchema).max(MAX_AUDIENCE_SEGMENTS).optional(),
     colours: z.array(colourSchema).max(MAX_COLOURS).optional(),

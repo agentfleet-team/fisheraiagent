@@ -6,6 +6,8 @@ import { callerAuthorized, loadTenantsFile, parseTenantsJson, type Tenant } from
 import { serveWebAsset } from '../web-static.js';
 import {
   KEY_HEADERS,
+  BRAND_LOCALES,
+  INDUSTRY_IDS,
   brandProfileSchema,
   parseBearerCopyRequest,
   parseCopyJobRequest,
@@ -457,6 +459,8 @@ export function createPosterService(options: PosterServiceOptions): Server {
         }),
         purposes: PURPOSES,
         templates: activeTemplates().map(pickerView),
+        industries: INDUSTRY_IDS,
+        locales: BRAND_LOCALES,
         providers: PROVIDERS.map((id) => ({
           id,
           model: options.models[id],

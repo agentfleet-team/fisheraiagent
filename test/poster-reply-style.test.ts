@@ -23,7 +23,7 @@ const MODEL = 'gem-model';
 
 const PROFILE_EN: BrandProfile = {
   name: 'Tidewater Tea',
-  industry: 'tea shop and cafe',
+  industry: 'food',
   products: [{ name: 'smoked black tea tin', contents: ['12 tea bags'] }],
   audience: [{ name: 'cold-morning commuters' }],
   position: { alternatives: ['Corner Mart'], compared: 'supermarket tea bags' },
@@ -35,7 +35,7 @@ const REPLY_EN =
   'The copy below is the new version. Do you want the cosy angle to stay, or should I try a sharper one about refilling the tin?';
 
 const BRIEF_ZH = '為我們的民宿「海風小築」寫週末住宿的推廣文案，主打包棟和無菜單早餐。';
-const PROFILE_ZH: BrandProfile = { name: '海風小築', industry: '民宿', products: [{ name: '包棟住宿', contents: [] }], audience: [{ name: '三代同堂家庭' }] };
+const PROFILE_ZH: BrandProfile = { name: '海風小築', industry: 'lodging', products: [{ name: '包棟住宿', contents: [] }], audience: [{ name: '三代同堂家庭' }] };
 const REPLY_ZH =
   '你說的是「海風小築」的週末包棟，我看了你上傳的資料，最打動人的是三代同堂家庭想要整棟都屬於自己的那份安心。' +
   '這類客人訂房最在意的是孩子和長輩不用顧慮別人，所以我把標題改成從這份自在說起，包棟與無菜單早餐放在副標。' +

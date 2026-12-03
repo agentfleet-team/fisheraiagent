@@ -27,6 +27,8 @@ interface Wire {
   products?: { name: string; contents: string[] }[];
   photos?: Photo[];
   story?: string;
+  industry?: string;
+  locale?: string;
 }
 interface Store {
   assets: Record<string, unknown>;
@@ -37,6 +39,7 @@ interface BV {
   parseStore(raw: unknown): Store;
   commit(store: Store, wire: Wire, now: number): number | null;
   read(store: Store, version: number): Wire | null;
+  defaultLocale(): string;
   summary(store: Store, version: number): { photos: unknown[]; products: unknown[] } | null;
   history(store: Store): { version: number; changes: { field: string; delta: number }[] }[];
   logJob(log: unknown[], entry: unknown): unknown[];
@@ -92,6 +95,19 @@ test('an empty profile makes no version and never blocks: commit returns null', 
   assert.equal(BV.commit(store, {}, T0), null);
   assert.equal(store.versions.length, 0);
   assert.equal(BV.suggest(store, [{ brief: 'anything' }]), null);
+});
+
+test('a stored profile without industry or locale reads with the defaults; chosen ids round-trip', () => {
+  const store = BV.emptyStore();
+  assert.equal(BV.commit(store, { story: 'legacy profile' }, T0), 1);
+  const legacy = BV.read(store, 1);
+  assert.equal(legacy?.industry, 'general');
+  assert.equal(legacy?.locale, BV.defaultLocale());
+  assert.equal(BV.commit(store, { story: 'legacy profile', industry: 'construction', locale: 'zh-CN' }, T0 + DAY), 2);
+  const chosen = BV.read(store, 2);
+  assert.equal(chosen?.industry, 'construction');
+  assert.equal(chosen?.locale, 'zh-CN');
+  assert.equal(BV.read(store, 1)?.industry, 'general', 'the old version still reads with the default');
 });
 
 test('the version a job used is the version saved before it: a job after the addition records version 2', () => {

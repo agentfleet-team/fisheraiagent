@@ -13,6 +13,8 @@ import { test } from 'node:test';
 import { createAuth, createOidcClient } from '../src/auth.js';
 import {
   approvedCopyHash,
+  BRAND_LOCALES,
+  INDUSTRY_IDS,
   parseCopyJobRequest,
   parseImageJobRequest,
   type Provider,
@@ -74,6 +76,39 @@ test('profile contract: a full brand_profile parses on copy and image requests; 
     'revise request',
   );
   assert.ok(parseImageJobRequest({ ...imgBase, brand_profile: PROFILE }));
+});
+
+test('profile contract: industry and locale ids parse on both jobs and unknown ids are refused', () => {
+  assert.deepEqual(INDUSTRY_IDS, [
+    'general',
+    'food',
+    'lodging',
+    'retail',
+    'construction',
+    'manufacturing',
+    'interior-design',
+    'professional-services',
+  ]);
+  assert.deepEqual(BRAND_LOCALES, ['zh-TW', 'zh-CN', 'en']);
+  const profile = { industry: 'construction', locale: 'zh-CN' };
+  const copy = parseCopyJobRequest({ ...copyBase, brand_profile: profile });
+  assert.equal(copy?.brand_profile?.industry, 'construction');
+  assert.equal(copy?.brand_profile?.locale, 'zh-CN');
+  const revise = parseCopyJobRequest({ ...copyBase, brand_profile: profile, previous: TEST_DRAFT, comment: 'shorter' });
+  assert.equal(revise?.brand_profile?.industry, 'construction');
+  assert.equal(revise?.brand_profile?.locale, 'zh-CN');
+  const image = parseImageJobRequest({ ...imgBase, brand_profile: profile });
+  assert.equal(image?.brand_profile?.industry, 'construction');
+  assert.equal(image?.brand_profile?.locale, 'zh-CN');
+  for (const badProfile of [
+    { industry: 'software' },
+    { industry: 'food-and-beverage' },
+    { locale: 'en-US' },
+    { industry: 'construction', locale: 'zh' },
+  ]) {
+    assert.equal(parseCopyJobRequest({ ...copyBase, brand_profile: badProfile }), undefined, JSON.stringify(badProfile));
+    assert.equal(parseImageJobRequest({ ...imgBase, brand_profile: badProfile }), undefined, JSON.stringify(badProfile));
+  }
 });
 
 test('profile contract: shape and size violations are refused at every level', () => {

@@ -16,6 +16,15 @@
   const SCHEMA = 1;
   const LOG_CAP = 50;
   const RECENT_JOBS = 10;
+  const DEFAULT_INDUSTRY = 'general';
+
+  // The locale a profile reads with when no saved version names one: the
+  // browser's Chinese variant when it is known, otherwise English.
+  function defaultLocale() {
+    const language = String(globalThis.navigator?.language ?? '').toLowerCase();
+    if (!language.startsWith('zh')) return 'en';
+    return language.includes('cn') || language.includes('hans') ? 'zh-CN' : 'zh-TW';
+  }
 
   const emptyStore = () => ({ schema: SCHEMA, next_asset: 1, assets: {}, versions: [] });
 
@@ -84,6 +93,8 @@
     const out = {};
     if (filledText(wire.name)) out.name = wire.name;
     if (typeof wire.story === 'string' && wire.story !== '') out.story = wire.story;
+    if (filledText(wire.industry)) out.industry = wire.industry;
+    if (filledText(wire.locale)) out.locale = wire.locale;
     if (Array.isArray(wire.products) && wire.products.length) {
       out.products = wire.products.map((p) => ({ name: p.name, contents: [...p.contents] }));
     }
@@ -142,6 +153,8 @@
     const out = {};
     if (p.name !== undefined) out.name = p.name;
     if (p.story !== undefined) out.story = p.story;
+    out.industry = filledText(p.industry) ? p.industry : DEFAULT_INDUSTRY;
+    out.locale = filledText(p.locale) ? p.locale : defaultLocale();
     if (p.products) out.products = p.products.map((x) => ({ name: x.name, contents: [...x.contents] }));
     if (p.audience) out.audience = p.audience.map((x) => ({ ...x }));
     if (p.position) out.position = structuredClone(p.position);
@@ -182,9 +195,9 @@
     for (const id of Object.keys(store.assets)) if (!keep.has(id)) delete store.assets[id];
   }
 
-  const FIELDS = ['name', 'story', 'products', 'audience', 'position', 'colours', 'join_link', 'logo', 'photos'];
+  const FIELDS = ['name', 'story', 'industry', 'locale', 'products', 'audience', 'position', 'colours', 'join_link', 'logo', 'photos'];
   const countOf = (profile, field) => {
-    if (field === 'story' || field === 'name' || field === 'join_link' || field === 'logo') return profile[field] ? 1 : 0;
+    if (field === 'story' || field === 'name' || field === 'industry' || field === 'locale' || field === 'join_link' || field === 'logo') return profile[field] ? 1 : 0;
     if (field === 'position') return Object.keys(profile.position ?? {}).length;
     return (profile[field] ?? []).length;
   };
@@ -283,6 +296,7 @@
     commit,
     latest,
     read,
+    defaultLocale,
     prune,
     assetIds,
     summary,
