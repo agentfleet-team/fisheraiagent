@@ -99,6 +99,11 @@ class FakeDiscord {
       if (method !== 'POST') {
         return new Response('method not allowed', { status: 405 });
       }
+      // Real Discord answers 10003 Unknown Channel for a channel it does not
+      // know; a fixture-less POST must not be recorded as a post.
+      if (!this.channels.has(decodeURIComponent(postMatch[1]))) {
+        return jsonResponse({ message: 'Unknown Channel', code: 10003 }, 404);
+      }
       if (this.failPost !== undefined) {
         return new Response('server error', { status: this.failPost });
       }
@@ -748,6 +753,7 @@ test('D15: a refused Markdown target resolves the Discord lookup before metadata
 
 test('D16: the fake Discord rejects an empty multipart message and records no post', async () => {
   const discord = new FakeDiscord();
+  discord.channels.set(CHAN, channelInGuild(CHAN));
   const form = new FormData();
   form.set('payload_json', '{}');
   const res = await discord.fetchImpl(`https://discord.com/api/v10/channels/${CHAN}/messages`, {
@@ -854,4 +860,28 @@ test('D17: a known thread type without parent_id fails closed even when its own 
   } finally {
     clearTenantEnv();
   }
+});
+
+test('D18: the fake Discord refuses a POST to an unknown channel with 10003 and records no post', async () => {
+  const discord = new FakeDiscord();
+  discord.channels.set(CHAN, channelInGuild(CHAN));
+  const form = new FormData();
+  form.set('payload_json', JSON.stringify({ content: 'to an unknown channel' }));
+  const res = await discord.fetchImpl(`https://discord.com/api/v10/channels/${OUTSIDE}/messages`, {
+    method: 'POST',
+    headers: { authorization: 'Bot fixture-token' },
+    body: form,
+  });
+  assert.equal(res.status, 404);
+  assert.deepEqual(await res.json(), { message: 'Unknown Channel', code: 10003 });
+  assert.equal(discord.posts.length, 0, 'an unknown channel must not record a post');
+
+  // The same message to a registered channel is accepted, so the refusal is the channel check.
+  const accepted = await discord.fetchImpl(`https://discord.com/api/v10/channels/${CHAN}/messages`, {
+    method: 'POST',
+    headers: { authorization: 'Bot fixture-token' },
+    body: form,
+  });
+  assert.equal(accepted.status, 200);
+  assert.equal(discord.posts.length, 1);
 });
