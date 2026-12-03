@@ -75,6 +75,17 @@ function lfDefaultLines(request: Pick<CopyRequest, 'brand_profile'>): string[] {
   return defaults.length === 0 ? [] : [`This brand's usual desires for its category are ${defaults.map((n) => `(${n})`).join(', ')}; they are the starting shortlist for every poster.`];
 }
 
+// The CJK CTA verbs of the industry row (#241): the shared prompt holds none, so
+// each request names the verbs its own industry ships and the ones it never does.
+function ctaVerbLines(request: Pick<CopyRequest, 'brand_profile'>): string[] {
+  const row = industryRow(request.brand_profile?.industry);
+  const v = row.cta_verbs;
+  return [
+    `CJK CTA verbs for this brand's industry (a CJK call to action starts with one of them, optionally after a prefix from the guide data rows): conversion ${v.conversion.join(', ')}; social ${v.social.join(', ')}; brand ${v.brand.join(', ')}.`,
+    ...(row.cta_blocked.length === 0 ? [] : [`A call to action never holds ${row.cta_blocked.join(', ')} for this brand.`]),
+  ];
+}
+
 export function buildDraftPrompt(request: PromptRequest): string {
   const audience = audienceLines(request.brand_profile);
   return [
@@ -87,6 +98,7 @@ export function buildDraftPrompt(request: PromptRequest): string {
       : `The member states the purpose: ${request.purpose}.`,
     ...replyLines(request),
     ...lfDefaultLines(request),
+    ...ctaVerbLines(request),
     'Write the three versions as the JSON object.',
   ].join('\n');
 }
@@ -164,6 +176,7 @@ export function buildRevisePrompt(request: ReviseRequest, assumptions: Assumptio
     '</comment>',
     ...replyLines(request),
     ...lfDefaultLines(request),
+    ...ctaVerbLines(request),
     'Write the revision as the {"changes": {...}} object.',
   ].join('\n');
 }

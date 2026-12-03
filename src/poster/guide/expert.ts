@@ -252,10 +252,23 @@ if (FIELD_RULES.sellingPointsMax !== MAX_FAB) throw new Error('guides/expert: se
 // the model reads the source and not a paraphrase.
 const labelled = (label: string, body: string): string => `${label}\n${body.trim()}`;
 
+// Two lines of the sources hold industry defaults (the usual Life Force row of
+// 2.4, the generic CJK CTA verbs of 2.9). The shared prompt leaves them out;
+// the request prompt renders both from the brand profile's industry row (#241,
+// rule 55), so a brand never reads another industry's defaults. The source
+// files stay as copied.
+function withoutLine(body: string, start: string, what: string): string {
+  const lines = body.split('\n');
+  need(lines.find((l) => l.startsWith(start)), what);
+  return lines.filter((l) => !l.startsWith(start)).join('\n');
+}
+const S24_SHARED = withoutLine(S24, '| life force |', 'the life force playbook row');
+const S29_SHARED = withoutLine(S29, '- Generic zh-TW CTA verbs', 'the generic CTA verbs line');
+
 export const EXPERT_PROMPT_LINES: readonly string[] = [
-  labelled('Purpose playbooks. Pick the column of the job\'s purpose; one purpose per job:', S24),
+  labelled('Purpose playbooks. Pick the column of the job\'s purpose; one purpose per job:', S24_SHARED),
   labelled('Brief fields. Freeze these before writing; the "brief" object in the reply holds them:', S25),
-  labelled('Guide data rows (hooks, frame lines, variant formulas, field rules, length bands, CTA words, claim hints):', S29),
+  labelled('Guide data rows (hooks, frame lines, variant formulas, field rules, length bands, CTA words, claim hints):', S29_SHARED),
   labelled('Generation rules ("ask" is the BRIEF, "brand_facts.texts" is the BRAND TEXT and the audience lines):', S210),
   labelled('Consultant duties:', S214),
   labelled('Selling-point object and template fields:', S215),

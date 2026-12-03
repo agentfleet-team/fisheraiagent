@@ -5,7 +5,12 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { parseImageJobRequest, approvedCopyHash, INDUSTRY_IDS } from '../src/poster/contract.js';
+import { checkRevision } from '../src/poster/check.js';
+import { CopyJobStore } from '../src/poster/jobs.js';
+import { createCopyModel } from '../src/poster/models.js';
+import { buildDraftPrompt, buildRevisePrompt, SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE } from '../src/poster/prompt.js';
+import { fakeProviderFetch } from './fakes-poster.js';
+import { parseImageJobRequest, approvedCopyHash, INDUSTRY_IDS, type Assumptions, type ReviseRequest } from '../src/poster/contract.js';
 import { FORMATS } from '../src/poster/formats.js';
 import { buildImagePrompt } from '../src/poster/imageprompt.js';
 import { ctaVerbProblems } from '../src/poster/check.js';
@@ -13,7 +18,7 @@ import { fieldRuleProblems } from '../src/poster/guide/expert.js';
 import { toneFor } from '../src/poster/guide/replystyle.js';
 import { menuLabel, MENU_OPTION_LABELS } from '../src/poster/guide/menulabels.js';
 import { packFor } from '../src/poster/guide/checks.js';
-import { EXPERT_GUIDE, compositionsFor, moodsFor } from '../src/poster/expertguide.js';
+import { EXPERT_GUIDE, compositionsFor, moodsFor, presetsFor } from '../src/poster/expertguide.js';
 import { INDUSTRY_ROWS, industryRow, industryRowOf } from '../src/poster/industries.js';
 import { TEMPLATES } from '../src/poster/templates.js';
 
@@ -26,6 +31,28 @@ function imagePrompt(industry: string, provider: 'gemini' | 'openai' | 'xai', ph
   const req = parseImageJobRequest({ copy, approved_hash: approvedCopyHash(copy), brief: 'A glazed tart for the winter tin', brand_text: 'Ceramic studio', provider, brand_profile: { colours: ['#112233'], industry } });
   assert.ok(req, 'the image request parses');
   return buildImagePrompt({ request: req, provider, format: FORMATS['ig-4x5']!, template: TEMPLATES['full-bleed-bottom-band'] as never, textMode: 'compose', hasPrevious: false, photoCount });
+}
+
+// The full writer input of one industry: the system message and the user message of the
+// draft call and of the revise call, as the job sends them.
+const FOOD_ONLY_VERBS = ['點餐', '入座', '品嚐', '享用'];
+const previousDraft = { headline: '施工估價先規劃', sub: '工程估價與現場勘查服務', body: '安排工程估價。', selling_points: [], cta: '立即洽詢' };
+const assumed: Assumptions = { purpose: { value: 'conversion', given: true }, audience: { value: '業主', given: false }, platform: { value: 'Facebook', given: false } };
+function writerMessages(industry: string): { draft: string; revise: string } {
+  const brand_profile = { industry };
+  const draft = `${SYSTEM_PROMPT}\n${buildDraftPrompt({ brief: '為新服務做一張海報', brand_text: '提供服務', purpose: 'conversion', brand_profile })}`;
+  const request = { brief: '為新服務做一張海報', brand_text: '提供服務', purpose: 'conversion', provider: 'gemini', brand_profile, previous: previousDraft, comment: '改短一點' } as ReviseRequest;
+  return { draft, revise: `${SYSTEM_PROMPT_REVISE}\n${buildRevisePrompt(request, assumed)}` };
+}
+// What no non-food writer message may hold: the food Life Force line, the shared CJK verb list,
+// and the food-only verbs (the one "never holds" line names them to bar them).
+function assertNoFoodDefaults(text: string, label: string, ownVerbs = false): void {
+  assert.doesNotMatch(text, /usually \(2\)/, `${label}: the shared Life Force default`);
+  assert.doesNotMatch(text, /Generic zh-TW CTA verbs/, `${label}: the shared CTA verb line`);
+  assert.doesNotMatch(text, /usual desires for its category/, `${label}: the food Life Force shortlist`);
+  const rest = text.split('\n').filter((l) => !l.startsWith('A call to action never holds')).join('\n');
+  for (const verb of FOOD_ONLY_VERBS) assert.ok(!rest.includes(verb), `${label}: ${verb}`);
+  if (!ownVerbs) assert.ok(!rest.includes('訂位, 預約, 預訂, 下單'), `${label}: the shared verb list`);
 }
 
 // The food snapshot: the same outputs, computed by the same calls, as the golden file.
@@ -77,6 +104,43 @@ test('A2: the regexes, the neutral-word patch and the food mood map are gone fro
   assert.match(readFileSync('src/poster/industries.ts', 'utf8'), /guides\/data\/industries\.json/);
 });
 
+test('A2: the writer input (system and user message, draft and revise) renders the Life Force and CJK CTA guidance from the selected row', () => {
+  // The leak check can fail: the food row's own messages hold the food defaults it must find.
+  const food = writerMessages('food');
+  for (const [label, text] of [['food draft', food.draft], ['food revise', food.revise]] as const) {
+    assert.throws(() => assertNoFoodDefaults(text, label), 'the leak check catches the seeded food defaults');
+    assert.match(text, /usual desires for its category are \(2\), \(7\), \(8\)/, label);
+    assert.ok(text.includes(`conversion ${industryRow('food').cta_verbs.conversion.join(', ')}`), label);
+  }
+  for (const industry of ['construction', 'general', 'interior-design']) {
+    const row = industryRow(industry);
+    const m = writerMessages(industry);
+    for (const [label, text] of [[`${industry} draft`, m.draft], [`${industry} revise`, m.revise]] as const) {
+      assertNoFoodDefaults(text, label, industry === 'general');
+      assert.ok(text.includes(`conversion ${row.cta_verbs.conversion.join(', ')}`), `${label}: the row's own conversion verbs`);
+      assert.ok(text.includes(`A call to action never holds ${row.cta_blocked.join(', ')} for this brand.`), `${label}: the blocked words`);
+    }
+  }
+  // The construction writer is told its own verbs even when the source text names none.
+  for (const text of Object.values(writerMessages('construction'))) {
+    assert.match(text, /洽詢/);
+    assert.match(text, /估價/);
+  }
+  assert.doesNotMatch(writerMessages('general').draft, /洽詢|估價/);
+});
+
+test('A2: every preset a row names exists in the expert guide, and the guide no longer requires the warm mood', () => {
+  for (const row of INDUSTRY_ROWS) {
+    assert.ok(moodsFor(row).length === row.moods.length && compositionsFor(row).length === row.compositions.length, row.id);
+    for (const id of Object.values(row.mood_for_purpose)) assert.ok(row.moods.includes(id), `${row.id}: ${id}`);
+  }
+  assert.ok(!EXPERT_GUIDE.moods.length || EXPERT_GUIDE.moods.some((m) => m.id === 'PROMOTIONAL_WARMTH'), 'the source still lists the warm mood (#242 owns the source)');
+  assert.throws(() => presetsFor(EXPERT_GUIDE.moods, ['NO_SUCH_MOOD'], {}, 'guides/data/industries.json'), /does not hold/);
+  const src = readFileSync('src/poster/expertguide.ts', 'utf8');
+  assert.match(src, /const REQUIRED_MOODS = \['MATERIAL_FOCUS', 'SOCIAL_ENERGY', 'SEASONAL'\]/, 'no row-selected mood is required globally');
+  assert.doesNotMatch(src, /REQUIRED_MOODS = \[[^\]]*PROMOTIONAL_WARMTH/);
+});
+
 test('A3: a construction profile ships 立即洽詢 with no CTA problem, and its prompts hold no food mood or warmth words', () => {
   assert.deepEqual(ctaVerbProblems(copyOf('立即洽詢'), 'conversion', BRIEF_CJK, 'construction'), []);
   // Negative control (N1 shape): the same CTA read against the food verbs is refused.
@@ -84,6 +148,7 @@ test('A3: a construction profile ships 立即洽詢 with no CTA problem, and its
   const row = industryRow('construction');
   const warmWords = /warm|appetiz|inviting|cozy|gathering|delicious|mouthwater|tasty/i;
   for (const m of moodsFor(row)) assert.ok(!warmWords.test(m.instruction), `construction mood ${m.id}`);
+  for (const text of Object.values(writerMessages('construction'))) assert.doesNotMatch(text, /PROMOTIONAL_WARMTH|Warm, inviting|appetiz/i, 'the writer messages');
   for (const provider of ['gemini', 'openai', 'xai'] as const) {
     const text = imagePrompt('construction', provider);
     assert.doesNotMatch(text, /Warm, inviting|appetiz|delicious|cozy/i, provider);
@@ -101,6 +166,73 @@ test('A5: a general profile uses neutral words: no food mood, no warmth words, n
     assert.doesNotMatch(imagePrompt('general', provider), /Warm, inviting|appetiz|cozy/i, provider);
   }
   assert.equal(toneFor('en', 'general')[3], toneFor('en', undefined)[3]);
+});
+
+// The job probe of the round notes: the repository fake returns the same draft with one CTA in all
+// three versions; the store decides what ships.
+async function jobWithCta(industry: string, cta: string, purposeBrief = '為施工估價服務做一張海報'): Promise<string[]> {
+  const t = JSON.parse(readFileSync('test/fixtures/poster/golden/tea.json', 'utf8')) as { purpose: 'conversion'; model_output: Record<string, any> };
+  const output = t.model_output;
+  output.audience = { value: '準備施工的業主', given: false };
+  output.platform = { value: 'Facebook', given: false };
+  output.questions = [];
+  output.brief.proposition.value = '工程估價與現場勘查';
+  output.versions = (output.versions as Record<string, unknown>[]).map((v, i) => ({
+    ...v,
+    headline: ['施工估價先規劃', '新案開工先估價', '先看工地再估價'][i],
+    sub: '工程估價與現場勘查服務',
+    body: '安排工程估價與現場勘查。',
+    selling_points: [],
+    cta,
+    angle: ['估價規劃', '開工準備', '現場勘查'][i],
+    feeling: ['放心規劃', '做好準備', '了解現場'][i],
+  }));
+  const store = new CopyJobStore({
+    logSink() {},
+    modelFactory: (provider, apiKey) => createCopyModel({
+      provider, apiKey, model: 'review-model',
+      fetchImpl: fakeProviderFetch({ provider, apiKey, texts: [JSON.stringify(output)], calls: [] }, 'review-model'),
+    }),
+  });
+  const accepted = store.submit('review', { brief: purposeBrief, brand_text: '工程估價與現場勘查', purpose: t.purpose, provider: 'gemini', brand_profile: { industry } }, 'fixture-key');
+  assert.equal(accepted.kind, 'accepted');
+  if (accepted.kind !== 'accepted') throw new Error('not accepted');
+  let view;
+  for (let i = 0; i < 200; i += 1) {
+    view = store.get('review', accepted.jobId);
+    if (view?.status === 'done' || view?.status === 'failed') break;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.equal(view?.status, 'done');
+  const result = view?.result as { versions: { cta: string }[] };
+  return result.versions.map((v) => v.cta);
+}
+
+test('A5: a general draft with a food-only CTA never ships it, and a CTA that fits ships unchanged', async () => {
+  for (const cta of ['立即點餐', '立即入座', '來品嚐', '馬上享用']) {
+    const shipped = await jobWithCta('general', cta);
+    assert.ok(shipped.length > 0);
+    for (const c of shipped) for (const verb of FOOD_ONLY_VERBS) assert.ok(!c.includes(verb), `${cta} -> ${c}`);
+  }
+  // Seeded control: the same job with a CTA the row admits ships it in all three versions, so the assertion above can fail.
+  assert.deepEqual(await jobWithCta('construction', '立即洽詢'), ['立即洽詢', '立即洽詢', '立即洽詢']);
+  assert.deepEqual(await jobWithCta('general', '立即預約'), ['立即預約', '立即預約', '立即預約']);
+  // The food row blocks nothing: its food-only CTA still ships (A4).
+  assert.deepEqual(await jobWithCta('food', '立即點餐'), ['立即點餐', '立即點餐', '立即點餐']);
+});
+
+test('A5: a revision that writes a food-only CTA into a general draft is refused, an unwritten CTA is not', () => {
+  const revise = (changes: Record<string, unknown>, industry: string) =>
+    checkRevision(JSON.stringify({ changes }), {
+      brief: '為施工估價服務做一張海報', brandText: '工程估價與現場勘查', comment: '改短一點', previous: { ...previousDraft, cta: '立即預約' }, industry,
+      assumptions: assumed, questions: [], lockedFields: new Set(), replacements: {}, givenPurpose: 'conversion',
+    });
+  const refused = revise({ cta: '立即點餐' }, 'general');
+  assert.equal(refused.ok === false && refused.kind, 'unreadable');
+  assert.match(refused.ok ? '' : refused.problems.join(), /holds "點餐"/);
+  assert.equal(revise({ cta: '立即預約' }, 'general').ok, true, 'control: a CTA the row admits passes');
+  assert.equal(revise({ headline: '先看工地再估價' }, 'general').ok, true, 'the CTA was not written');
+  assert.notEqual(revise({ cta: '立即點餐' }, 'food').ok === false && revise({ cta: '立即點餐' }, 'food').kind, 'unreadable', 'the food row blocks no CTA word');
 });
 
 test('A4: the food profile output is byte-identical to the golden captured from main e62326ae', () => {

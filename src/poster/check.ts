@@ -542,6 +542,15 @@ function priceTalkProblems(d: FieldLike, purpose: Purpose): string[] {
   return hit === undefined ? [] : [`the ${hit} mentions a price or a discount, which a ${purpose} post leaves out`];
 }
 
+// The words the industry row bars from a call to action (cta_blocked, #241). Unlike a verb
+// hint, this is a gate: a CTA that holds one never ships (the draft is repaired once, then
+// the fixed fallback stands). The food row blocks none.
+export function ctaBlockedProblems(d: FieldLike, industry?: string): string[] {
+  const cta = norm(d.cta);
+  const word = industryRow(industry).cta_blocked.find((w) => cta.includes(w));
+  return word === undefined ? [] : [`the call to action holds "${word}", which does not fit this brand's industry`];
+}
+
 // Rows S15, C2 and B3: the CTA starts with a verb of the purpose's CTA menu
 // (the CJK verbs of the guide rows; a Latin brief has none to compare).
 export function ctaVerbProblems(d: FieldLike, purpose: Purpose, brief: string, industry?: string): string[] {
@@ -644,6 +653,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     if (on('note') && d.note !== undefined && !(FIELD_RULES.notePattern.test(norm(d.note)) && isFragmentOf(d.note, own))) {
       versionFacts[i]?.push('the note is not a booking path, map link, URL or phone number the sources hold');
     }
+    for (const x of ctaBlockedProblems(d, sources.industry)) problems.push(`version ${i + 1}: ${x}`);
     const q = quality[i];
     if (on('fields')) q?.push(...fieldRuleProblems(d, purpose, sources.brief, sources.industry));
     if (on('ctaVerb')) q?.push(...ctaVerbProblems(d, purpose, sources.brief, sources.industry));
@@ -899,6 +909,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   if (patchedPoints !== undefined) problems.push(...fabProblems(patchedPoints, `${sources.brief}\n${sources.comment}`, sources.brandText));
   const replaced = new Set(Object.keys(sources.replacements));
   const written = new Set([...Object.keys(patchedText), ...(patchedPoints === undefined ? [] : ['selling_points'])].filter((f) => !replaced.has(f)));
+  if (written.has('cta')) problems.push(...ctaBlockedProblems(draft, sources.industry));
   const quality = changedFieldProblems(
     [
       ...(on('fields') ? fieldRuleProblems(draft, purpose, sources.brief, sources.industry) : []),

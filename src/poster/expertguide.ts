@@ -154,7 +154,8 @@ const rule = (list: readonly string[], prefix: string, file: string): string =>
   quoted(find(list, prefix, file)) ?? unannotated(find(list, prefix, file));
 
 const REQUIRED_COMPOSITIONS = ['HERO_THREE_QUARTER', 'TOP_DOWN', 'CLOSE_UP', 'ACTION', 'FULL_SET'];
-const REQUIRED_MOODS = ['PROMOTIONAL_WARMTH', 'GATHERING', 'MATERIAL_FOCUS', 'SOCIAL_ENERGY', 'SEASONAL'];
+// PROMOTIONAL_WARMTH and GATHERING are not required here: only the rows that list them need them (industries.ts checks each row's references).
+const REQUIRED_MOODS = ['MATERIAL_FOCUS', 'SOCIAL_ENERGY', 'SEASONAL'];
 
 function presets(file: string, body: string, required: readonly string[]): Preset[] {
   const rows = tableRows(body).map(([id = '', instruction = '']) => ({ id, instruction: quoted(instruction) ?? unannotated(instruction) }));

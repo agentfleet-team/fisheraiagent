@@ -9,6 +9,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { EXPERT_GUIDE } from './expertguide.js';
 
 const labelSchema = z.object({ zh: z.string().min(1), en: z.string().min(1) }).strict();
 const verbsSchema = z.object({
@@ -22,6 +23,7 @@ const rowSchema = z.object({
   reply_shift: z.object({ formal: z.number().int().min(-2).max(2), enthusiastic: z.number().int().min(-2).max(2) }).strict(),
   lf_defaults: z.array(z.number().int().min(1).max(8)).max(3),
   cta_verbs: verbsSchema,
+  cta_blocked: z.array(z.string().min(1)),
   menu_labels: z.record(z.string().min(1), labelSchema),
   moods: z.array(z.string().min(1)).min(1),
   mood_overrides: z.record(z.string().min(1), z.string().min(1)),
@@ -43,6 +45,15 @@ function loadRows(): readonly IndustryRow[] {
   for (const r of file.rows) {
     for (const id of Object.keys(r.mood_overrides)) {
       if (!r.moods.includes(id)) throw new Error(`guides/data/industries.json: ${r.id} overrides mood ${id}, which the row does not list`);
+    }
+    // Every preset a row names must exist in the expert guide, and a purpose's
+    // default mood must be one the row offers.
+    const moodIds = EXPERT_GUIDE.moods.map((m) => m.id);
+    const compositionIds = EXPERT_GUIDE.compositions.map((c) => c.id);
+    for (const id of r.moods) if (!moodIds.includes(id)) throw new Error(`guides/data/industries.json: ${r.id} lists mood ${id}, which the expert guide does not hold`);
+    for (const id of r.compositions) if (!compositionIds.includes(id)) throw new Error(`guides/data/industries.json: ${r.id} lists composition ${id}, which the expert guide does not hold`);
+    for (const [purpose, id] of Object.entries(r.mood_for_purpose)) {
+      if (!r.moods.includes(id)) throw new Error(`guides/data/industries.json: ${r.id} sets mood ${id} for ${purpose}, which the row does not list`);
     }
   }
   return file.rows;
