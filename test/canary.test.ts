@@ -251,7 +251,7 @@ function writeKnownGood(dir: string, seconds = 30): string {
 // A synthetic test tenant profile; the real one is extracted at run time.
 function writeProfile(dir: string): string {
   const path = join(dir, 'profile.json');
-  writeFileSync(path, `${JSON.stringify({ name: 'AgentFleet', industry: 'software', story: 'AgentFleet builds software for brand teams and keeps each client brand data apart.' })}\n`);
+  writeFileSync(path, `${JSON.stringify({ name: 'AgentFleet', industry: 'professional-services', story: 'AgentFleet builds software for brand teams and keeps each client brand data apart.' })}\n`);
   return path;
 }
 
@@ -473,11 +473,11 @@ function bearerReplyInput(brief: string, profile: BrandProfile, versionText: str
 }
 
 const PARITY_PROFILES: { label: string; raw: unknown }[] = [
-  { label: 'story present', raw: { name: 'AgentFleet', industry: 'software', story: 'AgentFleet builds software for brand teams and keeps each client brand data apart.' } },
-  { label: 'story absent with audience', raw: { name: 'AgentFleet', industry: 'software', audience: [{ name: 'Operations leaders' }] } },
+  { label: 'story present', raw: { name: 'AgentFleet', industry: 'professional-services', story: 'AgentFleet builds software for brand teams and keeps each client brand data apart.' } },
+  { label: 'story absent with audience', raw: { name: 'AgentFleet', industry: 'professional-services', audience: [{ name: 'Operations leaders' }] } },
   { label: 'products only', raw: { products: [{ name: 'Workflow assessment', contents: ['handoff map'] }] } },
-  { label: 'name and industry only', raw: { name: 'AgentFleet', industry: 'software' } },
-  { label: 'empty optional arrays', raw: { name: 'AgentFleet', industry: 'software', audience: [], products: [] } },
+  { label: 'name and industry only', raw: { name: 'AgentFleet', industry: 'professional-services' } },
+  { label: 'empty optional arrays', raw: { name: 'AgentFleet', industry: 'professional-services', audience: [], products: [] } },
 ];
 
 for (const row of PARITY_PROFILES) {

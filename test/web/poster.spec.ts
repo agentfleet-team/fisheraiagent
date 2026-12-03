@@ -113,7 +113,7 @@ const waitText = (page: Page, selector: string, re: RegExp) =>
 const readProfileRecord = (page: Page) =>
   page.evaluate(
     () =>
-      new Promise<{ store: { versions: { profile: { photos?: unknown[] } }[] }; photos: { product?: string }[] }>((resolve, reject) => {
+      new Promise<{ store: { versions: { profile: { photos?: unknown[]; industry?: string; locale?: string } }[] }; photos: { product?: string }[] }>((resolve, reject) => {
         const open = indexedDB.open('poster-brand', 1);
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
@@ -396,6 +396,62 @@ test('the drawer edits the brand profile; jobs carry it and a photo links to its
   await context.close();
 });
 
+test('industry and locale round-trip through Settings, the stored profile and the job request', async () => {
+  oidc.email = 'alice@example.com';
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
+  await page.goto(base);
+  await page.click('#signin-link');
+  await page.waitForSelector(READY);
+
+  await page.click('#settings-btn');
+  const industryValues = await page.locator('#industry-select option').evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value));
+  assert.deepEqual(industryValues, [
+    'general',
+    'food',
+    'lodging',
+    'retail',
+    'construction',
+    'manufacturing',
+    'interior-design',
+    'professional-services',
+  ]);
+  const localeValues = await page.locator('#locale-select option').evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value));
+  assert.deepEqual(localeValues, ['zh-TW', 'zh-CN', 'en']);
+  assert.notEqual(await page.getAttribute('#industry-select', 'required'), null);
+  assert.equal(await page.inputValue('#industry-select'), 'general');
+  assert.equal(await page.inputValue('#locale-select'), 'en');
+
+  await page.selectOption('#industry-select', 'construction');
+  await page.selectOption('#locale-select', 'zh-CN');
+  await page.fill('#brand-input', BRAND);
+  await page.fill('#key-openai', KEY);
+  await page.click('#save-settings');
+  await waitText(page, '#know-version', /version 1/);
+  const saved = (await readProfileRecord(page)).store.versions.at(-1)?.profile;
+  assert.equal(saved?.industry, 'construction');
+  assert.equal(saved?.locale, 'zh-CN');
+  await page.click('#close-drawer');
+
+  await page.reload();
+  await page.waitForSelector(READY);
+  await page.click('#settings-btn');
+  assert.equal(await page.inputValue('#industry-select'), 'construction');
+  assert.equal(await page.inputValue('#locale-select'), 'zh-CN');
+  await page.click('#close-drawer');
+
+  await page.selectOption('#provider-select', 'openai');
+  setTexts(GOOD);
+  const jobRequest = page.waitForRequest((r) => r.url().includes('/v1/copy-jobs') && r.method() === 'POST');
+  await page.fill('#brief-input', 'Poster for the formwork hire launch.');
+  await page.click('#submit-btn');
+  const body = (await jobRequest).postDataJSON();
+  assert.equal(body.brand_profile.industry, 'construction');
+  assert.equal(body.brand_profile.locale, 'zh-CN');
+  await page.waitForSelector('#result:not([hidden])');
+  await context.close();
+});
+
 const brandSetupGrows = async (pad: number) => {
   oidc.email = 'alice@example.com';
   const context = await browser.newContext({ locale: 'en-US' });
@@ -568,7 +624,8 @@ test('an empty profile never blocks a job and names no version', async () => {
   await page.fill('#brief-input', 'Poster for the hotpot launch.');
   await page.click('#submit-btn');
   const body = (await req).postDataJSON();
-  assert.ok(!('brand_profile_version' in body) && !('brand_profile' in body));
+  assert.ok(!('brand_profile_version' in body));
+  assert.deepEqual(body.brand_profile, { industry: 'general', locale: 'en' });
   // The service accepted it: an empty profile blocks nothing.
   assert.equal((await accepted).status(), 202);
   await context.close();

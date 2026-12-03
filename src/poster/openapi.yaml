@@ -318,7 +318,8 @@ components:
         story: { type: string, maxLength: 50000, description: 'The free brand text.' }
         position: { $ref: '#/components/schemas/BrandPosition' }
         jurisdiction: { type: string, maxLength: 120, description: 'Where the brand advertises (for example TW). With industry it selects a prohibited-claim pack the guide carries; no pack applies unless both match.' }
-        industry: { type: string, maxLength: 120, description: 'What the brand sells (for example food). See jurisdiction.' }
+        industry: { type: string, enum: [general, food, lodging, retail, construction, manufacturing, interior-design, professional-services], description: 'The industry id the member chose. See jurisdiction.' }
+        locale: { type: string, enum: [zh-TW, zh-CN, en], description: 'The locale the member chose for the brand profile.' }
         products: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/BrandProduct' } }
         audience: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/AudienceSegment' } }
         colours: { type: array, maxItems: 3, items: { type: string, pattern: '^#[0-9a-fA-F]{6}$' }, description: 'Up to three brand colours as #rrggbb codes: one main plus tints and one accent.' }

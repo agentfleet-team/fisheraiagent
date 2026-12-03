@@ -64,6 +64,18 @@
       coloursHint: 'Up to three: one main colour plus tints and one accent.',
       colourAdd: 'Add a colour',
       brandNameLabel: 'Shop name (printed on the poster)',
+      industryLabel: 'Industry',
+      localeLabel: 'Locale',
+      industryValues: {
+        general: 'General',
+        food: 'Food and beverage',
+        lodging: 'Lodging',
+        retail: 'Retail',
+        construction: 'Construction',
+        manufacturing: 'Manufacturing',
+        'interior-design': 'Interior design',
+        'professional-services': 'Professional services',
+      },
       joinLinkTitle: 'Join link',
       joinLinkHint: 'The web address a QR poster sends customers to — a LINE official account, an Instagram page or a group link. Starts with http:// or https://.',
       joinLinkLabel: 'Join link (http:// or https://)',
@@ -120,7 +132,7 @@
       knowHistory: 'Version history',
       knowChangeStart: 'first save',
       knowChangeNone: 'no count change',
-      knowField: { story: 'story', products: 'products', audience: 'segments', position: 'one-word details', colours: 'colours', logo: 'logo', photos: 'photos', name: 'shop name', join_link: 'join link' },
+      knowField: { story: 'story', industry: 'industry', locale: 'locale', products: 'products', audience: 'segments', position: 'one-word details', colours: 'colours', logo: 'logo', photos: 'photos', name: 'shop name', join_link: 'join link' },
       exportProfile: 'Export profile',
       importProfile: 'Import profile',
       importDone: 'Profile imported.',
@@ -296,6 +308,18 @@
       coloursHint: '至多三色：一個主色加淺色與一個強調色。',
       colourAdd: '新增顏色',
       brandNameLabel: '店名（會印在海報上）',
+      industryLabel: '產業別',
+      localeLabel: '地區語言',
+      industryValues: {
+        general: '一般',
+        food: '餐飲',
+        lodging: '住宿',
+        retail: '零售',
+        construction: '營造工程',
+        manufacturing: '製造',
+        'interior-design': '室內設計',
+        'professional-services': '專業服務',
+      },
       joinLinkTitle: '加入連結',
       joinLinkHint: '掃碼海報要帶客人去的網址——LINE 官方帳號、Instagram 專頁或群組連結，以 http:// 或 https:// 開頭。',
       joinLinkLabel: '加入連結（http:// 或 https://）',
@@ -352,7 +376,7 @@
       knowHistory: '版本紀錄',
       knowChangeStart: '第一次儲存',
       knowChangeNone: '數量沒有變化',
-      knowField: { story: '故事', products: '產品', audience: '客群', position: '那個詞的內容', colours: '顏色', logo: '標誌', photos: '照片', name: '店名', join_link: '加入連結' },
+      knowField: { story: '故事', industry: '產業', locale: '語言', products: '產品', audience: '客群', position: '那個詞的內容', colours: '顏色', logo: '標誌', photos: '照片', name: '店名', join_link: '加入連結' },
       exportProfile: '匯出品牌檔',
       importProfile: '匯入品牌檔',
       importDone: '品牌檔已匯入。',
@@ -515,6 +539,8 @@
   const LS_POSITION = 'poster.position';
   const LS_COLOURS = 'poster.colours';
   const LS_BRAND_NAME = 'poster.brandName';
+  const LS_INDUSTRY = 'poster.industry';
+  const LS_LOCALE = 'poster.locale';
   const LS_JOIN_LINK = 'poster.joinLink';
   const LS_BRAND_STORE = 'poster.brandVersions';
   const LS_JOB_LOG = 'poster.jobLog';
@@ -538,6 +564,8 @@
   const drawer = $('settings-drawer');
   const backdrop = $('drawer-backdrop');
   const brandInput = $('brand-input');
+  const industrySelect = $('industry-select');
+  const localeSelect = $('locale-select');
   const brandState = $('brand-state');
   const keysState = $('keys-state');
   const settingsBtn = $('settings-btn');
@@ -786,11 +814,17 @@
   let position = cleanPosition(loadJson(LS_POSITION, null));
   let brandName = cleanText(localStorage.getItem(LS_BRAND_NAME) ?? '', 120) ?? '';
   let joinLink = cleanText(localStorage.getItem(LS_JOIN_LINK) ?? '', 200) ?? '';
+  const latestProfile = brandStore.versions.length ? brandStore.versions[brandStore.versions.length - 1].profile : {};
+  const storedText = (v) => (typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined);
+  let industry = storedText(localStorage.getItem(LS_INDUSTRY)) ?? storedText(latestProfile.industry) ?? 'general';
+  let locale = storedText(localStorage.getItem(LS_LOCALE)) ?? storedText(latestProfile.locale) ?? BV.defaultLocale();
   const persistProfile = () => {
     try {
       localStorage.setItem(LS_PRODUCTS, JSON.stringify(products));
       localStorage.setItem(LS_AUDIENCE, JSON.stringify(audience));
       localStorage.setItem(LS_COLOURS, JSON.stringify(colours));
+      localStorage.setItem(LS_INDUSTRY, industry);
+      localStorage.setItem(LS_LOCALE, locale);
       if (position === undefined) localStorage.removeItem(LS_POSITION);
       else localStorage.setItem(LS_POSITION, JSON.stringify(position));
       if (brandName === '') localStorage.removeItem(LS_BRAND_NAME);
@@ -943,9 +977,13 @@
   }
   const renderBasics = () => {
     $('brand-name').value = brandName;
+    industrySelect.value = industry;
+    localeSelect.value = locale;
     $('join-link').value = joinLink;
   };
   $('brand-name').addEventListener('input', () => { brandName = $('brand-name').value.trim().slice(0, 120); persistProfile(); });
+  industrySelect.addEventListener('change', () => { industry = industrySelect.value; persistProfile(); });
+  localeSelect.addEventListener('change', () => { locale = localeSelect.value; persistProfile(); });
   $('join-link').addEventListener('input', () => { joinLink = $('join-link').value.trim().slice(0, 200); persistProfile(); });
   const renderProfile = () => { renderBasics(); renderProducts(); renderAudience(); renderPosition(); renderColours(); };
   $('product-add').addEventListener('click', () => { products.push({ name: '', contents: [] }); renderProducts(); });
@@ -968,7 +1006,7 @@
     }
   };
   const brandProfile = (withAssets) => {
-    const p = {};
+    const p = { industry, locale };
     const story = brandText();
     if (brandName !== '') p.name = brandName;
     if (story) p.story = story;
@@ -1168,8 +1206,14 @@
   // The commit waits for any pending save and works on the committed store,
   // so a job never names a version storage does not hold. A failed save
   // leaves the previous version, shows the error and returns undefined.
+  const wireForStore = (wire) => {
+    const out = { ...wire };
+    if (out.industry === 'general') delete out.industry;
+    if (out.locale === BV.defaultLocale()) delete out.locale;
+    return out;
+  };
   const commitProfile = async () => {
-    const wire = brandProfile(true);
+    const wire = wireForStore(brandProfile(true));
     const now = Date.now();
     let unchanged = false;
     try {
@@ -1189,7 +1233,7 @@
   };
   // The profile fields a job carries, the version they were saved as, and a
   // log line so the suggestion can read recent briefs. An empty profile adds
-  // nothing and never blocks a job.
+  // no version and never blocks a job.
   const jobBrand = async (withAssets, kind, brief) => {
     const profile = brandProfile(withAssets);
     const version = await commitProfile();
@@ -1459,7 +1503,11 @@
     position = undefined;
     colours = [];
     brandName = '';
+    industry = 'general';
+    locale = BV.defaultLocale();
     joinLink = '';
+    localStorage.removeItem(LS_INDUSTRY);
+    localStorage.removeItem(LS_LOCALE);
     brandInput.value = '';
     refreshSettingsState();
     renderAssets();
@@ -1505,6 +1553,8 @@
     position = cleanPosition(data.position);
     colours = cleanColours(data.colours);
     brandName = cleanText(data.name, 120) ?? '';
+    industry = (config.industries ?? []).includes(data.industry) ? data.industry : 'general';
+    locale = (config.locales ?? []).includes(data.locale) ? data.locale : BV.defaultLocale();
     joinLink = typeof data.join_link === 'string' && isJoinLink(data.join_link.trim()) ? data.join_link.trim() : '';
     persistProfile();
     if (isAsset(data.logo)) logo = data.logo;
@@ -1617,6 +1667,26 @@
       option.textContent = p.id === 'xai' ? 'xAI (Grok)' : p.id === 'openai' ? 'OpenAI' : 'Gemini';
       providerSelect.append(option);
     }
+    const industryLabels = t('industryValues');
+    industrySelect.replaceChildren();
+    for (const id of config.industries ?? []) {
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = industryLabels[id] ?? id;
+      industrySelect.append(option);
+    }
+    localeSelect.replaceChildren();
+    for (const id of config.locales ?? []) {
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = id;
+      localeSelect.append(option);
+    }
+    if (!(config.industries ?? []).includes(industry)) industry = 'general';
+    if (!(config.locales ?? []).includes(locale)) locale = BV.defaultLocale();
+    industrySelect.value = industry;
+    localeSelect.value = locale;
+    persistProfile();
     const last = localStorage.getItem(LS_PROVIDER);
     if (last && config.providers.some((p) => p.id === last)) providerSelect.value = last;
     const lastMode = localStorage.getItem(LS_TEXT_MODE);
