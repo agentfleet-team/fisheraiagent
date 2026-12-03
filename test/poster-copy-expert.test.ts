@@ -37,9 +37,15 @@ const FILES: Record<string, string[]> = {
 
 // --- the guide is data read from the files ----------------------------------
 
-test('expert: the draft and revise prompts hold every section body as the script copied it', () => {
+// The two source lines that hold industry defaults: the shared prompt leaves them out and the
+// request prompt renders them from the industry row (#241, A2). Every other line is verbatim.
+const INDUSTRY_LINES = ['| life force |', '- Generic zh-TW CTA verbs'];
+const sharedBody = (file: string): string =>
+  expertSection(file).trim().split('\n').filter((l) => !INDUSTRY_LINES.some((p) => l.startsWith(p))).join('\n');
+
+test('expert: the draft and revise prompts hold every section body as the script copied it, less the two industry lines', () => {
   for (const file of Object.keys(FILES)) {
-    const body = expertSection(file).trim();
+    const body = sharedBody(file);
     assert.ok(body.length > 200, file);
     for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) assert.ok(system.includes(body), `${file} is not in the prompt`);
     assert.ok(COPY_GUIDE_BLOCK.includes(body), file);
@@ -301,7 +307,7 @@ test('expert prompt: the Latin character guides stay beside the CJK bands', () =
     assert.ok(system.includes('headline 60, sub 120, body 320, cta 40'));
     assert.ok(system.includes('CTA verbs that fit: order, book, buy, visit, reserve, call, claim, try'));
     assert.ok(system.includes('Add one line in the body that says who the brand is.'));
-    assert.ok(system.includes(expertSection('section-2-9.md').trim()));
+    assert.ok(system.includes(sharedBody('section-2-9.md')));
   }
 });
 

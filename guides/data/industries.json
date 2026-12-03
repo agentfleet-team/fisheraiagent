@@ -1,0 +1,217 @@
+{
+  "version": 1,
+  "note": "One row per industry id (#241, intent rule 57). Code reads the row for the brand profile's industry; an unknown or absent id reads the general row. Food values are the former food constants, moved unchanged (must-keep, golden snapshot). cta_blocked lists the words a CTA of that industry never holds (the food-only verbs of guide section 2.9); the food row blocks none.",
+  "rows": [
+    {
+      "id": "general",
+      "reply_shift": { "formal": 0, "enthusiastic": 0 },
+      "lf_defaults": [],
+      "cta_verbs": {
+        "conversion": ["訂位", "預約", "預訂", "下單", "來店", "加入", "掃碼", "私訊", "購買", "領取", "預留", "訂購"],
+        "social": ["收藏", "儲存", "標記", "留言", "評論", "分享", "追蹤", "按讚"],
+        "brand": ["了解"]
+      },
+      "cta_blocked": ["點餐", "入座", "品嚐", "享用"],
+      "menu_labels": {},
+      "moods": ["MATERIAL_FOCUS", "SOCIAL_ENERGY", "SEASONAL"],
+      "mood_overrides": {},
+      "mood_for_purpose": {
+        "conversion": "MATERIAL_FOCUS",
+        "social": "SOCIAL_ENERGY",
+        "brand": "MATERIAL_FOCUS",
+        "campaign": "SEASONAL",
+        "notice": "SEASONAL",
+        "recruitment": "SOCIAL_ENERGY"
+      },
+      "compositions": ["HERO_THREE_QUARTER", "CLOSE_UP", "FULL_SET"],
+      "check_pack": null
+    },
+    {
+      "id": "food",
+      "reply_shift": { "formal": 1, "enthusiastic": 1 },
+      "lf_defaults": [2, 7, 8],
+      "cta_verbs": {
+        "conversion": ["訂位", "預約", "預訂", "下單", "來店", "加入", "掃碼", "私訊", "購買", "領取", "預留", "訂購"],
+        "social": ["收藏", "儲存", "標記", "留言", "評論", "分享", "追蹤", "按讚"],
+        "brand": ["了解"]
+      },
+      "cta_blocked": [],
+      "menu_labels": {
+        "walk in": { "zh": "直接到店", "en": "Come to the shop" },
+        "group booking": { "zh": "揪團訂位", "en": "Book as a group" }
+      },
+      "moods": ["PROMOTIONAL_WARMTH", "GATHERING", "MATERIAL_FOCUS", "SOCIAL_ENERGY", "SEASONAL"],
+      "mood_overrides": {
+        "PROMOTIONAL_WARMTH": "Warm, inviting, conversion-aware [category] photography with restrained promotional energy."
+      },
+      "mood_for_purpose": {
+        "conversion": "PROMOTIONAL_WARMTH",
+        "social": "SOCIAL_ENERGY",
+        "brand": "MATERIAL_FOCUS",
+        "campaign": "SEASONAL",
+        "notice": "SEASONAL",
+        "recruitment": "SOCIAL_ENERGY"
+      },
+      "compositions": ["HERO_THREE_QUARTER", "TOP_DOWN", "CLOSE_UP", "ACTION", "FULL_SET"],
+      "check_pack": "food-and-beverage"
+    },
+    {
+      "id": "lodging",
+      "reply_shift": { "formal": 1, "enthusiastic": 1 },
+      "lf_defaults": [],
+      "cta_verbs": {
+        "conversion": ["訂房", "預約", "預訂", "加入", "來店", "私訊", "購買", "領取", "訂購"],
+        "social": ["收藏", "儲存", "標記", "留言", "評論", "分享", "追蹤", "按讚"],
+        "brand": ["了解"]
+      },
+      "cta_blocked": ["點餐", "入座"],
+      "menu_labels": {
+        "walk in": { "zh": "直接到店", "en": "Come to the property" },
+        "group booking": { "zh": "團體訂房", "en": "Book a group stay" }
+      },
+      "moods": ["PROMOTIONAL_WARMTH", "GATHERING", "MATERIAL_FOCUS", "SOCIAL_ENERGY", "SEASONAL"],
+      "mood_overrides": {
+        "PROMOTIONAL_WARMTH": "Warm, inviting, conversion-aware [category] photography with restrained promotional energy."
+      },
+      "mood_for_purpose": {
+        "conversion": "PROMOTIONAL_WARMTH",
+        "social": "SOCIAL_ENERGY",
+        "brand": "MATERIAL_FOCUS",
+        "campaign": "SEASONAL",
+        "notice": "SEASONAL",
+        "recruitment": "SOCIAL_ENERGY"
+      },
+      "compositions": ["HERO_THREE_QUARTER", "CLOSE_UP", "ACTION", "FULL_SET"],
+      "check_pack": null
+    },
+    {
+      "id": "retail",
+      "reply_shift": { "formal": 0, "enthusiastic": 0 },
+      "lf_defaults": [],
+      "cta_verbs": {
+        "conversion": ["購買", "訂購", "加入", "來店", "領取"],
+        "social": ["收藏", "儲存", "標記", "留言", "評論", "分享", "追蹤", "按讚"],
+        "brand": ["了解"]
+      },
+      "cta_blocked": ["點餐", "入座"],
+      "menu_labels": {},
+      "moods": ["MATERIAL_FOCUS", "SOCIAL_ENERGY", "SEASONAL"],
+      "mood_overrides": {},
+      "mood_for_purpose": {
+        "conversion": "MATERIAL_FOCUS",
+        "social": "SOCIAL_ENERGY",
+        "brand": "MATERIAL_FOCUS",
+        "campaign": "SEASONAL",
+        "notice": "SEASONAL",
+        "recruitment": "SOCIAL_ENERGY"
+      },
+      "compositions": ["HERO_THREE_QUARTER", "CLOSE_UP", "FULL_SET"],
+      "check_pack": null
+    },
+    {
+      "id": "construction",
+      "reply_shift": { "formal": 0, "enthusiastic": -1 },
+      "lf_defaults": [],
+      "cta_verbs": {
+        "conversion": ["立即洽詢", "洽詢", "估價", "預約參觀", "預約", "加入"],
+        "social": ["收藏", "儲存", "標記", "留言", "評論", "分享", "追蹤", "按讚"],
+        "brand": ["了解"]
+      },
+      "cta_blocked": ["點餐", "入座", "品嚐", "享用"],
+      "menu_labels": {
+        "walk in": { "zh": "到現場參觀", "en": "Visit the site" },
+        "group booking": { "zh": "團體洽談", "en": "Arrange a group visit" }
+      },
+      "moods": ["MATERIAL_FOCUS", "SOCIAL_ENERGY", "SEASONAL"],
+      "mood_overrides": {},
+      "mood_for_purpose": {
+        "conversion": "MATERIAL_FOCUS",
+        "social": "SOCIAL_ENERGY",
+        "brand": "MATERIAL_FOCUS",
+        "campaign": "SEASONAL",
+        "notice": "SEASONAL",
+        "recruitment": "SOCIAL_ENERGY"
+      },
+      "compositions": ["HERO_THREE_QUARTER", "CLOSE_UP", "FULL_SET"],
+      "check_pack": null
+    },
+    {
+      "id": "manufacturing",
+      "reply_shift": { "formal": 0, "enthusiastic": -1 },
+      "lf_defaults": [],
+      "cta_verbs": {
+        "conversion": ["洽詢", "索取資料", "預約參觀", "預約", "加入", "訂購"],
+        "social": ["收藏", "儲存", "標記", "留言", "評論", "分享", "追蹤", "按讚"],
+        "brand": ["了解"]
+      },
+      "cta_blocked": ["點餐", "入座", "品嚐", "享用"],
+      "menu_labels": {
+        "walk in": { "zh": "到現場參觀", "en": "Visit the site" },
+        "group booking": { "zh": "團體洽談", "en": "Arrange a group visit" }
+      },
+      "moods": ["MATERIAL_FOCUS", "SOCIAL_ENERGY", "SEASONAL"],
+      "mood_overrides": {},
+      "mood_for_purpose": {
+        "conversion": "MATERIAL_FOCUS",
+        "social": "SOCIAL_ENERGY",
+        "brand": "MATERIAL_FOCUS",
+        "campaign": "SEASONAL",
+        "notice": "SEASONAL",
+        "recruitment": "SOCIAL_ENERGY"
+      },
+      "compositions": ["HERO_THREE_QUARTER", "CLOSE_UP", "FULL_SET"],
+      "check_pack": null
+    },
+    {
+      "id": "interior-design",
+      "reply_shift": { "formal": 0, "enthusiastic": -1 },
+      "lf_defaults": [],
+      "cta_verbs": {
+        "conversion": ["洽詢", "估價", "預約參觀", "預約", "加入"],
+        "social": ["收藏", "儲存", "標記", "留言", "評論", "分享", "追蹤", "按讚"],
+        "brand": ["了解"]
+      },
+      "cta_blocked": ["點餐", "入座", "品嚐", "享用"],
+      "menu_labels": {
+        "walk in": { "zh": "到現場參觀", "en": "Visit the site" },
+        "group booking": { "zh": "團體洽談", "en": "Arrange a group visit" }
+      },
+      "moods": ["MATERIAL_FOCUS", "SOCIAL_ENERGY", "SEASONAL"],
+      "mood_overrides": {},
+      "mood_for_purpose": {
+        "conversion": "MATERIAL_FOCUS",
+        "social": "SOCIAL_ENERGY",
+        "brand": "MATERIAL_FOCUS",
+        "campaign": "SEASONAL",
+        "notice": "SEASONAL",
+        "recruitment": "SOCIAL_ENERGY"
+      },
+      "compositions": ["HERO_THREE_QUARTER", "CLOSE_UP", "FULL_SET"],
+      "check_pack": null
+    },
+    {
+      "id": "professional-services",
+      "reply_shift": { "formal": 0, "enthusiastic": 0 },
+      "lf_defaults": [],
+      "cta_verbs": {
+        "conversion": ["洽詢", "預約諮詢", "預約", "加入", "索取資料"],
+        "social": ["收藏", "儲存", "標記", "留言", "評論", "分享", "追蹤", "按讚"],
+        "brand": ["了解"]
+      },
+      "cta_blocked": ["點餐", "入座", "品嚐", "享用"],
+      "menu_labels": {},
+      "moods": ["MATERIAL_FOCUS", "SOCIAL_ENERGY", "SEASONAL"],
+      "mood_overrides": {},
+      "mood_for_purpose": {
+        "conversion": "MATERIAL_FOCUS",
+        "social": "SOCIAL_ENERGY",
+        "brand": "MATERIAL_FOCUS",
+        "campaign": "SEASONAL",
+        "notice": "SEASONAL",
+        "recruitment": "SOCIAL_ENERGY"
+      },
+      "compositions": ["HERO_THREE_QUARTER", "CLOSE_UP", "FULL_SET"],
+      "check_pack": null
+    }
+  ]
+}

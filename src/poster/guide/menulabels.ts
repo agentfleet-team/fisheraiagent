@@ -6,6 +6,8 @@
 // with no label fails at load, not in a job. A platform's own name stays the
 // name. This file holds data only.
 
+import { INDUSTRY_ROWS, industryRowOf } from '../industries.js';
+
 export type MemberLanguage = 'zh' | 'en';
 
 export const MENU_FIELDS: readonly string[] = ['purpose', 'platform', 'action', 'proof'];
@@ -18,8 +20,8 @@ const LABELS: Readonly<Record<string, Readonly<Record<MemberLanguage, string>>>>
   // 5 CTA destination
   'message/chat': { zh: '傳訊息詢問', en: 'Send a message' },
   'map or profile': { zh: '看地圖或店家頁面', en: 'Open the map or the shop page' },
-  'walk in': { zh: '直接到店', en: 'Come to the shop' },
-  'group booking': { zh: '揪團訂位', en: 'Book as a group' },
+  'walk in': { zh: '到場', en: 'Visit in person' },
+  'group booking': { zh: '團體預約', en: 'Book as a group' },
   save: { zh: '收藏貼文', en: 'Save the post' },
   tag: { zh: '標記朋友', en: 'Tag a friend' },
   comment: { zh: '留言互動', en: 'Leave a comment' },
@@ -48,9 +50,10 @@ export function hasMenuLabel(raw: string): boolean {
   return Object.hasOwn(LABELS, raw);
 }
 
-// The member's label of one menu option; an option without a row stays as it is.
-export function menuLabel(raw: string, language: MemberLanguage): string {
-  return LABELS[raw]?.[language] ?? raw;
+// The member's label of one menu option. The industry row (industries.json,
+// #241) may name its own label for an option; otherwise the neutral label holds.
+export function menuLabel(raw: string, language: MemberLanguage, industry?: string): string {
+  return industryRowOf(industry)?.menu_labels[raw]?.[language] ?? LABELS[raw]?.[language] ?? raw;
 }
 
 // The menu options a member must never read as written: every option whose
@@ -59,8 +62,13 @@ export const RAW_MENU_CODES: readonly string[] = Object.entries(LABELS)
   .filter(([raw]) => !NAMES.includes(raw))
   .map(([raw]) => raw);
 
+// Every label a member may have been shown, base and per industry, maps back to its option.
 const RAW_OF = new Map<string, string>();
-for (const [raw, l] of Object.entries(LABELS)) {
+const ALL_LABELS: [string, Readonly<Record<MemberLanguage, string>>][] = [
+  ...Object.entries(LABELS),
+  ...INDUSTRY_ROWS.flatMap((r) => Object.entries(r.menu_labels)),
+];
+for (const [raw, l] of ALL_LABELS) {
   RAW_OF.set(l.zh.toLowerCase(), raw);
   RAW_OF.set(l.en.toLowerCase(), raw);
 }

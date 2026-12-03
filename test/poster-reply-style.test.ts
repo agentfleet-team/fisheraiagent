@@ -72,13 +72,14 @@ test('guide file: section 2.36 is the generated copy, listed in the index, publi
 test('tone and length are read from the guide: locale defaults, industry shift, bands', () => {
   assert.deepEqual(TONE_DEFAULTS, { 'zh-TW': [3, 2, 1, 3], 'zh-CN': [3, 2, 1, 2], en: [4, 2, 1, 3] });
   assert.deepEqual(REPLY_BANDS, { cjk: { min: 80, max: 180 }, en: { min: 60, max: 120 } });
-  assert.deepEqual(toneFor('zh-TW', '民宿'), [4, 2, 1, 4]);
-  assert.deepEqual(toneFor('en', 'restaurant'), [5, 2, 1, 4]);
-  assert.deepEqual(toneFor('zh-TW', '室內設計'), [3, 2, 1, 2]);
+  assert.deepEqual(toneFor('zh-TW', 'lodging'), [4, 2, 1, 4]);
+  assert.deepEqual(toneFor('en', 'food'), [5, 2, 1, 4]);
+  assert.deepEqual(toneFor('zh-TW', 'interior-design'), [3, 2, 1, 2]);
   assert.deepEqual(toneFor('en', 'manufacturing'), [4, 2, 1, 2]);
   assert.deepEqual(toneFor('zh-CN', undefined), [3, 2, 1, 2]);
+  assert.deepEqual(toneFor('en', 'retail'), [4, 2, 1, 3], 'a row with no shift keeps the locale default');
   // The sliders stay inside 1..5.
-  assert.deepEqual(toneFor('en', 'hotel and restaurant'), [5, 2, 1, 4]);
+  assert.deepEqual(toneFor('en', 'food'), [5, 2, 1, 4]);
 });
 
 test('locale follows the brief: traditional, simplified, other', () => {

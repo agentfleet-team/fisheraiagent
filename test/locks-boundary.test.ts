@@ -491,8 +491,10 @@ test('lock(picture-expert-presets): image job sends purpose-default mood with in
     brand_profile: millProfile,
   });
   const prompt = body.prompt ?? '';
-  assert.match(prompt, /Mood:\s+Warm, inviting, conversion-aware/i, `prompt missing mood preset: ${prompt}`);
-  assert.doesNotMatch(prompt, /\b(hotpot|bakery|cafe|latte)\b/i);
+  // #241: the construction row offers no warm mood; its conversion mood is the material focus.
+  assert.match(prompt, /Mood:\s+Premium /i, `prompt missing mood preset: ${prompt}`);
+  assert.doesNotMatch(prompt, /Mood:\s+Warm, inviting/i);
+  assert.doesNotMatch(prompt, /\b(appetizing|hotpot|bakery|cafe|latte)\b/i);
 });
 
 test('lock(copy-guide-v1a-frames): leaked frame or Life Force name in writer output is refused and never ships', async () => {

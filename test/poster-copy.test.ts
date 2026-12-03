@@ -22,7 +22,7 @@ import { normalizeQuestions } from '../src/poster/guide/checks.js';
 import { FRAME_OF, NINE } from '../src/poster/guide/expert.js';
 import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
-import { SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE } from '../src/poster/prompt.js';
+import { buildDraftPrompt, SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE } from '../src/poster/prompt.js';
 import { fakeProviderFetch, pointsOf, type FakeCall } from './fakes-poster.js';
 
 const GOLDEN_DIR = new URL('./fixtures/poster/golden/', import.meta.url);
@@ -110,6 +110,8 @@ const PINNED: Record<string, string> = {
   'copy-guide-v1e': 'c74672be7fbcdc59a8661e07f2b69822eb605d1c7a21fdd725aacaf3c05cc2a2',
   'copy-guide-v1f': '2943c2049a49a5e7cdbfc0e97a5d4ce5fc94971c5f7157e6eae5211624eb1273',
   'copy-guide-v1g': '39ef16a76c09827055dce01ed13a5e6ca311289aa942221c77f6344ea8807d98',
+  'copy-guide-v1h': '868ef04f565a0681c8d3595d694f36ad86e5d6c6ba1827e8a3163efd60f61064',
+  'copy-guide-v1i': '89dfb68a9d583566335c31b099b7a910ff0a62c5f937b33a0e8be6bdee5d4865',
 };
 
 test('prompt version: one id names one block text', () => {
@@ -123,7 +125,7 @@ test('prompt: the draft and revise prompts hold the one shared block with all th
   }
   for (const [purpose, frame] of Object.entries(FRAME_OF)) {
     assert.ok(COPY_GUIDE_BLOCK.includes(frame), frame);
-    for (const verb of NINE.ctaVerbs[purpose as keyof typeof FRAME_OF].slice(0, 3)) assert.ok(COPY_GUIDE_BLOCK.includes(verb), verb);
+    for (const verb of NINE.ctaVerbs[purpose as keyof typeof FRAME_OF].slice(0, 3)) assert.ok(buildDraftPrompt({ brief: 'x', brand_text: '', purpose: 'conversion' }).includes(verb), verb);
   }
   assert.ok(COPY_GUIDE_BLOCK.includes('Life Force 8'));
 });

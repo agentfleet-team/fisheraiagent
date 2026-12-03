@@ -9,7 +9,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { imageSuggestions } from '../src/poster/changemenu.js';
 import { parseImageJobRequest, approvedCopyHash } from '../src/poster/contract.js';
-import { COMPOSITION_IDS, EXPERT_GUIDE, MOOD_FOR_PURPOSE, MOOD_IDS, fillInstruction, loadExpertGuide } from '../src/poster/expertguide.js';
+import { COMPOSITION_IDS, EXPERT_GUIDE, MOOD_IDS, compositionsFor, fillInstruction, loadExpertGuide, moodsFor } from '../src/poster/expertguide.js';
+import { INDUSTRY_ROWS, industryRowOf } from '../src/poster/industries.js';
 import { FORMATS, checkPlacements } from '../src/poster/formats.js';
 import { photoRoles, buildJudgePrompt } from '../src/poster/imagecheck.js';
 import { buildImagePrompt } from '../src/poster/imageprompt.js';
@@ -20,6 +21,9 @@ const PROVIDERS = ['openai', 'gemini', 'xai'] as const;
 
 const request = (over: Record<string, unknown> = {}) =>
   parseImageJobRequest({ copy: TEST_DRAFT, approved_hash: approvedCopyHash(TEST_DRAFT), brand_text: 'A small studio', provider: 'openai', ...over })!;
+
+// The warm mood and composition wording are the food row's (#241): these prompts name a food brand.
+const FOOD: Record<string, unknown> = { brand_profile: { industry: 'food' } };
 
 const prompt = (provider: (typeof PROVIDERS)[number], over: Record<string, unknown> = {}, fmt = 'ig-4x5', template = TEMPLATES['full-bleed-bottom-band']) =>
   buildImagePrompt({ request: request(over) as never, provider, format: FORMATS[fmt]!, template: template as never, textMode: 'compose', hasPrevious: false, photoCount: 0 });
@@ -57,16 +61,20 @@ test('IM-03: a subject name with its own article never doubles the preset articl
 
 test('IM-04: the purpose picks the default mood; industry-neutral words only', () => {
   assert.deepEqual(MOOD_IDS, ['PROMOTIONAL_WARMTH', 'GATHERING', 'MATERIAL_FOCUS', 'SOCIAL_ENERGY', 'SEASONAL']);
-  assert.equal(MOOD_FOR_PURPOSE['conversion'], 'PROMOTIONAL_WARMTH');
+  // The purpose's default mood is per industry row (#241); the food row keeps the warm default.
+  assert.equal(industryRowOf('food')?.mood_for_purpose['conversion'], 'PROMOTIONAL_WARMTH');
+  assert.equal(industryRowOf('construction')?.mood_for_purpose['conversion'], 'MATERIAL_FOCUS');
   for (const provider of PROVIDERS) {
-    const text = prompt(provider);
+    const text = prompt(provider, FOOD);
     assert.ok(text.includes('conversion-aware product photography'), `${provider}: mood preset`);
     assert.ok(!/appetiz/i.test(text), `${provider}: no food-flavoured word`);
   }
-  // The instructions are stored verbatim (they may carry a source word);
-  // the food noun is neutralised at fill time, never in the stored data.
+  // The guide's mood text is stored verbatim (it may carry a food word); a row
+  // offers only the presets it names, and every row's offer is free of food words.
   const fills = { product: 'the product', category: 'product' };
-  for (const m of EXPERT_GUIDE.moods) assert.ok(!/food|dish|meal|cuisine|appetiz/i.test(fillInstruction(m.instruction, fills)), m.id);
+  for (const row of INDUSTRY_ROWS) {
+    if (row.id !== 'food') for (const m of moodsFor(row)) assert.ok(!/food|dish|meal|cuisine|appetiz/i.test(fillInstruction(m.instruction, fills)), `${row.id}: ${m.id}`);
+  }
 });
 
 // --- IM-05: reference roles and conflict priority -------------------------
@@ -314,13 +322,13 @@ test('IM-07: the overlay rule is a code layer in fresh and correction paths on e
 // stage order; a source change reaches the render.
 test('IM-08: the clause chain governs the Gemini stage order, and a source change reaches the render', () => {
   assert.deepEqual(EXPERT_GUIDE.corpus.clauseStages, ['subject', 'scene', 'pose', 'composition', 'light', 'depth', 'negative', 'mood']);
-  const gemini = prompt('gemini');
+  const gemini = prompt('gemini', FOOD);
   const at = (n: string): number => gemini.indexOf(n);
   assert.ok(at('Create a photorealistic') < at('4:5 frame') && at('4:5 frame') < at('Lit by') && at('Lit by') < at('Nothing else:') && at('Nothing else:') < at('Warm, inviting'));
   // A source fixture with light and composition swapped reorders the render.
   const dir = fixtureGuide((d) => rewrite(d, '2-24', (b) => b.replace('composition -> light', 'light -> composition')));
   const guide = loadExpertGuide(dir);
-  const reordered = promptWith(guide, 'gemini');
+  const reordered = promptWith(guide, 'gemini', FOOD);
   assert.ok(reordered.indexOf('Lit by') < reordered.indexOf('4:5 frame'), 'the chain reached the render');
 });
 
@@ -469,19 +477,24 @@ test('rule 41: full fresh and edit prompts of every provider stay industry-neutr
   assert.ok(scanned >= 48);
   // Every stored and filled preset passes the same scan.
   const fills = { product: 'the ceramic cup', category: 'product', subject: 'the ceramic cup' };
-  for (const preset of [...EXPERT_GUIDE.moods, ...EXPERT_GUIDE.compositions]) {
-    assert.ok(!MARKERS.test(preset.instruction), `${preset.id}: stored`);
-    assert.ok(!MARKERS.test(fillInstruction(preset.instruction, fills)), `${preset.id}: filled`);
+  // (The food row carries its own warm mood wording, so the scan reads the presets each row offers, not the guide's raw mood text.)
+  for (const row of INDUSTRY_ROWS.filter((r) => r.id !== 'food')) {
+    for (const preset of [...moodsFor(row), ...compositionsFor(row)]) {
+      assert.ok(!MARKERS.test(preset.instruction), `${row.id}/${preset.id}: stored`);
+      assert.ok(!MARKERS.test(fillInstruction(preset.instruction, fills)), `${row.id}/${preset.id}: filled`);
+    }
   }
   // Negative control: the scan catches a seeded marker and the old wording.
   assert.ok(MARKERS.test('including food and packaging'));
   assert.ok(MARKERS.test('Our Dish menu'));
 });
 
-// Rule 41 (item 11): industry-neutral preset data at load — the stored
-// instruction data and every filled preset carry no food-flavoured word.
-test('rule 41: the loaded preset data is industry-neutral at load, before any fill', () => {
-  for (const preset of [...EXPERT_GUIDE.moods, ...EXPERT_GUIDE.compositions]) {
-    assert.ok(!/appetiz|delicious|mouthwater|tasty/i.test(preset.instruction), `${preset.id}: neutral stored data`);
+// Rule 41 (item 11), per industry row (#241): the presets a non-food row offers
+// carry no food-flavoured word; the food row's warm wording is its own data.
+test('rule 41: the presets each non-food row offers are industry-neutral, before any fill', () => {
+  for (const row of INDUSTRY_ROWS.filter((r) => r.id !== 'food')) {
+    for (const preset of [...moodsFor(row), ...compositionsFor(row)]) {
+      assert.ok(!/appetiz|delicious|mouthwater|tasty/i.test(preset.instruction), `${row.id}/${preset.id}: neutral data`);
+    }
   }
 });

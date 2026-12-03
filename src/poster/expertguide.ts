@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { IndustryRow } from './industries.js';
 
 // The expert guide is versioned shared data (agentfleet-team/fisheraiagent#183):
 // the generated files in guides/expert/ are verbatim copies of the expert asset
@@ -153,23 +154,11 @@ const rule = (list: readonly string[], prefix: string, file: string): string =>
   quoted(find(list, prefix, file)) ?? unannotated(find(list, prefix, file));
 
 const REQUIRED_COMPOSITIONS = ['HERO_THREE_QUARTER', 'TOP_DOWN', 'CLOSE_UP', 'ACTION', 'FULL_SET'];
-const REQUIRED_MOODS = ['PROMOTIONAL_WARMTH', 'GATHERING', 'MATERIAL_FOCUS', 'SOCIAL_ENERGY', 'SEASONAL'];
-
-// Industry-neutral wording (rule 41): the source files are verbatim copies and
-// a few carry food-flavoured words; the active preset data is neutralised at
-// load, so neither the stored presets nor a filled prompt carries them.
-const NEUTRAL_WORDS: Readonly<Record<string, string>> = {
-  appetizing: 'inviting',
-};
-
-const neutralize = (s: string): string => {
-  let out = s;
-  for (const [food, neutral] of Object.entries(NEUTRAL_WORDS)) out = out.split(food).join(neutral);
-  return out;
-};
+// PROMOTIONAL_WARMTH and GATHERING are not required here: only the rows that list them need them (industries.ts checks each row's references).
+const REQUIRED_MOODS = ['MATERIAL_FOCUS', 'SOCIAL_ENERGY', 'SEASONAL'];
 
 function presets(file: string, body: string, required: readonly string[]): Preset[] {
-  const rows = tableRows(body).map(([id = '', instruction = '']) => ({ id, instruction: neutralize(quoted(instruction) ?? unannotated(instruction)) }));
+  const rows = tableRows(body).map(([id = '', instruction = '']) => ({ id, instruction: quoted(instruction) ?? unannotated(instruction) }));
   for (const id of required) {
     const row = rows.find((r) => r.id === id);
     if (row === undefined || row.instruction === '') throw new Error(`${file}: preset "${id}" is missing`);
@@ -364,23 +353,26 @@ export const EXPERT_GUIDE: Readonly<ExpertGuide> = loadExpertGuide();
 export const COMPOSITION_IDS: readonly string[] = EXPERT_GUIDE.compositions.map((c) => c.id);
 export const MOOD_IDS: readonly string[] = EXPERT_GUIDE.moods.map((m) => m.id);
 
-// The purpose's default mood (the port map's pick): conversion -> promotional,
-// social -> social energy, brand -> gathering/material; the remaining purposes
-// take material focus.
-export const MOOD_FOR_PURPOSE: Readonly<Record<string, string>> = {
-  conversion: 'PROMOTIONAL_WARMTH',
-  social: 'SOCIAL_ENERGY',
-  brand: 'MATERIAL_FOCUS',
-  campaign: 'SEASONAL',
-  notice: 'SEASONAL',
-  recruitment: 'SOCIAL_ENERGY',
-};
+// The presets one industry row offers the change menu and the picture prompt
+// (industries.json, #241): the row's ids in its order, with the row's own
+// wording where the row overrides it. A row names only presets the expert
+// guide holds; the purpose's default mood is the row's `mood_for_purpose`.
+export function presetsFor(list: readonly Preset[], ids: readonly string[], overrides: Readonly<Record<string, string>>, file: string): Preset[] {
+  return ids.map((id) => {
+    const preset = list.find((p) => p.id === id);
+    if (preset === undefined) throw new Error(`${file}: the industry row names "${id}", which the expert guide does not hold`);
+    return { id, instruction: overrides[id] ?? preset.instruction };
+  });
+}
 
-// Fill a preset instruction's [placeholders] from the scene. Neutralisation of
-// residual food words happens at load (NEUTRAL_WORDS above), so stored preset
-// data is already industry-neutral here. An unfilled placeholder would be
-// drawn by the model; the caller's placeholder guard catches any key the map
-// does not know.
+export const moodsFor = (row: IndustryRow, guide: ExpertGuide = EXPERT_GUIDE): Preset[] => presetsFor(guide.moods, row.moods, row.mood_overrides, 'guides/data/industries.json');
+export const compositionsFor = (row: IndustryRow, guide: ExpertGuide = EXPERT_GUIDE): Preset[] =>
+  presetsFor(guide.compositions, row.compositions, {}, 'guides/data/industries.json');
+
+// Fill a preset instruction's [placeholders] from the scene. The wording a row
+// offers is the row's own (industries.json); this fill only slots the scene's
+// names in. An unfilled placeholder would be drawn by the model; the caller's
+// placeholder guard catches any key the map does not know.
 export function fillInstruction(instruction: string, fills: Readonly<Record<string, string>>): string {
   return instruction.replace(/\[([^\]]+)\]/g, (whole, key: string) => fills[key.trim().toLowerCase()] ?? whole);
 }
