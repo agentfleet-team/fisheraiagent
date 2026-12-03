@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { PURPOSES, type Purpose } from '../contract.js';
+import { industryRow } from '../industries.js';
 import { LATIN_GUIDE } from './latin.js';
 
 export const EXPERT_VERSION = 'expert-guide-v2';
@@ -312,7 +313,8 @@ function ctaRepeatedInBody(cta: string, body: string): boolean {
 }
 
 // The numbers and the rules above as problems a repair call can fix.
-export function fieldRuleProblems(copy: FieldLike, purpose: Purpose, brief: string): string[] {
+// `industry` is the brand profile's industry id: its row holds the CTA verbs (#241).
+export function fieldRuleProblems(copy: FieldLike, purpose: Purpose, brief: string, industry?: string): string[] {
   const out: string[] = [];
   if (isCjkBrief(brief)) {
     const bands: [string, string, CjkBand][] = [
@@ -344,7 +346,7 @@ export function fieldRuleProblems(copy: FieldLike, purpose: Purpose, brief: stri
   }
   const body = NFKC(copy.body);
   const before = out.length;
-  const verb = NINE.ctaVerbs[purpose].find((v) => cta.startsWith(v));
+  const verb = industryRow(industry).cta_verbs[purpose].find((v) => cta.startsWith(v));
   if (verb !== undefined && body.includes(verb)) out.push(`the body holds the CTA verb "${verb}"`);
   const word = /^\p{L}+/u.exec(cta.toLowerCase())?.[0];
   if (word !== undefined && LATIN_GUIDE[purpose].cta_verbs.includes(word) && new RegExp(`(?<![\\p{L}])${word}(?![\\p{L}])`, 'iu').test(body)) {

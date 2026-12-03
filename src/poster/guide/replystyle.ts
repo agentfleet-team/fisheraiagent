@@ -10,6 +10,7 @@
 // replycheck.ts (it reads check.ts, which this file must not import).
 
 import type { BrandProfile } from '../contract.js';
+import { industryRow } from '../industries.js';
 import { cjkLength, expertSection, isCjkBrief } from './expert.js';
 
 export const REPLY_STYLE_VERSION = 'reply-style-v1';
@@ -58,19 +59,15 @@ export function replyLocale(brief: string): ReplyLocale {
   return s > t ? 'zh-CN' : 'zh-TW';
 }
 
-const WARM_INDUSTRY = /民宿|旅宿|住宿|飯店|旅館|露營|餐|飲|火鍋|咖啡|茶|烘焙|小吃|hotel|guesthouse|lodging|camp|restaurant|cafe|café|food|bakery|tea|hospitality/iu;
-const FACT_INDUSTRY = /營造|工程|施工|製造|制造|工廠|裝修|装修|室內|室内|設計|construction|manufactur|factory|interior|engineering|contractor/iu;
-
 const clamp = (n: number): number => Math.min(5, Math.max(1, n));
 
-// Locale defaults, then the industry shift of the guide: hospitality and food
-// +1 casual and +1 enthusiastic; construction, manufacturing and interior
-// design +1 matter-of-fact (one step less enthusiastic).
+// Locale defaults, then the industry's shift from its row (industries.json,
+// #241): hospitality and food are warmer, construction, manufacturing and
+// interior design are one step less enthusiastic.
 export function toneFor(locale: ReplyLocale, industry: string | undefined): ReplySliders {
   const [formal, funny, irreverent, enthusiastic] = TONE_DEFAULTS[locale];
-  if (industry !== undefined && WARM_INDUSTRY.test(industry)) return [clamp(formal + 1), funny, irreverent, clamp(enthusiastic + 1)];
-  if (industry !== undefined && FACT_INDUSTRY.test(industry)) return [formal, funny, irreverent, clamp(enthusiastic - 1)];
-  return [formal, funny, irreverent, enthusiastic];
+  const shift = industryRow(industry).reply_shift;
+  return [clamp(formal + shift.formal), funny, irreverent, clamp(enthusiastic + shift.enthusiastic)];
 }
 
 // --- the member's words --------------------------------------------------------

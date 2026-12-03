@@ -15,6 +15,7 @@
 
 import { ASSUMPTION_FIELDS, OPEN_FIELDS, PURPOSES, isOpenField, type Assumptions, type Purpose, type Question } from '../contract.js';
 import { expertSection } from './expert.js';
+import { industryRowOf } from '../industries.js';
 import { hasMenuLabel, menuLabel, type MemberLanguage } from './menulabels.js';
 
 export const CHECKS_VERSION = 'copy-checks-v2';
@@ -299,14 +300,14 @@ export const PACKS: readonly Pack[] = [
   },
 ];
 
-// The pack a brand profile selects: the jurisdiction word equals the pack's
-// and the industry word is the pack's industry or one of its words
-// ("food-and-beverage": food, beverage). No match, no pack.
+// The pack a brand profile selects: the industry row names its pack (`check_pack`
+// in industries.json, #241) and the jurisdiction word equals the pack's. No
+// industry row names a pack, no pack.
 export function packFor(profile: { jurisdiction?: string | undefined; industry?: string | undefined } | undefined): Pack | undefined {
   const j = profile?.jurisdiction?.trim().toLowerCase();
-  const i = profile?.industry?.trim().toLowerCase();
-  if (j === undefined || i === undefined) return undefined;
-  return PACKS.find((p) => p.jurisdiction.toLowerCase() === j && (p.industry.toLowerCase() === i || p.industry.toLowerCase().split('-').includes(i)));
+  const packName = industryRowOf(profile?.industry)?.check_pack;
+  if (j === undefined || packName === null || packName === undefined) return undefined;
+  return PACKS.find((p) => p.jurisdiction.toLowerCase() === j && p.industry.toLowerCase() === packName.toLowerCase());
 }
 
 export interface ClaimHit {
@@ -413,9 +414,9 @@ export function normalizeQuestions(questions: readonly Question[], assumptions: 
 // keeps the 3 to 4 options the model proposed. The member reads each choice in
 // the language of the brief; an answer by number resolves back to the internal
 // option (comment.ts).
-export const withMenuOptions = (questions: readonly Question[], purpose: Purpose | undefined, language: MemberLanguage): Question[] =>
+export const withMenuOptions = (questions: readonly Question[], purpose: Purpose | undefined, language: MemberLanguage, industry?: string): Question[] =>
   questions.map((q) => {
-    const options = menuOptions(q.field, purpose)?.map((o) => menuLabel(o, language));
+    const options = menuOptions(q.field, purpose)?.map((o) => menuLabel(o, language, industry));
     return options === undefined ? q : { ...q, options };
   });
 

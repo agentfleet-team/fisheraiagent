@@ -394,10 +394,11 @@ test('pack: three rows with law and source_allowed from the file; the pack is na
   assert.deepEqual([PACK.jurisdiction, PACK.industry], ['TW', 'food-and-beverage']);
 });
 
-test('pack: only a brand profile that names the jurisdiction and the industry selects it; there is no default', () => {
+test('pack: only a brand profile that names the jurisdiction and an industry row that names the pack selects it; there is no default', () => {
   assert.equal(packFor(TW_FOOD), PACK);
-  assert.equal(packFor({ jurisdiction: 'tw', industry: 'Food-and-Beverage' }), PACK);
-  assert.equal(packFor({ jurisdiction: 'TW', industry: 'beverage' }), PACK);
+  assert.equal(packFor({ jurisdiction: 'tw', industry: 'Food' }), PACK);
+  assert.equal(packFor({ jurisdiction: 'TW', industry: 'beverage' }), undefined, 'beverage is no industry row (#241)');
+  assert.equal(packFor({ jurisdiction: 'TW', industry: 'construction' }), undefined, 'the construction row names no pack');
   assert.equal(packFor({ jurisdiction: 'TW' }), undefined, 'an industry is needed');
   assert.equal(packFor({ industry: 'food' }), undefined, 'a jurisdiction is needed');
   assert.equal(packFor({ jurisdiction: 'JP', industry: 'food' }), undefined);

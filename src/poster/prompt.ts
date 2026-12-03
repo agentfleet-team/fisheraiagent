@@ -1,4 +1,5 @@
 import { COPY_GUIDE_BLOCK } from './copyprompt.js';
+import { industryRow } from './industries.js';
 import { MAX_FAB } from './guide/expert.js';
 import { MAX_QUESTIONS } from './guide/checks.js';
 import { positionPromptLines, positionSourceLines } from './guide/position.js';
@@ -68,6 +69,12 @@ function replyLines(request: Pick<CopyRequest, 'brief' | 'brand_profile'>): stri
   return replyPromptLines({ locale, sliders: toneFor(locale, request.brand_profile?.industry), words: memberWords(request.brief, request.brand_profile) });
 }
 
+// The starting shortlist of desires the industry row sets (#241); none when the row sets none.
+function lfDefaultLines(request: Pick<CopyRequest, 'brand_profile'>): string[] {
+  const defaults = industryRow(request.brand_profile?.industry).lf_defaults;
+  return defaults.length === 0 ? [] : [`This brand's usual desires for its category are ${defaults.map((n) => `(${n})`).join(', ')}; they are the starting shortlist for every poster.`];
+}
+
 export function buildDraftPrompt(request: PromptRequest): string {
   const audience = audienceLines(request.brand_profile);
   return [
@@ -79,6 +86,7 @@ export function buildDraftPrompt(request: PromptRequest): string {
       ? 'The member did not state a purpose. Infer it from the BRIEF and mark it given=false.'
       : `The member states the purpose: ${request.purpose}.`,
     ...replyLines(request),
+    ...lfDefaultLines(request),
     'Write the three versions as the JSON object.',
   ].join('\n');
 }
@@ -155,6 +163,7 @@ export function buildRevisePrompt(request: ReviseRequest, assumptions: Assumptio
     request.comment,
     '</comment>',
     ...replyLines(request),
+    ...lfDefaultLines(request),
     'Write the revision as the {"changes": {...}} object.',
   ].join('\n');
 }

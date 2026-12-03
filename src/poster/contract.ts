@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { DEFAULT_FORMAT_ID, isFormatId } from './formats.js';
 import { isJoinLink } from './qr.js';
+import { INDUSTRY_ROWS } from './industries.js';
 import { isActiveTemplateId, resolveJobLayout } from './templates.js';
 
 // The copy job contract. Every input is explicit: a later stage can keep the
@@ -164,27 +165,11 @@ export type BrandPosition = z.infer<typeof positionSchema>;
 // A join link: an http or https address, at most 200 characters (qr.ts).
 export const joinLinkSchema = z.string().trim().refine(isJoinLink, { error: 'a join link is an http or https address of at most 200 characters' });
 
-// The industry ids the member can choose (#240). The list lives in the
-// profile contract until #241 moves the rows into guides/data/industries.json.
-export const INDUSTRY_IDS: readonly [
-  'general',
-  'food',
-  'lodging',
-  'retail',
-  'construction',
-  'manufacturing',
-  'interior-design',
-  'professional-services',
-] = [
-  'general',
-  'food',
-  'lodging',
-  'retail',
-  'construction',
-  'manufacturing',
-  'interior-design',
-  'professional-services',
-];
+// The industry ids the member can choose (#240). The rows are the one source:
+// guides/data/industries.json (#241), read by industries.ts.
+const [firstIndustry, ...otherIndustries] = INDUSTRY_ROWS.map((r) => r.id);
+if (firstIndustry === undefined) throw new Error('guides/data/industries.json: no industry rows');
+export const INDUSTRY_IDS: readonly [string, ...string[]] = [firstIndustry, ...otherIndustries];
 export type IndustryId = (typeof INDUSTRY_IDS)[number];
 export const industryIdSchema = z.enum(INDUSTRY_IDS);
 

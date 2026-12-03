@@ -1,7 +1,8 @@
 import type { CopyDraft, ImageJobRequest, Provider } from './contract.js';
 import { PosterError } from './errors.js';
 import { selectLeadColours } from './leadcolour.js';
-import { EXPERT_GUIDE, MOOD_FOR_PURPOSE, articleless, fillInstruction, hierarchyQuestion, type ExpertGuide } from './expertguide.js';
+import { EXPERT_GUIDE, articleless, fillInstruction, hierarchyQuestion, moodsFor, type ExpertGuide } from './expertguide.js';
+import { industryRow } from './industries.js';
 import type { PosterFormat } from './formats.js';
 import type { PhotoRole } from './imagecheck.js';
 import { PICTURE_GUIDE, type PictureGuide } from './pictureguide.js';
@@ -245,7 +246,9 @@ function sceneOf(input: ImagePromptInput, guide: PictureGuide): Scene {
     'ingredient/material': 'material',
   };
   const compositionPreset = pic.composition === undefined ? undefined : expert.compositions.find((c) => c.id === pic.composition);
-  const moodPreset = expert.moods.find((m) => m.id === (MOOD_FOR_PURPOSE[template.purpose] ?? 'MATERIAL_FOCUS')) ?? expert.moods[0];
+  const row = industryRow(request.brand_profile?.industry);
+  const moods = moodsFor(row, expert);
+  const moodPreset = moods.find((m) => m.id === (row.mood_for_purpose[template.purpose] ?? 'MATERIAL_FOCUS')) ?? moods[0];
   if (moodPreset === undefined) throw new PosterError('internal_error');
   const priority = refs.length > 0 ? expert.reference.priority : undefined;
   const reformat = change !== undefined && REFORMAT_RE.test(change);

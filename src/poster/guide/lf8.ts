@@ -109,7 +109,7 @@ export const LF8_SELECTION_RULES: readonly string[] = [
   'A discount does not add a ninth desire. A product detail is the proof for the desire, not a second desire.',
   'The feature is the fact, the advantage is what the fact does, the benefit is the desire it serves.',
   'Check (S20): the lead number is one of the three you weighed, and the headline leads with that desire rather than with a second one. Send the three in "considered" and the lead in "headline_leads"; the first number in "life_forces" is the lead desire.',
-  'A brand profile may set the usual three desires for its category (lf_defaults, for example a food brand: 2, 7, 8). They are the starting shortlist; the brief can still change it. When the profile sets none, choose the three from the brief.',
+  'A brand profile may set the usual three desires for its category (lf_defaults in its industry row; the prompt names them when the row sets them). They are the starting shortlist; the brief can still change it. When the profile sets none, choose the three from the brief.',
 ];
 
 export const LIFE_FORCE_8: readonly LifeForce[] = LF8_ENGLISH.map((f) => ({ ...f, owner: ownerLf(f.id) }));

@@ -1,5 +1,6 @@
 import type { ImageJobRequest, ImageSuggestion } from './contract.js';
-import { EXPERT_GUIDE, MOOD_FOR_PURPOSE, articleless, fillInstruction } from './expertguide.js';
+import { EXPERT_GUIDE, articleless, compositionsFor, fillInstruction, moodsFor } from './expertguide.js';
+import { industryRow } from './industries.js';
 import type { PhotoRole } from './imagecheck.js';
 import { PICTURE_GUIDE } from './pictureguide.js';
 import { pictureFor, type Template } from './templates.js';
@@ -61,14 +62,17 @@ function lightVariant(light: string): string {
 export function imageSuggestions(template: Template, formatId: string, request: ImageJobRequest, roles: readonly PhotoRole[]): ImageSuggestion[] {
   const pic = pictureFor(template, formatId);
   const fills = menuFills(request, roles);
-  const moodId = MOOD_FOR_PURPOSE[template.purpose] ?? 'MATERIAL_FOCUS';
+  const row = industryRow(request.brand_profile?.industry);
+  const compositions = compositionsFor(row);
+  const moods = moodsFor(row);
+  const moodId = row.mood_for_purpose[template.purpose] ?? 'MATERIAL_FOCUS';
   // The axes and their order come from the generated change-menu section
   // ({light, composition preset, mood}); each axis builds one suggestion in
   // the member's wording. Angle/crop map to the composition axis, prop to
   // the mood axis, when the section's fallback list is the one loaded.
   const builders: Record<string, () => ImageSuggestion | undefined> = {
     composition: () => {
-      const preset = nextPreset(EXPERT_GUIDE.compositions, pic.composition);
+      const preset = nextPreset(compositions, pic.composition);
       return preset === undefined ? undefined : { id: 'composition', comment: `Try another composition: ${fillInstruction(preset.instruction, fills)}` };
     },
     'composition preset': () => builders['composition'](),
@@ -76,7 +80,7 @@ export function imageSuggestions(template: Template, formatId: string, request: 
     crop: () => builders['composition'](),
     light: () => ({ id: 'light', comment: `Change the light: ${lightVariant(pic.light ?? PICTURE_GUIDE.realism.light_fallback)}` }),
     mood: () => {
-      const preset = nextPreset(EXPERT_GUIDE.moods, moodId);
+      const preset = nextPreset(moods, moodId);
       return preset === undefined ? undefined : { id: 'mood', comment: `Try another mood: ${fillInstruction(preset.instruction, fills)}` };
     },
     prop: () => builders['mood'](),

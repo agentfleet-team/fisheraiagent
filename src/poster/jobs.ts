@@ -570,6 +570,7 @@ function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogConte
           pack: packFor(request.brand_profile),
           position: request.brand_profile?.position,
           audience: (request.brand_profile?.audience ?? []).map((a) => a.name),
+          industry: request.brand_profile?.industry,
         });
       },
     },
@@ -712,6 +713,7 @@ async function reviseAndCheck(model: CopyModel, request: ReviseRequest, ctx: Nod
           brandText: brandSourceText(request),
           comment: request.comment,
           previous: request.previous,
+          industry: request.brand_profile?.industry,
           angle: request.angle,
           feeling: request.feeling,
           assumptions,

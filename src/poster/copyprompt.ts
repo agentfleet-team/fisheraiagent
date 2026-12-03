@@ -26,7 +26,7 @@ import {
   LIFE_FORCE_8,
 } from './guide/lf8.js';
 
-export const COPY_PROMPT_VERSION = 'copy-guide-v1g';
+export const COPY_PROMPT_VERSION = 'copy-guide-v1h';
 
 // The data modules under ./guide carry their own version ids. The prompt
 // version above moves with every edit to this block or to any of them; the

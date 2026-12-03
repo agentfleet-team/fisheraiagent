@@ -16,6 +16,7 @@ import {
 } from './contract.js';
 import { z } from 'zod';
 import { FRAME_OF, type FrameId } from './copyprompt.js';
+import { industryRow } from './industries.js';
 import { FAB_SOURCES, FIELD_RULES, HOOKS, MAX_FAB, NINE, VARIANT_FORMULAS, fieldRuleProblems, hasCjkChar, isCjkBrief, isFragmentOf, propositionProblems, type FieldLike } from './guide/expert.js';
 import { desireProblems } from './judge.js';
 import { MENU_FIELDS, type MemberLanguage } from './guide/menulabels.js';
@@ -449,6 +450,8 @@ export interface DraftSources {
   // The names of the audience segments of the brand profile (CP-24): the red
   // flags and the stop condition read them.
   audience?: readonly string[] | undefined;
+  // The brand profile's industry id: its row holds the CTA verbs and the menu labels (#241).
+  industry?: string | undefined;
 }
 
 // The vocabulary half of the label check: a label that holds internal
@@ -541,7 +544,7 @@ function priceTalkProblems(d: FieldLike, purpose: Purpose): string[] {
 
 // Rows S15, C2 and B3: the CTA starts with a verb of the purpose's CTA menu
 // (the CJK verbs of the guide rows; a Latin brief has none to compare).
-function ctaVerbProblems(d: FieldLike, purpose: Purpose, brief: string): string[] {
+export function ctaVerbProblems(d: FieldLike, purpose: Purpose, brief: string, industry?: string): string[] {
   if (!isCjkBrief(brief)) return [];
   const whole = norm(d.cta).trim();
   let cta = whole;
@@ -551,7 +554,7 @@ function ctaVerbProblems(d: FieldLike, purpose: Purpose, brief: string): string[
       break;
     }
   }
-  return NINE.ctaVerbs[purpose].some((v) => cta.startsWith(v) || whole.startsWith(v)) ? [] : [`the call to action does not start with an action that fits a ${purpose} post`];
+  return industryRow(industry).cta_verbs[purpose].some((v) => cta.startsWith(v) || whole.startsWith(v)) ? [] : [`the call to action does not start with an action that fits a ${purpose} post`];
 };
 
 const PROPOSITION_HINT = 'The main promise reads as more than one offer. You may want to keep it to one.';
@@ -642,8 +645,8 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
       versionFacts[i]?.push('the note is not a booking path, map link, URL or phone number the sources hold');
     }
     const q = quality[i];
-    if (on('fields')) q?.push(...fieldRuleProblems(d, purpose, sources.brief));
-    if (on('ctaVerb')) q?.push(...ctaVerbProblems(d, purpose, sources.brief));
+    if (on('fields')) q?.push(...fieldRuleProblems(d, purpose, sources.brief, sources.industry));
+    if (on('ctaVerb')) q?.push(...ctaVerbProblems(d, purpose, sources.brief, sources.industry));
     if (on('priceTalk')) q?.push(...priceTalkProblems(d, purpose));
     q?.push(...rejectedProblems(d, sources.position?.rejected));
     rivals[i] = rivalProblems([...rivalFields(d), ['angle', v.angle], ['feeling', v.feeling]], sources.position);
@@ -721,7 +724,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     ok: true,
     versions,
     assumptions,
-    questions: withMenuOptions(questions, purpose, memberLanguage(sources.brief)),
+    questions: withMenuOptions(questions, purpose, memberLanguage(sources.brief), sources.industry),
     strategies,
     brief: parsed.brief,
     ...(parsed.reply === undefined ? {} : { reply: parsed.reply }),
@@ -768,6 +771,8 @@ export interface ReviseSources {
   brandText: string;
   comment: string;
   previous: CopyDraft;
+  // The brand profile's industry id (#241): its row holds the CTA verbs.
+  industry?: string | undefined;
   // The previous version's labels; kept when the model does not change them.
   angle?: string | undefined;
   feeling?: string | undefined;
@@ -896,8 +901,8 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   const written = new Set([...Object.keys(patchedText), ...(patchedPoints === undefined ? [] : ['selling_points'])].filter((f) => !replaced.has(f)));
   const quality = changedFieldProblems(
     [
-      ...(on('fields') ? fieldRuleProblems(draft, purpose, sources.brief) : []),
-      ...(on('ctaVerb') ? ctaVerbProblems(draft, purpose, sources.brief) : []),
+      ...(on('fields') ? fieldRuleProblems(draft, purpose, sources.brief, sources.industry) : []),
+      ...(on('ctaVerb') ? ctaVerbProblems(draft, purpose, sources.brief, sources.industry) : []),
       ...(on('priceTalk') ? priceTalkProblems(draft, purpose) : []),
       ...rejectedProblems(draft, sources.position?.rejected),
     ],
@@ -940,7 +945,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
     ok: true,
     versions: [hints.length === 0 ? version : { ...version, hints }],
     assumptions,
-    questions: withMenuOptions(questions, purpose, memberLanguage(sources.brief)),
+    questions: withMenuOptions(questions, purpose, memberLanguage(sources.brief), sources.industry),
     strategies: [{ frame: FRAME_OF[purpose], life_forces: patch.life_forces ?? [], ...(patch.learned_want === undefined ? {} : { learned_want: patch.learned_want }) }],
     ...(patch.reply === undefined ? {} : { reply: patch.reply }),
     unsupported,

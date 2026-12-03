@@ -46,7 +46,7 @@ const request = (provider: Provider, over: Record<string, unknown> = {}) => {
     brief: BRIEF,
     brand_text: 'Ceramic studio',
     provider,
-    brand_profile: { colours: COLOURS },
+    brand_profile: { colours: COLOURS, industry: 'food' },
     ...over,
   });
   assert.ok(parsed, JSON.stringify(over).slice(0, 200));
