@@ -2,11 +2,11 @@
 section: "2.22"
 ids: ["IM-05"]
 heading: "Reference roles (IM-05) — CONTRACT @837fcd6d (verbatim, food nouns generalised)"
-sha256: 53f55ae835ab24b378dd6463213367322184f2144f3289d644b0e53d9969620f
+sha256: a8758a15e488640c13ef8b189d7fbeb3c19cf89dd83870c8aafe2419df857cdd
 generated_by: port_extract.py (verbatim copy; do not edit by hand)
 ---
 - Priority when instructions conflict: `PRIMARY_PRODUCT > BRAND_IDENTITY > STYLE > CAMPAIGN_DECORATION`.
-- "A `PRIMARY_PRODUCT` reference governs [shape], proportions, [colour], [arrangement] ... and table presentation."
+- "A `PRIMARY_PRODUCT` reference governs [shape], proportions, [colour], [arrangement] ... and presentation."
 - "A `STYLE` reference may influence lighting, framing, texture, and mood but must not replace product identity."
 - "Campaign decoration must remain subordinate to product fidelity and mandatory brand elements."
 - "Assign exactly one primary role ... to each binding."

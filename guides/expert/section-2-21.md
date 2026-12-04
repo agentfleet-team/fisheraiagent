@@ -2,12 +2,12 @@
 section: "2.21"
 ids: ["IM-04"]
 heading: "Mood presets (IM-04) — prompt-matrix v2 `axes.campaign_mood` (verbatim except food words)"
-sha256: 167931170cb5f75a8bbce2939e03dc87962df3ee46e6f9bbf8f782f60429be2c
+sha256: f344715aacb4788f4cb970623271af0dd14933027396efb2f805a0acf8a5d69e
 generated_by: port_extract.py (verbatim copy; do not edit by hand)
 ---
 | id | instruction |
 |---|---|
-| PROMOTIONAL_WARMTH | "Warm, appetizing, conversion-aware [category] photography with restrained promotional energy." |
+| PROMOTIONAL_WARMTH | "Warm, inviting, conversion-aware [category] photography with restrained promotional energy." |
 | GATHERING | "Cozy [gathering] warmth without recognizable real-person faces." |
 | MATERIAL_FOCUS | "Premium [ingredient/material] detail with natural texture and no over-retouched stock-photo appearance." |
 | SOCIAL_ENERGY | "Scroll-stopping social composition while preserving brand hierarchy and product realism." |
