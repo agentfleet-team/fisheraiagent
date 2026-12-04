@@ -23,6 +23,9 @@ const promptLine = z.string().min(1).max(300);
 
 const rowSchema = z.object({
   id: z.string().regex(/^[a-z][a-z-]*$/),
+  // The other words a stored tenant industry may hold (#266): UI labels in
+  // English and zh, and legacy words. Lowercase and trimmed, like industryRowOf.
+  aliases: z.array(z.string().min(1)).max(20),
   reply_shift: z.object({ formal: z.number().int().min(-2).max(2), enthusiastic: z.number().int().min(-2).max(2) }).strict(),
   lf_defaults: z.array(z.number().int().min(1).max(8)).max(3),
   cta_verbs: verbsSchema,
@@ -63,6 +66,15 @@ function loadRows(): readonly IndustryRow[] {
   const ids = file.rows.map((r) => r.id);
   if (new Set(ids).size !== ids.length) throw new Error('guides/data/industries.json: an industry id is listed twice');
   if (!ids.includes('general')) throw new Error('guides/data/industries.json: the neutral general row is missing');
+  const claimed = new Map<string, string>(file.rows.map((r) => [r.id, r.id]));
+  for (const r of file.rows) {
+    for (const alias of r.aliases) {
+      if (alias !== alias.trim().toLowerCase()) throw new Error(`guides/data/industries.json: ${r.id} alias is not trimmed lowercase`);
+      const owner = claimed.get(alias);
+      if (owner !== undefined) throw new Error(`guides/data/industries.json: alias ${JSON.stringify(alias)} of ${r.id} is already held by ${owner}`);
+      claimed.set(alias, r.id);
+    }
+  }
   for (const r of file.rows) {
     if (!lightSpecOk(r.light)) throw new Error(`guides/data/industries.json: ${r.id} light does not satisfy the corpus light recipe`);
     for (const [templateId, light] of Object.entries(r.light_overrides ?? {})) {
@@ -88,6 +100,14 @@ function loadRows(): readonly IndustryRow[] {
 export const INDUSTRY_ROWS: readonly IndustryRow[] = loadRows();
 
 const BY_ID = new Map<string, IndustryRow>(INDUSTRY_ROWS.map((r) => [r.id, r]));
+const BY_ALIAS = new Map<string, IndustryRow>(INDUSTRY_ROWS.flatMap((r) => r.aliases.map((a): [string, IndustryRow] => [a, r])));
+
+// The row id a stored free-text industry names: the id itself or one of the
+// row's aliases, matched after trim and lowercase. Undefined for any other word.
+export function industryIdOfWord(word: string): string | undefined {
+  const key = word.trim().toLowerCase();
+  return (BY_ID.get(key) ?? BY_ALIAS.get(key))?.id;
+}
 
 // The row of a brand profile's industry id, or undefined when the id names no row.
 export function industryRowOf(industry: string | undefined): IndustryRow | undefined {

@@ -109,7 +109,11 @@ class FakeDiscord {
   };
 }
 
-function tenantDoc(posterB: unknown, env: { keyA: string; keyB: string; deliver: string }): string {
+function tenantDoc(
+  posterB: unknown,
+  env: { keyA: string; keyB: string; deliver: string },
+  posterA: unknown = { provider: 'gemini', brand_profile: { name: 'Northpine Studio', story: BRAND_A } },
+): string {
   return JSON.stringify({
     tenants: [
       {
@@ -119,10 +123,7 @@ function tenantDoc(posterB: unknown, env: { keyA: string; keyB: string; deliver:
         caller: { token_sha256: sha256(TOKEN_A) },
         gemini_key_env: env.keyA,
         discord_delivery: { token_env: env.deliver },
-        poster: {
-          provider: 'gemini',
-          brand_profile: { name: 'Northpine Studio', story: BRAND_A },
-        },
+        poster: posterA,
       },
       {
         id: 'riverbend',
@@ -179,7 +180,10 @@ interface Harness {
   close: () => Promise<void>;
 }
 
-async function startHarness(posterB: unknown = { provider: 'gemini', brand_profile: { story: BRAND_B } }): Promise<Harness> {
+async function startHarness(
+  posterB: unknown = { provider: 'gemini', brand_profile: { story: BRAND_B } },
+  posterA?: unknown,
+): Promise<Harness> {
   const oidc = new FakeOidcProvider();
   await oidc.start();
   const port = await freePort();
@@ -224,7 +228,7 @@ async function startHarness(posterB: unknown = { provider: 'gemini', brand_profi
     }),
     sessionSecret: 'test-session-secret-0123456789',
   });
-  const tenantsJson = tenantDoc(posterB, env);
+  const tenantsJson = tenantDoc(posterB, env, posterA);
   const server: Server = createPosterService({
     auth,
     invited: () => invited,
@@ -660,6 +664,103 @@ test('11: log scan over successful and failed tenant jobs holds no brief, brand,
     assert.equal(failed.status, 'failed');
     assert.ok(h.logs.some((l) => l.includes('job_failed')));
     assert.deepEqual(leakHits(h.logs, NEEDLES), []);
+  } finally {
+    await h.close();
+  }
+});
+
+// --- stored free-text industry (#266) -----------------------------------------
+
+const NORTHPINE_NAME = 'Northpine Shears Atelier';
+const posterWith = (extra: Record<string, unknown>) => ({
+  provider: 'gemini',
+  brand_profile: { name: NORTHPINE_NAME, story: BRAND_A, ...extra },
+});
+const linesOf = (logs: string[], event: string): any[] =>
+  logs.map((l) => JSON.parse(l)).filter((l) => l.event === event);
+// A line scan that proves it can fail first: a seeded value must be caught.
+function mustNotHold(logs: string[], needle: string): void {
+  assert.equal(logs.filter((l) => l.includes(needle)).length, 0, `a log line holds ${needle}`);
+}
+function assertScanCanFail(): void {
+  const seeded = [JSON.stringify({ event: 'x', note: 'SEED-NEEDLE-266' })];
+  assert.throws(() => mustNotHold(seeded, 'SEED-NEEDLE-266'));
+}
+
+test('266 A1: a bearer job for a tenant whose stored industry is software is accepted with its brand name', async () => {
+  const h = await startHarness(undefined, posterWith({ industry: 'software' }));
+  try {
+    const submitted = await postBearer(h, { body: { brief: BRIEF } });
+    assert.equal(submitted.status, 202);
+    const job = await pollBearer(h, submitted.body.job_id);
+    assert.equal(job.status, 'done', JSON.stringify(job));
+    assert.ok(h.calls.some((c) => c.body.includes(NORTHPINE_NAME)), 'the stored brand name never reached the provider prompt');
+    const mapped = linesOf(h.logs, 'tenant_industry_mapped');
+    assert.equal(mapped.length, 1);
+    assert.equal(mapped[0].industry, 'professional-services');
+  } finally {
+    await h.close();
+  }
+});
+
+test('266 A3: one submit and ten polls of a non-id industry give exactly one tenant_industry_mapped line', async () => {
+  const raw = '\t餐飲\n';
+  const h = await startHarness(undefined, posterWith({ industry: raw }));
+  try {
+    const submitted = await postBearer(h, { body: { brief: BRIEF } });
+    assert.equal(submitted.status, 202);
+    for (let i = 0; i < 10; i++) {
+      const res = await fetch(`${h.base}/v1/copy-jobs/${submitted.body.job_id}`, { headers: { authorization: `Bearer ${TOKEN_A}` } });
+      assert.equal(res.status, 200);
+    }
+    const mapped = linesOf(h.logs, 'tenant_industry_mapped');
+    assert.equal(mapped.length, 1);
+    assert.deepEqual(mapped[0], { event: 'tenant_industry_mapped', tenant: 'northpine', industry: 'food', raw_industry: JSON.stringify(raw) });
+    assert.ok(!h.logs.some((l) => l.includes('\n')), 'a log line holds a raw newline');
+  } finally {
+    await h.close();
+  }
+});
+
+test('266 A3: a long raw value is capped at 120 characters and never reaches code or frames', async () => {
+  const h = await startHarness(undefined, posterWith({ industry: 'x'.repeat(500) }));
+  try {
+    assert.equal((await postBearer(h, { body: { brief: BRIEF } })).status, 202);
+    const [line] = linesOf(h.logs, 'tenant_industry_mapped');
+    assert.equal(line.industry, 'general');
+    assert.equal(Array.from(line.raw_industry).length, 120);
+    assert.equal(line.code, undefined);
+    assert.equal(line.frames, undefined);
+  } finally {
+    await h.close();
+  }
+});
+
+test('266 A3: an exact industry id and an absent industry write no mapped line', async () => {
+  for (const extra of [{ industry: 'food' }, {}]) {
+    const h = await startHarness(undefined, posterWith(extra));
+    try {
+      assert.equal((await postBearer(h, { body: { brief: BRIEF } })).status, 202);
+      assert.deepEqual(linesOf(h.logs, 'tenant_industry_mapped'), []);
+    } finally {
+      await h.close();
+    }
+  }
+});
+
+test('266 A4: a non-id industry with a bad colour stays 403, logs one drop line naming the path, and no mapped line', async () => {
+  assertScanCanFail();
+  const h = await startHarness(undefined, posterWith({ industry: 'software', colours: ['SEED-NOT-A-COLOUR'] }));
+  try {
+    for (let i = 0; i < 3; i++) {
+      const denied = await postBearer(h, { body: { brief: BRIEF } });
+      assert.equal(denied.status, 403);
+      assert.equal(denied.body.error.code, 'tenant_forbidden');
+    }
+    const dropped = linesOf(h.logs, 'tenant_profile_dropped');
+    assert.deepEqual(dropped, [{ event: 'tenant_profile_dropped', tenant: 'northpine', paths: 'colours.0' }]);
+    assert.deepEqual(linesOf(h.logs, 'tenant_industry_mapped'), []);
+    mustNotHold(h.logs, 'SEED-NOT-A-COLOUR');
   } finally {
     await h.close();
   }

@@ -1,9 +1,10 @@
 {
   "version": 1,
-  "note": "One row per industry id (#241, intent rule 57). Code reads the row for the brand profile's industry; an unknown or absent id reads the general row. Food values are the former food constants, moved unchanged (must-keep, golden snapshot). cta_blocked lists the words a CTA of that industry never holds (the food-only verbs of guide section 2.9); the food row blocks none. subject, light, surface_words, hint_words, business_noun and size_term drive the picture and member wording (#242); food holds the legacy exact strings so its output is unchanged.",
+  "note": "One row per industry id (#241, intent rule 57). Code reads the row for the brand profile's industry; an unknown or absent id reads the general row. aliases (#266) are the other words a stored tenant industry may hold (UI labels in English and zh, legacy words); each is lowercase and trimmed, and maps to this row before the profile parse. Food values are the former food constants, moved unchanged (must-keep, golden snapshot). cta_blocked lists the words a CTA of that industry never holds (the food-only verbs of guide section 2.9); the food row blocks none. subject, light, surface_words, hint_words, business_noun and size_term drive the picture and member wording (#242); food holds the legacy exact strings so its output is unchanged.",
   "rows": [
     {
       "id": "general",
+      "aliases": ["一般"],
       "reply_shift": { "formal": 0, "enthusiastic": 0 },
       "lf_defaults": [],
       "cta_verbs": {
@@ -37,6 +38,7 @@
     },
     {
       "id": "food",
+      "aliases": ["food and beverage", "food-and-beverage", "beverage", "餐飲"],
       "reply_shift": { "formal": 1, "enthusiastic": 1 },
       "lf_defaults": [2, 7, 8],
       "cta_verbs": {
@@ -89,6 +91,7 @@
     },
     {
       "id": "lodging",
+      "aliases": ["住宿"],
       "reply_shift": { "formal": 1, "enthusiastic": 1 },
       "lf_defaults": [],
       "cta_verbs": {
@@ -127,6 +130,7 @@
     },
     {
       "id": "retail",
+      "aliases": ["零售"],
       "reply_shift": { "formal": 0, "enthusiastic": 0 },
       "lf_defaults": [],
       "cta_verbs": {
@@ -160,6 +164,7 @@
     },
     {
       "id": "construction",
+      "aliases": ["營造工程", "營建"],
       "reply_shift": { "formal": 0, "enthusiastic": -1 },
       "lf_defaults": [],
       "cta_verbs": {
@@ -196,6 +201,7 @@
     },
     {
       "id": "manufacturing",
+      "aliases": ["製造"],
       "reply_shift": { "formal": 0, "enthusiastic": -1 },
       "lf_defaults": [],
       "cta_verbs": {
@@ -232,6 +238,7 @@
     },
     {
       "id": "interior-design",
+      "aliases": ["interior design", "interior_design", "室內設計"],
       "reply_shift": { "formal": 0, "enthusiastic": -1 },
       "lf_defaults": [],
       "cta_verbs": {
@@ -268,6 +275,7 @@
     },
     {
       "id": "professional-services",
+      "aliases": ["professional services", "software", "專業服務"],
       "reply_shift": { "formal": 0, "enthusiastic": 0 },
       "lf_defaults": [],
       "cta_verbs": {

@@ -2,7 +2,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyTextProblem } from '../src/poster/check.js';
-import { brandProfileSchema, type BrandProfile } from '../src/poster/contract.js';
+import type { BrandProfile } from '../src/poster/contract.js';
+import { loadStoredProfile } from '../src/poster/storedprofile.js';
 import { brandSourceText } from '../src/poster/prompt.js';
 import { finalReplyGate, type ReplyCheckInput } from '../src/poster/guide/replycheck.js';
 import { memberWords, replyLocale } from '../src/poster/guide/replystyle.js';
@@ -118,9 +119,10 @@ export async function readProfile(path: string): Promise<BrandProfile> {
   } catch {
     throw new Error('profile file is missing or is not valid JSON');
   }
-  const checked = brandProfileSchema.safeParse(parsed);
-  if (!checked.success) throw new Error('profile file is not a valid brand profile');
-  return checked.data;
+  // The same reader as the service: a stored free-text industry maps to an id.
+  const loaded = loadStoredProfile(parsed);
+  if (!loaded.ok) throw new Error('profile file is not a valid brand profile');
+  return loaded.profile;
 }
 
 function secondsOf(x: unknown): number | undefined {
