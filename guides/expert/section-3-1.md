@@ -2,7 +2,7 @@
 section: "3.1"
 ids: []
 heading: "Marketing-expert checks (copy)"
-sha256: 1c75e79dd55f7cf6a83e6da1835a4ee7e59d4d04f12432c5e7c7ac4563a299d7
+sha256: 30adb0bd999b95c8d6a7e1ae3f0be9d427dfa42babf41f171deecc9c36856981
 generated_by: port_extract.py (verbatim copy; do not edit by hand)
 ---
 Shared (source: `COPY-BRIEF-CHECKS.md`, verbatim unless neutralised; AgentFleet already has the rows marked AF):
@@ -47,6 +47,6 @@ Conversion (CBC K1-K6): K1 objective names a booking, message, map visit or rede
 
 Social (CBC C1-C4): C1 no price, percentage off or crossed-out number; C2 CTA is save, tag or comment, fail if the only verb is a booking or purchase; C3 the scene is possible for the brand (real format), fail if the picture brief shows a portion or colour the member did not confirm; C4 measure is the count of the CTA action.
 
-Brand (CBC B1-B5): B1 proposition is an identity sentence, fail on price, discount, coupon, seat count; B2 no scarcity line; B3 CTA is a soft line or none, fail on a booking or purchase verb; B4 [judgment, per PR #600 README] ask whether a QR stays; a QR makes the purpose not pure brand; B5 measure is branded searches or profile visits.
+Brand (CBC B1-B5): B1 proposition is an identity sentence, fail on price, discount, coupon, stock or slot count; B2 no scarcity line; B3 CTA is a soft line or none, fail on a booking or purchase verb; B4 [judgment, per PR #600 README] ask whether a QR stays; a QR makes the purpose not pure brand; B5 measure is branded searches or profile visits.
 
 Freeze (CBC F1-F2, image side): F1 headline and CTA in the poster match the approved copy character for character; F2 one image note changes one variable only.
