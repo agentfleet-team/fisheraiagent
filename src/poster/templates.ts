@@ -4,13 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { FORMATS, SLUG, type PosterFormat } from './formats.js';
 import { COMPOSITION_IDS, EXPERT_GUIDE } from './expertguide.js';
+import { INDUSTRY_ROWS } from './industries.js';
 import { QUIET_MODULES } from './qr.js';
 
 // Poster templates are versioned data (#136, intent rules 36-40). One JSON
 // file per template in templates/ is shared by every tenant; both engines
 // read it and neither changes when a template is added: the picture prompt
-// takes subject, frame share, position and empty area from it, and compose
-// draws zones, backings and text limits from it. A record is validated at
+// takes frame share, position and empty area from it (subject and light are
+// industry-row data), and compose draws zones, backings and text limits from it. A record is validated at
 // load, so a malformed file fails startup (or the test that adds it), not a
 // job. Coordinates are canvas fractions [x, y, w, h], one zone set per format.
 
@@ -123,16 +124,14 @@ const variableSchema = z
 
 const pictureSchema = z
   .strictObject({
-    // The subject in role words, from the brief or the brand profile. Never a
-    // sample product name.
-    subject: z.string().min(1).max(300),
-    // Share of the frame height the subject spans.
+    // Share of the frame height the subject spans. The subject and light
+    // wording itself is industry data (guides/data/industries.json, #242), not
+    // template data.
     frame_share: z.number().gt(0).lte(1),
     // Where in the frame the subject sits.
     position: z.enum(['upper', 'lower']),
     // The part of the frame left empty for type, and how much of it.
     empty_area: z.strictObject({ position: z.enum(['upper', 'lower']), share: z.number().gt(0).lt(1) }),
-    light: z.string().min(1).max(300).optional(),
     text_in_picture: z.literal(false),
     // The default composition preset (guides/expert/section-2-20.md, IM-03);
     // the change menu offers another.
@@ -150,7 +149,6 @@ const pictureSchema = z
             frame_share: z.number().gt(0).lte(1).optional(),
             position: z.enum(['upper', 'lower']).optional(),
             empty_area: z.strictObject({ position: z.enum(['upper', 'lower']), share: z.number().gt(0).lt(1) }).optional(),
-            light: z.string().min(1).max(300).optional(),
             composition: compositionId.optional(),
           }),
       )
@@ -167,7 +165,6 @@ export function pictureFor(t: Template, formatId: string): TemplatePicture {
     ...(over.frame_share === undefined ? {} : { frame_share: over.frame_share }),
     ...(over.position === undefined ? {} : { position: over.position }),
     ...(over.empty_area === undefined ? {} : { empty_area: over.empty_area }),
-    ...(over.light === undefined ? {} : { light: over.light }),
     ...(over.composition === undefined ? {} : { composition: over.composition }),
   };
 }
@@ -178,7 +175,9 @@ const templateSchema = z
   .strictObject({
     id: z.string().regex(SLUG).max(60),
     name: localName,
-    category: z.string().regex(SLUG).max(40),
+    // Industry ids this layout belongs to; every template is in `general`,
+    // and a template may also sit in one or more named industry rows (#242).
+    category: z.array(z.string().regex(SLUG).max(40)).min(1).max(12),
     purpose: purposeSchema,
     version: z.number().int().min(1),
     status: z.enum(['draft', 'active', 'retired']),
@@ -233,18 +232,7 @@ export function backingPaint(b: Backing): Box {
   return [x, y, w, Math.min(1 - y, h + b.feather)];
 }
 
-// The corpus light recipe, applied to the light specs the prompts carry:
-// every facet the recipe names (direction, quality, a named edge or surface
-// effect) must be visibly present in the spec, or the picture prompt would
-// promise a light it does not describe.
-export function lightSpecOk(spec: string): boolean {
-  const recipe = EXPERT_GUIDE.corpus.light;
-  const s = spec.toLowerCase();
-  if (/direction/.test(recipe) && !/\b(left|right|above|below|top|bottom|front|back|side|behind|overhead|north|south|east|west)\b/.test(s)) return false;
-  if (/quality/.test(recipe) && !/\b(soft|hard|diffus\w*|warm|cool|bright|gentle|natural|golden|harsh|flat|even|directional|daylight)\w*\b/.test(s)) return false;
-  if (/edge|surface/.test(recipe) && !/\b(highlight|shadow|edge|glow|sheen|reflect\w*|rim|falloff|surface)\w*\b/.test(s)) return false;
-  return true;
-}
+export { lightSpecOk } from './expertguide.js';
 
 // Cross-field rules: the template's promises (text never on the product, text
 // inside the empty area, every variable declared) hold for every format.
@@ -252,6 +240,8 @@ function check(t: Template): void {
   const fail = (msg: string): never => {
     throw new Error(`template "${t.id}": ${msg}`);
   };
+  if (!t.category.includes('general')) fail('category must include "general"');
+  for (const id of t.category) if (!INDUSTRY_ROWS.some((r) => r.id === id)) fail(`category names unknown industry "${id}"`);
   const names = new Set<string>();
   for (const v of t.variables) {
     if (names.has(v.name)) fail(`variable "${v.name}" is declared twice`);
@@ -270,12 +260,6 @@ function check(t: Template): void {
     if (pos === emp) fail(`picture.position and picture.empty_area.position must differ in format "${formatId}"`);
   }
   if (t.picture.position === t.picture.empty_area.position) fail('picture.position and picture.empty_area.position must differ');
-  // Every light spec that can reach a prompt must satisfy the corpus light
-  // recipe (direction, quality, a named edge or surface effect).
-  if (t.picture.light !== undefined && !lightSpecOk(t.picture.light)) fail('picture.light does not satisfy the corpus light recipe');
-  for (const [formatId, over] of Object.entries(t.picture.per_format ?? {})) {
-    if (over?.light !== undefined && !lightSpecOk(over.light)) fail(`picture.per_format "${formatId}" light does not satisfy the corpus light recipe`);
-  }
   if (t.status === 'active' && Object.keys(t.formats).length === 0) fail('an active template needs at least one format');
   for (const [formatId, fz] of Object.entries(t.formats)) {
     const at = (msg: string): never => fail(`format "${formatId}": ${msg}`);

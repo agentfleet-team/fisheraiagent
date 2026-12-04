@@ -365,6 +365,17 @@ export function presetsFor(list: readonly Preset[], ids: readonly string[], over
   });
 }
 
+// The corpus light recipe applied to one light spec: direction, quality,
+// and its work on the subject's edge or surface.
+export function lightSpecOk(spec: string): boolean {
+  const recipe = EXPERT_GUIDE.corpus.light;
+  const s = spec.toLowerCase();
+  if (/direction/.test(recipe) && !/\b(left|right|above|upper|lower|front|back|side|behind|top)\b/.test(s)) return false;
+  if (/quality/.test(recipe) && !/\b(soft|hard|diffus\w*|warm|cool|bright|gentle|natural|golden|harsh|flat|even|directional|daylight)\w*\b/.test(s)) return false;
+  if (/edge|surface/.test(recipe) && !/\b(highlight|shadow|edge|glow|sheen|reflect\w*|rim|falloff|surface)\w*\b/.test(s)) return false;
+  return true;
+}
+
 export const moodsFor = (row: IndustryRow, guide: ExpertGuide = EXPERT_GUIDE): Preset[] => presetsFor(guide.moods, row.moods, row.mood_overrides, 'guides/data/industries.json');
 export const compositionsFor = (row: IndustryRow, guide: ExpertGuide = EXPERT_GUIDE): Preset[] =>
   presetsFor(guide.compositions, row.compositions, {}, 'guides/data/industries.json');

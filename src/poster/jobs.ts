@@ -818,9 +818,9 @@ function changedFields(made: Made, request: CopyJobRequest): (keyof CopyDraft)[]
 // the fields the member's own text changed.
 const ENGLISH_FIELD: Readonly<Record<keyof CopyDraft, string>> = { headline: 'headline', sub: 'sub headline', body: 'body', selling_points: 'selling points', cta: 'call to action' };
 
-function englishLiteralLines(assumptions: Assumptions, changed: readonly (keyof CopyDraft)[]): GuideLines {
+function englishLiteralLines(assumptions: Assumptions, changed: readonly (keyof CopyDraft)[], industry?: string): GuideLines {
   const part = (label: string, v: { value: string; given: boolean }, menu = false): string =>
-    `${label} = ${menu ? menuLabel(v.value, 'en') : v.value}${v.given ? ' (you set this)' : ''}`;
+    `${label} = ${menu ? menuLabel(v.value, 'en', industry) : v.value}${v.given ? ' (you set this)' : ''}`;
   const out: GuideLines = {
     assumptions: `${assumptionsHead(assumptions, 'en')}: ${[part('goal', assumptions.purpose, true), part('audience', assumptions.audience), part('platform', assumptions.platform, true)].join('; ')}`,
     notes: [],
@@ -948,7 +948,7 @@ function prepareResult(made: Made, request: CopyJobRequest): PreparedResult {
     field_order: [...FIELD_ORDER],
     prompt_version: COPY_PROMPT_VERSION,
   };
-  const guide: GuideLines = { assumptions: assumptionsLine(made.assumptions), notes: [], suggestions: [] };
+  const guide: GuideLines = { assumptions: assumptionsLine(made.assumptions, request.brand_profile?.industry), notes: [], suggestions: [] };
   if (revising && made.redraft !== true) {
     const changed = changedFields(made, request);
     const line = scopeLine(changed);
@@ -993,7 +993,7 @@ function prepareResult(made: Made, request: CopyJobRequest): PreparedResult {
   }
   if (cjk) return { result: withGuideLines(base, made, request, guide, noteFacts) };
   if (made.literal === true || made.fallback === true) {
-    return { result: withGuideLines(base, made, request, englishLiteralLines(made.assumptions, changedFields(made, request)), noteFacts) };
+    return { result: withGuideLines(base, made, request, englishLiteralLines(made.assumptions, changedFields(made, request), request.brand_profile?.industry), noteFacts) };
   }
   // The failed-translation shape: no translated guide lines, except the plain
   // unchecked line, which stays in English when the translation never lands.

@@ -23,6 +23,7 @@ import {
   type Box,
   type Template,
 } from '../src/poster/templates.js';
+import { industryRow, subjectFor } from '../src/poster/industries.js';
 import { TEST_DRAFT, TEST_LOGO } from './poster-image-helpers.js';
 
 const REAL_DIR = fileURLToPath(new URL('../templates/', import.meta.url));
@@ -172,14 +173,14 @@ test('missing tenant data keeps the zone reserved empty and lists the gap; the t
 });
 
 test('picture prompt: each template states its subject, frame share, position and empty area, in every format', () => {
-  const request = parseImageJobRequest({ copy: TEST_DRAFT, approved_hash: approvedCopyHash(TEST_DRAFT), brand_text: '', provider: 'gemini' });
+  const request = parseImageJobRequest({ copy: TEST_DRAFT, approved_hash: approvedCopyHash(TEST_DRAFT), brand_text: '', provider: 'gemini', brand_profile: { industry: 'food' } });
   assert.ok(request);
   const prompts = new Set<string>();
   for (const t of Object.values(withFixture())) {
     for (const formatId of Object.keys(t.formats)) {
       const prompt = buildImagePrompt({ request, provider: 'openai', format: FORMATS[formatId] as never, template: t, textMode: 'compose', hasPrevious: false, photoCount: 0 });
       const p = pictureFor(t, formatId);
-      assert.ok(prompt.includes(p.subject));
+      assert.ok(prompt.includes(subjectFor(industryRow('food'), t.id)));
       assert.ok(prompt.includes(`${Math.round(p.frame_share * 100)} percent of the frame height, placed in the ${p.position} part`));
       assert.ok(prompt.includes(`The ${p.empty_area.position} ${Math.round(p.empty_area.share * 100)} percent of the frame is an empty`));
       assert.ok(prompt.includes('No extra text, no watermark, no logo, no QR code'));

@@ -14,12 +14,12 @@ export const MENU_FIELDS: readonly string[] = ['purpose', 'platform', 'action', 
 
 const LABELS: Readonly<Record<string, Readonly<Record<MemberLanguage, string>>>> = {
   // 1 Purpose
-  conversion: { zh: '促銷成交（讓人來買、來店或報名）', en: 'Sell or bring people in' },
+  conversion: { zh: '促銷成交（讓人了解、聯絡或報名）', en: 'Sell or invite action' },
   social: { zh: '社群互動（讓人按讚、分享）', en: 'Get likes and shares' },
   'brand spirit': { zh: '傳達品牌精神', en: 'Show what the brand stands for' },
   // 5 CTA destination
   'message/chat': { zh: '傳訊息詢問', en: 'Send a message' },
-  'map or profile': { zh: '看地圖或店家頁面', en: 'Open the map or the shop page' },
+  'map or profile': { zh: '看地圖或品牌頁面', en: 'Open the map or the brand page' },
   'walk in': { zh: '到場', en: 'Visit in person' },
   'group booking': { zh: '團體預約', en: 'Book as a group' },
   save: { zh: '收藏貼文', en: 'Save the post' },
@@ -32,10 +32,10 @@ const LABELS: Readonly<Record<string, Readonly<Record<MemberLanguage, string>>>>
   Instagram: { zh: 'Instagram', en: 'Instagram' },
   LINE: { zh: 'LINE', en: 'LINE' },
   Threads: { zh: 'Threads', en: 'Threads' },
-  'Google Business Profile': { zh: 'Google 商家頁面（地圖上的店家資訊）', en: 'Google business page' },
-  'in-store print': { zh: '店內印刷品', en: 'Printed material in the shop' },
+  'Google Business Profile': { zh: 'Google 品牌頁面（地圖上的資料）', en: 'Google business page' },
+  'in-store print': { zh: '實體印刷品', en: 'Printed material' },
   // 8 Proof
-  'a product shown as served': { zh: '實際上桌的商品照片', en: 'A photo of the product as served' },
+  'a product shown as served': { zh: '實際商品或完工照片', en: 'A photo of the real product or finished work' },
   'a real review sentence, pasted': { zh: '貼上一句真實顧客評價', en: 'A real customer review, pasted in' },
   'real offer facts': { zh: '真實的優惠資訊（品項、價格、期限）', en: 'Real offer facts: item, price, dates' },
   none: { zh: '目前沒有可用的證明', en: 'Nothing to show yet' },

@@ -4,7 +4,10 @@
     "zh-TW": "滿版照片，底部漸層心情一句話",
     "en": "Mood one-liner over a full-bleed photo, soft lower gradient"
   },
-  "category": "food-beverage",
+  "category": [
+    "general",
+    "food"
+  ],
   "purpose": "social",
   "version": 1,
   "status": "active",
@@ -127,14 +130,12 @@
     }
   ],
   "picture": {
-    "subject": "the scene the brief and the brand profile describe, one hero subject in the upper two thirds of the frame; the lower third may carry texture and supporting detail",
     "frame_share": 0.4,
     "position": "upper",
     "empty_area": {
       "position": "lower",
       "share": 0.45
     },
-    "light": "soft warm light from the left, diffused, with a gentle glow on the subject's edge and a soft shadow falling to the right",
     "text_in_picture": false,
     "composition": "HERO_THREE_QUARTER",
     "dominant": "brand.primary",

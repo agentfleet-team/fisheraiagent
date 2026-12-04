@@ -24,8 +24,9 @@
     "light_fallback": "soft window light from the upper left, diffused, with a gentle highlight on the product surface and a soft shadow falling to the lower right.",
     "camera_appearance": "Shot on a medium-format camera with an 85mm lens at f/2.8; these words cue the look only.",
     "backdrop_context": "the backdrop is a real, lived-in setting drawn from the brief, with context around the subject",
-    "surface_cues": "Each material reads as itself with its true texture (glaze, grain, fibre, crumb, brushed metal) and soft realistic highlights, never a plastic or glass sheen.",
-    "grain_lead": "Fine natural grain, unretouched, on the product surface"
+    "surface_cues": "Each material reads as itself with its true texture",
+    "grain_lead": "Fine natural grain, unretouched, on the product surface",
+    "surface_cues_tail": "and soft realistic highlights, never a plastic or glass sheen."
   },
   "marks": {
     "no_object_marks": "No letters, numbers, stamps, embossing, engraving, labels or brand marks on any object, including every product and its packaging; every surface stays plain.",
@@ -62,7 +63,7 @@
   "references": {
     "numbering": "Number each input image and give it one role (subject, style, clothing, background).",
     "placeholders": "A placeholder left in a prompt (a word in braces or square brackets) gets drawn: replace every placeholder before the call.",
-    "photo": "It is the only source of the product's shape, colour, portion and arrangement. Draw the product exactly as this photo shows it. Add no object the photo, the brief or the brand text does not show.",
+    "photo": "It is the only source of the product's shape, colour, size and arrangement. Draw the product exactly as this photo shows it. Add no object the photo, the brief or the brand text does not show.",
     "previous": "the previous picture",
     "paired_tail": "Show only these items, in these proportions; add nothing else.",
     "preserve_openai": "Preserve geometry, proportions, colour and label legibility of the product; do not restyle it.",

@@ -4,7 +4,10 @@
     "zh-TW": "\u6eff\u7248\u7167\u7247\uff0c\u5e95\u90e8\u6587\u5b57\u5e36",
     "en": "Full-bleed photo, text band at the bottom"
   },
-  "category": "food-beverage",
+  "category": [
+    "general",
+    "food"
+  ],
   "purpose": "conversion",
   "version": 1,
   "status": "active",
@@ -604,14 +607,12 @@
     }
   ],
   "picture": {
-    "subject": "the product the brief and the brand profile describe, one hero subject, on a plain surface with at most one supporting prop that the sources name",
     "frame_share": 0.4,
     "position": "upper",
     "empty_area": {
       "position": "lower",
       "share": 0.42
     },
-    "light": "soft window light from the upper left, diffused, with a gentle highlight on the product surface and a soft shadow falling to the lower right.",
     "text_in_picture": false,
     "composition": "HERO_THREE_QUARTER",
     "dominant": "brand.primary",

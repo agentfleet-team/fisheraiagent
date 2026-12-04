@@ -13,6 +13,7 @@ import { approvedCopyHash, parseImageJobRequest, PROVIDERS, type Provider } from
 import { activeTemplates, TEMPLATES } from '../src/poster/templates.js';
 import { DEFAULT_FORMAT_ID, FORMAT_IDS, FORMATS } from '../src/poster/formats.js';
 import { ImageJobStore } from '../src/poster/imagejobs.js';
+import { industryRow, subjectFor } from '../src/poster/industries.js';
 import { createImageModel } from '../src/poster/imagemodels.js';
 import { createPosterService } from '../src/poster/service.js';
 import { fakeImageProviderFetch, type FakeImageCall } from './fakes-poster.js';
@@ -186,6 +187,7 @@ const jobBody = (over: Record<string, unknown> = {}) => ({
   brand_text: BRAND,
   provider: 'gemini',
   ...over,
+  brand_profile: { industry: 'food', ...(over.brand_profile as Record<string, unknown> | undefined) },
 });
 
 // A version record the page would hold after a done job, for the wire.
@@ -414,7 +416,7 @@ test('template: a job names its template; the result and the version record carr
     assert.equal(job.result.layout, 'hero-top-band');
     const wire = JSON.parse(h.calls[0]?.body ?? '{}');
     const prompt: string = wire.input.find((i: any) => i.type === 'text').text;
-    assert.ok(prompt.includes(TEMPLATES['hero-top-band']?.picture.subject ?? 'missing'));
+    assert.ok(prompt.includes(subjectFor(industryRow('food'), 'hero-top-band')));
     assert.match(prompt, /The upper 40 percent of the frame is an? (vast, )?empty/);
     // A job with no template uses the legacy full-bleed layout.
     const d = await pollImage(h, (await postImage(h, jobBody())).body.job_id);

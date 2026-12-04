@@ -589,8 +589,8 @@ function dedupeHints(lines: readonly string[]): string[] {
 // The hints of one version: one fixed member hint for each failed scorer row
 // (the scorer's own reason text never reaches the member), the quality checks,
 // then the code hints. Each hint reaches the member once.
-function versionHints(score: VersionScore | undefined, quality: readonly string[], code: readonly string[], language: MemberLanguage): string[] {
-  const rows = (score?.failedRows ?? []).flatMap((key) => memberHint(key, language) ?? []);
+function versionHints(score: VersionScore | undefined, quality: readonly string[], code: readonly string[], language: MemberLanguage, industry?: string): string[] {
+  const rows = (score?.failedRows ?? []).flatMap((key) => memberHint(key, language, industry) ?? []);
   const own = quality.map(capital).filter((r) => memberTextProblem(r) === undefined);
   return dedupeHints([...rows, ...own, ...code]).slice(0, 12);
 }
@@ -700,16 +700,16 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   ];
   const codeHints: string[][] = drafts.map((d, i) => [
     ...(versionClaims[i]?.hints ?? []),
-    ...procedureHints(`${draftText(d)}\n${d.note ?? ''}`, sources.position, noFindBuy, languageOf(sources.brief)),
+    ...procedureHints(`${draftText(d)}\n${d.note ?? ''}`, sources.position, noFindBuy, languageOf(sources.brief), sources.industry),
   ]);
-  const advice24 = adviceHints(sources, languageOf(sources.brief));
+  const advice24 = adviceHints(sources, languageOf(sources.brief), sources.industry);
   // A vocabulary or shape problem is a bad output, not a dishonest draft —
   // 'unreadable' names it; the problems still list any fact issue beside it.
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts, ...versionFactProblems] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: [...facts, ...versionFactProblems] };
   const versions: CopyVersion[] = drafts.map(
     ({ life_forces: _life, considered: _considered, headline_leads: _leads, learned_want: _learned, hook: _hook, formula: _formula, ...v }, i) => {
-      const hints = versionHints(sources.scores?.[i], quality[i] ?? [], [...(codeHints[i] ?? []), ...(propositionAdvice.length > 0 ? [PROPOSITION_HINT] : []), ...advice24], languageOf(sources.brief));
+      const hints = versionHints(sources.scores?.[i], quality[i] ?? [], [...(codeHints[i] ?? []), ...(propositionAdvice.length > 0 ? [PROPOSITION_HINT] : []), ...advice24], languageOf(sources.brief), sources.industry);
       return hints.length === 0 ? v : { ...v, hints };
     },
   );
@@ -842,14 +842,14 @@ const rivalFields = (d: FieldLike & { note?: string | undefined; selling_points:
 
 // The fixed hints of the positioning procedures a version earns (find-and-buy
 // line, signature items), in the member's language.
-const procedureHints = (text: string, position: BrandPosition | undefined, findBuy: boolean, language: MemberLanguage): string[] =>
+const procedureHints = (text: string, position: BrandPosition | undefined, findBuy: boolean, language: MemberLanguage, industry?: string): string[] =>
   versionProcedureKeys(text, position)
     .filter((k) => findBuy || k !== FIND_BUY_MISSING_KEY)
-    .flatMap((k) => memberHint(k, language) ?? []);
+    .flatMap((k) => memberHint(k, language, industry) ?? []);
 
 // The advice on the position block (red flags, stop condition), once per draft.
-const adviceHints = (sources: Pick<DraftSources, 'position' | 'audience'>, language: MemberLanguage): string[] =>
-  positionAdviceKeys({ position: sources.position, audience: sources.audience ?? [] }).flatMap((k) => memberHint(k, language) ?? []);
+const adviceHints = (sources: Pick<DraftSources, 'position' | 'audience'>, language: MemberLanguage, industry?: string): string[] =>
+  positionAdviceKeys({ position: sources.position, audience: sources.audience ?? [] }).flatMap((k) => memberHint(k, language, industry) ?? []);
 
 export function checkRevision(raw: string, sources: ReviseSources): CheckResult {
   const patch = parseRevision(raw);
@@ -949,7 +949,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
   const lead = patch.life_forces?.[0];
-  const hints = versionHints(sources.score, quality, [...claimed.hints, ...procedureHints(`${draftText(draft)}\n${version.note ?? ''}`, sources.position, false, languageOf(sources.brief))], languageOf(sources.brief));
+  const hints = versionHints(sources.score, quality, [...claimed.hints, ...procedureHints(`${draftText(draft)}\n${version.note ?? ''}`, sources.position, false, languageOf(sources.brief), sources.industry)], languageOf(sources.brief), sources.industry);
   const unsupported = sources.score?.unsupported === true || rivalHits.length > 0 ? [0] : [];
   const named = sources.score?.unsupported === true ? namedClaims(sources.score.claimsReason, memberText) : [];
   const pass: CheckPass = {

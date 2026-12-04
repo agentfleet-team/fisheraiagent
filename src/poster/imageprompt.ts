@@ -2,7 +2,7 @@ import type { CopyDraft, ImageJobRequest, Provider } from './contract.js';
 import { PosterError } from './errors.js';
 import { selectLeadColours } from './leadcolour.js';
 import { EXPERT_GUIDE, articleless, fillInstruction, hierarchyQuestion, moodsFor, type ExpertGuide } from './expertguide.js';
-import { industryRow } from './industries.js';
+import { industryRow, lightFor, subjectFor } from './industries.js';
 import type { PosterFormat } from './formats.js';
 import type { PhotoRole } from './imagecheck.js';
 import { PICTURE_GUIDE, type PictureGuide } from './pictureguide.js';
@@ -83,7 +83,8 @@ interface Scene {
   // What the picture is of: the paired product names, else the first sentence
   // of the brief, else a generic phrase.
   subjectName: string;
-  // The template's subject line (what the frame holds and how it is arranged).
+  // The industry row's subject line for this template (what the frame holds
+  // and how it is arranged).
   subject: string;
   frameShare: number;
   position: string;
@@ -91,6 +92,10 @@ interface Scene {
   emptyPosition: string;
   emptyShare: number;
   light: string;
+  // Industry wording inserted into the shared reference and material rules.
+  photoReference: string;
+  surfaceCues: string;
+  sizeTerm: string;
   // Brand colours as #rrggbb, main colour first; empty when the profile has none.
   palette: string[];
   // The template's dominant colour slot.
@@ -222,6 +227,7 @@ function sceneOf(input: ImagePromptInput, guide: PictureGuide): Scene {
   const hero = hier?.hero ?? subjectName;
   const secondary = hier?.secondary?.join(' and ') ?? 'the supporting items';
   const accents = hier?.accent?.join(' and ') ?? 'small accents';
+  const row = industryRow(request.brand_profile?.industry);
   // Fills for the [placeholders] the preset instructions carry — neutral
   // words and the scene's own names, never a food noun (rule 41).
   const fills: Record<string, string> = {
@@ -241,12 +247,15 @@ function sceneOf(input: ImagePromptInput, guide: PictureGuide): Scene {
     'at the product': 'at the product',
     set: 'set the photos show',
     setting: 'the setting the brief names',
-    category: 'product',
+    category: row.subject_kind,
     gathering: 'gathering',
     'ingredient/material': 'material',
   };
   const compositionPreset = pic.composition === undefined ? undefined : expert.compositions.find((c) => c.id === pic.composition);
-  const row = industryRow(request.brand_profile?.industry);
+  // The guide names the neutral attribute word; the industry row swaps it
+  // (food keeps the accepted word "portion").
+  const sizePhrase = 'shape, colour, size and arrangement';
+  const photoReference = guide.references.photo.replace(sizePhrase, `shape, colour, ${row.size_term} and arrangement`);
   const moods = moodsFor(row, expert);
   const moodPreset = moods.find((m) => m.id === (row.mood_for_purpose[template.purpose] ?? 'MATERIAL_FOCUS')) ?? moods[0];
   if (moodPreset === undefined) throw new PosterError('internal_error');
@@ -265,13 +274,16 @@ function sceneOf(input: ImagePromptInput, guide: PictureGuide): Scene {
     guide,
     aspect: format.picture.aspect,
     subjectName: subjectNameOf(refs, brief === '' ? undefined : brief),
-    subject: pic.subject,
+    subject: subjectFor(row, template.id),
     frameShare: pct(pic.frame_share),
     position: pic.position,
     textMode,
     emptyPosition: pic.empty_area.position,
     emptyShare: pct(pic.empty_area.share),
-    light: pic.light ?? guide.realism.light_fallback,
+    light: lightFor(row, template.id),
+    photoReference,
+    surfaceCues: `${guide.realism.surface_cues} (${row.surface_words.join(', ')}) ${guide.realism.surface_cues_tail}`,
+    sizeTerm: row.size_term,
     palette: request.brand_profile?.colours ?? [],
     dominant: template.picture.dominant,
     expert,
@@ -336,7 +348,7 @@ function roleLine(label: string, ref: Ref, s: Scene): string {
   if (ref.kind === 'paired') {
     return `${label} is ${ref.product}. It contains exactly: ${ref.items.join('; ')}. ${s.guide.references.paired_tail}`;
   }
-  return `${label} is product photo ${ref.index} of ${ref.total}. ${s.guide.references.photo}`;
+  return `${label} is product photo ${ref.index} of ${ref.total}. ${s.photoReference}`;
 }
 
 const labelled = (s: Scene, label: (n: number) => string): string[] => s.refs.map((ref) => roleLine(label(ref.n), ref, s));
@@ -576,7 +588,7 @@ function renderGemini(s: Scene): string {
     { stage: 'depth', text: realism.register_positive },
     { stage: 'depth', text: realism.camera_appearance },
     { stage: 'depth', text: s.depth },
-    { stage: 'depth', text: realism.surface_cues },
+    { stage: 'depth', text: s.surfaceCues },
     { stage: 'negative', text: surfaces },
     ...(s.redraw === undefined ? [] : [{ stage: 'negative', text: `Requested change: ${sentence(s.redraw)}` }]),
     ...(s.overlay === undefined ? [] : [{ stage: 'negative', text: s.overlay }]),
@@ -689,7 +701,7 @@ function renderXaiWith(s: Scene, dropped: ReadonlySet<XaiSlot>, extras: Readonly
   const paired = s.refs.some((ref) => ref.kind === 'paired');
   const priorityTail = s.priorityTail === undefined ? '' : `; priority ${s.priorityTail}`;
   const sourcesTail = s.productRefs
-    ? `they are the only source of the product, in its exact shape, colour, portion and count${paired ? ', and add nothing else' : ''}${priorityTail}`
+    ? `they are the only source of the product, in its exact shape, colour, ${s.sizeTerm} and count${paired ? ', and add nothing else' : ''}${priorityTail}`
     : `${bare(s.noProductPositive ?? '')}${priorityTail}`;
   const sourcesText = sources.length === 0 ? '' : `${upperFirst(sources.join('; '))}; ${sourcesTail}.`;
   const brief = s.brief === '(none given)' || dropped.has('brief') ? '' : `; the brief says ${clause(s.brief)}`;

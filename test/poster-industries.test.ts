@@ -17,6 +17,7 @@ import { ctaVerbProblems } from '../src/poster/check.js';
 import { fieldRuleProblems } from '../src/poster/guide/expert.js';
 import { toneFor } from '../src/poster/guide/replystyle.js';
 import { menuLabel, MENU_OPTION_LABELS } from '../src/poster/guide/menulabels.js';
+import { MEMBER_HINT_ROWS, memberHint } from '../src/poster/guide/memberhints.js';
 import { packFor } from '../src/poster/guide/checks.js';
 import { EXPERT_GUIDE, compositionsFor, moodsFor, presetsFor } from '../src/poster/expertguide.js';
 import { INDUSTRY_ROWS, industryRow, industryRowOf } from '../src/poster/industries.js';
@@ -27,10 +28,10 @@ const copyOf = (cta: string) => ({ headline: '冬季茶罐新上市', sub: '一�
 
 const FOOD_COPY = { headline: 'Harbor tart, glazed fresh', sub: 'Baked each morning', body: 'A glazed ceramic dish.', selling_points: ['Glazed ceramic dish'], cta: '來店品嚐' };
 
-function imagePrompt(industry: string, provider: 'gemini' | 'openai' | 'xai', photoCount = 0, copy: { cta: string } & Record<string, unknown> = copyOf('來店品嚐')): string {
+function imagePrompt(industry: string, provider: 'gemini' | 'openai' | 'xai', photoCount = 0, copy: { cta: string } & Record<string, unknown> = copyOf('來店品嚐'), templateId = 'full-bleed-bottom-band'): string {
   const req = parseImageJobRequest({ copy, approved_hash: approvedCopyHash(copy), brief: 'A glazed tart for the winter tin', brand_text: 'Ceramic studio', provider, brand_profile: { colours: ['#112233'], industry } });
   assert.ok(req, 'the image request parses');
-  return buildImagePrompt({ request: req, provider, format: FORMATS['ig-4x5']!, template: TEMPLATES['full-bleed-bottom-band'] as never, textMode: 'compose', hasPrevious: false, photoCount });
+  return buildImagePrompt({ request: req, provider, format: FORMATS['ig-4x5']!, template: TEMPLATES[templateId] as never, textMode: 'compose', hasPrevious: false, photoCount });
 }
 
 // The full writer input of one industry: the system message and the user message of the
@@ -116,9 +117,10 @@ test('A2: the writer input (system and user message, draft and revise) renders t
     const row = industryRow(industry);
     const m = writerMessages(industry);
     for (const [label, text] of [[`${industry} draft`, m.draft], [`${industry} revise`, m.revise]] as const) {
-      assertNoFoodDefaults(text, label, industry === 'general');
+      assertNoFoodDefaults(text, label);
       assert.ok(text.includes(`conversion ${row.cta_verbs.conversion.join(', ')}`), `${label}: the row's own conversion verbs`);
-      assert.ok(text.includes(`A call to action never holds ${row.cta_blocked.join(', ')} for this brand.`), `${label}: the blocked words`);
+      if (row.cta_blocked.length > 0) assert.ok(text.includes(`A call to action never holds ${row.cta_blocked.join(', ')} for this brand.`), `${label}: the blocked words`);
+      else assert.ok(!text.includes('A call to action never holds'), `${label}: no food-specific blocked list`);
     }
   }
   // The construction writer is told its own verbs even when the source text names none.
@@ -126,7 +128,7 @@ test('A2: the writer input (system and user message, draft and revise) renders t
     assert.match(text, /洽詢/);
     assert.match(text, /估價/);
   }
-  assert.doesNotMatch(writerMessages('general').draft, /洽詢|估價/);
+  assert.doesNotMatch(writerMessages('general').draft, /估價/);
 });
 
 test('A2: every preset a row names exists in the expert guide, and the guide no longer requires the warm mood', () => {
@@ -208,11 +210,10 @@ async function jobWithCta(industry: string, cta: string, purposeBrief = '為施�
   return result.versions.map((v) => v.cta);
 }
 
-test('A5: a general draft with a food-only CTA never ships it, and a CTA that fits ships unchanged', async () => {
+test('A5: a general draft carries no food-specific CTA block, and a CTA that fits ships unchanged', async () => {
   for (const cta of ['立即點餐', '立即入座', '來品嚐', '馬上享用']) {
     const shipped = await jobWithCta('general', cta);
-    assert.ok(shipped.length > 0);
-    for (const c of shipped) for (const verb of FOOD_ONLY_VERBS) assert.ok(!c.includes(verb), `${cta} -> ${c}`);
+    assert.deepEqual(shipped, [cta, cta, cta], 'the neutral general row has no food-only blocked list');
   }
   // Seeded control: the same job with a CTA the row admits ships it in all three versions, so the assertion above can fail.
   assert.deepEqual(await jobWithCta('construction', '立即洽詢'), ['立即洽詢', '立即洽詢', '立即洽詢']);
@@ -221,18 +222,89 @@ test('A5: a general draft with a food-only CTA never ships it, and a CTA that fi
   assert.deepEqual(await jobWithCta('food', '立即點餐'), ['立即點餐', '立即點餐', '立即點餐']);
 });
 
-test('A5: a revision that writes a food-only CTA into a general draft is refused, an unwritten CTA is not', () => {
+test('A5: a revision that writes a food-only CTA into a general draft is not blocked by food-specific row data', () => {
   const revise = (changes: Record<string, unknown>, industry: string) =>
     checkRevision(JSON.stringify({ changes }), {
       brief: '為施工估價服務做一張海報', brandText: '工程估價與現場勘查', comment: '改短一點', previous: { ...previousDraft, cta: '立即預約' }, industry,
       assumptions: assumed, questions: [], lockedFields: new Set(), replacements: {}, givenPurpose: 'conversion',
     });
-  const refused = revise({ cta: '立即點餐' }, 'general');
-  assert.equal(refused.ok === false && refused.kind, 'unreadable');
-  assert.match(refused.ok ? '' : refused.problems.join(), /holds "點餐"/);
+  const foodOnly = revise({ cta: '立即點餐' }, 'general');
+  assert.equal(foodOnly.ok === false && foodOnly.kind, 'advisory', 'not accepted as a general conversion action, but not a food-specific block');
+  assert.doesNotMatch(foodOnly.ok ? '' : foodOnly.problems.join(), /holds "點餐"/);
   assert.equal(revise({ cta: '立即預約' }, 'general').ok, true, 'control: a CTA the row admits passes');
   assert.equal(revise({ headline: '先看工地再估價' }, 'general').ok, true, 'the CTA was not written');
   assert.notEqual(revise({ cta: '立即點餐' }, 'food').ok === false && revise({ cta: '立即點餐' }, 'food').kind, 'unreadable', 'the food row blocks no CTA word');
+});
+
+
+// #242 acceptance: the picture and member-facing words are industry-row data.
+const AUDIT_FOOD_WORDS = /plain surface|supporting prop|warm light|\bglaze\b|\bcrumb\b|\bportion\b|口感|訂位|到店|店家|fast food|速食|煙燻|front of the shop|food-beverage|appetiz/i;
+
+test('242-A1: every industry row carries the picture and member wording fields; the general ones are neutral', () => {
+  for (const row of INDUSTRY_ROWS) {
+    assert.ok(row.subject_kind.length > 0 && row.subject.length > 0 && row.light.length > 0, row.id);
+    assert.ok(row.surface_words.length >= 2, row.id);
+    assert.ok(row.hint_words.zh.length > 0 && row.hint_words.en.length > 0, row.id);
+    assert.ok(row.business_noun.zh.length > 0 && row.business_noun.en.length > 0, row.id);
+  }
+  const row = industryRow('general');
+  const strings = [
+    row.subject_kind,
+    row.subject,
+    row.light,
+    ...row.surface_words,
+    row.hint_words.zh,
+    row.hint_words.en,
+    row.business_noun.zh,
+    row.business_noun.en,
+    row.action_words.zh,
+    row.action_words.en,
+  ].join('\n');
+  assert.doesNotMatch(strings, AUDIT_FOOD_WORDS, strings);
+});
+
+test('242-A2: a construction profile puts the construction subject and light into every template prompt', () => {
+  const row = industryRow('construction');
+  for (const templateId of ['full-bleed-bottom-band', 'full-bleed-mood-gradient', 'hero-top-band', 'split-panel-join-qr']) {
+    for (const provider of ['gemini', 'openai', 'xai'] as const) {
+      const prompt = imagePrompt('construction', provider, 0, copyOf('立即洽詢'), templateId);
+      assert.ok(prompt.includes(row.subject), `${templateId} ${provider}: subject`);
+      assert.ok(prompt.includes(row.light), `${templateId} ${provider}: light`);
+      assert.doesNotMatch(prompt, /plain surface|supporting prop|warm light|\bglaze\b|\bcrumb\b|\bportion\b/i, `${templateId} ${provider}`);
+    }
+  }
+});
+
+test('242-A4: general and construction member hints and menu labels use the row wording', () => {
+  for (const industry of ['general', 'construction']) {
+    for (const key of MEMBER_HINT_ROWS) {
+      for (const language of ['zh', 'en'] as const) {
+        const text = memberHint(key, language, industry) ?? '';
+        assert.doesNotMatch(text, /口感|訂位|到店|店家/, `${industry} ${key} ${language}: ${text}`);
+      }
+    }
+    assert.ok((memberHint('6.forbidden', 'zh', industry) ?? '').includes('場景或心情'), industry);
+    assert.ok((memberHint('6.forbidden', 'en', industry) ?? '').includes('the scene or the mood'), industry);
+    for (const key of Object.keys(MENU_OPTION_LABELS)) {
+      for (const language of ['zh', 'en'] as const) {
+        const text = menuLabel(key, language, industry);
+        assert.doesNotMatch(text, /口感|訂位|到店|店家/, `${industry} ${key} ${language}: ${text}`);
+      }
+    }
+  }
+  // Seeded control shape (N3): the food row still says 口感, so this scan can fail.
+  assert.match(memberHint('6.forbidden', 'zh', 'food') ?? '', /口感/);
+});
+
+test('242-A5: web member wording is neutral and the category filter can list general', () => {
+  for (const file of ['web-poster/app.js', 'web-poster/index.html', 'web-poster/setup-checklist.js']) {
+    const text = readFileSync(file, 'utf8');
+    assert.doesNotMatch(text, /Shop name|店名|你這一類的店|不是速食|煙燻|front of the shop/, file);
+  }
+  const app = readFileSync('web-poster/app.js', 'utf8');
+  assert.match(app, /flatMap\(templateCategories\)/, 'the filter options flatten every template category list');
+  assert.match(app, /templateCategories\(tpl\)\.includes\(category\)/, 'the filter matches one category inside the list');
+  for (const tpl of Object.values(TEMPLATES).filter((t) => t.status === 'active')) assert.ok(tpl.category.includes('general'), tpl.id);
 });
 
 test('A4: the food profile output is byte-identical to the golden captured from main e62326ae', () => {

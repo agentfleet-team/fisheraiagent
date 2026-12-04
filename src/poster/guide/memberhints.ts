@@ -9,9 +9,12 @@
 import { PURPOSES } from '../contract.js';
 import { PACK_FIELDS, RUBRIC_ROW_IDS } from './checks.js';
 import { scorerRowsFor } from './copychecks.js';
-import type { MemberLanguage } from './menulabels.js';
+import { industryRow, type IndustryRow } from '../industries.js';
+import { menuLabel, type MemberLanguage } from './menulabels.js';
 
 type Hint = Readonly<Record<MemberLanguage, string>>;
+type HintFactory = (row: IndustryRow) => Hint;
+type HintSource = Hint | HintFactory;
 
 // The scorer's answer on the avoid rule of the version's lead appeal (CP-22).
 export const AVOID_ROW_KEY = 'lf:avoid';
@@ -35,10 +38,51 @@ const GROUNDING: Hint = {
   zh: '有些說法在你提供的資料裡找不到依據；可以改成資料裡有的內容。',
   en: 'Some wording is not backed by what you gave us; you can stay with what your details say.',
 };
-const HEALTH: Hint = {
-  zh: '有些字句像在說健康或療效；可以改成描述口感、場景或心情。',
-  en: 'Some wording sounds like a health or medical effect; you can describe taste, the scene or the mood instead.',
+// The replacement words are industry data (#242): food keeps the accepted
+// taste wording; the neutral general row suggests a scene or a mood.
+const HEALTH: HintFactory = (row) => ({
+  zh: `有些字句像在說健康或療效；可以改成描述${row.hint_words.zh}。`,
+  en: `Some wording sounds like a health or medical effect; you can describe ${row.hint_words.en} instead.`,
+});
+
+// The first conversion action of the industry row. Food's first action is
+// 訂位, which keeps the accepted food wording byte for byte.
+const actionWord = (row: IndustryRow): string => row.action_words.zh;
+const actionEn = (row: IndustryRow): string => row.action_words.en;
+const businessNoun = (row: IndustryRow, language: MemberLanguage): string => row.business_noun[language];
+
+const PACK_NOTE: HintFactory = (row) => ({
+  zh: `備註裡的${actionWord(row)}、地圖或電話可以對照你提供的資料再確認。`,
+  en: `You can check the ${actionEn(row)}, map or phone detail in the note against what you gave us.`,
+});
+
+const K1_HINT: HintFactory = (row) => ({
+  zh: `目標是請人${actionWord(row)}、傳訊息或兌換時，可以讓這一步更明確。`,
+  en: `When the goal is a ${actionEn(row)}, a message or a redemption, you can make that step clearer.`,
+});
+
+const K2_HINT: HintFactory = (row) => {
+  const visit = menuLabel('walk in', 'zh', row.id).replace(/^直接/, '');
+  return {
+    zh: `行動按鈕可以改成你實際提供的方式，例如傳訊息或${visit}。`,
+    en: 'The call to action can match a way you actually offer, such as a message or a visit.',
+  };
 };
+
+const FITS_RIVAL: HintFactory = (row) => ({
+  zh: `你的那個詞，同類的${businessNoun(row, 'zh')}也說得出口；可以試著找一個只有你才說得出的說法。`,
+  en: `Your word could fit any ${businessNoun(row, 'en')} like yours; you can look for something only you can say.`,
+});
+
+const TABLE_STAKES: HintFactory = (row) => ({
+  zh: `這個詞多數${businessNoun(row, 'zh')}都做得到，客人不會因此選你；可以換成只有你有的特色。`,
+  en: 'Most businesses can say this word, so it will not make customers choose you; you can try something that is yours alone.',
+});
+
+const RANK_NO_PROOF: HintFactory = (row) => ({
+  zh: `你的詞或位置讀起來像「第一」或「最」，但還沒有事實支持；可以補上來源，或改寫成你是哪一類的${businessNoun(row, 'zh')}。`,
+  en: 'Your word or place reads like a first or best claim with no fact behind it; you can add the source, or say what kind of business you are instead.',
+});
 const PROOF: Hint = {
   zh: '證明資料（評價、星等、原價）需要你提供來源；沒有的話可以拿掉。',
   en: 'Proof such as a review, a star rating or a crossed-out price needs your own source; you can leave it out if you have none.',
@@ -49,7 +93,7 @@ const DATES: Hint = {
 };
 
 // Keyed by the row id the scorer answers; a pack field is `pack:<field>`.
-const HINTS: Readonly<Record<string, Hint>> = {
+const HINTS: Readonly<Record<string, HintSource>> = {
   '1.hook': { zh: '標題的開頭可以更抓人，先寫客人最在意的那件事。', en: 'The opening of the headline can grab more attention; start with what your customer cares about most.' },
   '2.lf8-expression': { zh: '標題可以更貼近客人心裡想要的感受。', en: 'The headline can speak more to what your customer wants to feel.' },
   '3.aida': { zh: '文案的先後順序可以更順：先吸引注意，再說好處，最後邀請行動。', en: 'The copy can flow better: catch attention, say the benefit, then invite action.' },
@@ -60,7 +104,7 @@ const HINTS: Readonly<Record<string, Hint>> = {
   '6.forbidden': HEALTH,
   'pack:proposition': { zh: '主要賣點可以只留一個，讓客人記得住。', en: 'You can keep one main promise so people remember it.' },
   'pack:body': HEALTH,
-  'pack:note': { zh: '備註裡的訂位、地圖或電話可以對照你提供的資料再確認。', en: 'You can check the booking, map or phone detail in the note against what you gave us.' },
+  'pack:note': PACK_NOTE,
   'pack:feeling': HEALTH,
   'pack:selling_points': GROUNDING,
   [AVOID_ROW_KEY]: {
@@ -79,22 +123,13 @@ const HINTS: Readonly<Record<string, Hint>> = {
     zh: '可以用上你提供的一兩個招牌元素（口號或客人認得的標誌物），讓客人一眼認出你。',
     en: 'You can reuse one or two of your signature items (your phrase or a mark customers know) so people recognise you at a glance.',
   },
-  [FLAG_FITS_RIVAL_KEY]: {
-    zh: '你的那個詞，同類的店也說得出口；可以試著找一個只有你才說得出的說法。',
-    en: 'Your word could fit any shop like yours; you can look for something only you can say.',
-  },
+  [FLAG_FITS_RIVAL_KEY]: FITS_RIVAL,
   [FLAG_BROAD_AUDIENCE_KEY]: {
     zh: '你的客群寫得很廣；可以先挑最常來的那一群客人來寫。',
     en: 'Your audience is very broad; you can start with the one group that comes most often.',
   },
-  [FLAG_TABLE_STAKES_KEY]: {
-    zh: '這個詞多數店家都做得到，客人不會因此選你；可以換成只有你有的特色。',
-    en: 'Most shops can say this word, so it will not make customers choose you; you can try something that is yours alone.',
-  },
-  [FLAG_RANK_NO_PROOF_KEY]: {
-    zh: '你的詞或位置讀起來像「第一」或「最」，但還沒有事實支持；可以補上來源，或改寫成你是哪一類的店。',
-    en: 'Your word or place reads like a first or best claim with no fact behind it; you can add the source, or say what kind of business you are instead.',
-  },
+  [FLAG_TABLE_STAKES_KEY]: TABLE_STAKES,
+  [FLAG_RANK_NO_PROOF_KEY]: RANK_NO_PROOF,
   [NOT_STABLE_KEY]: {
     zh: '這部分還沒穩定；可以補上客人拿你和誰比較，以及你主要的客群，海報會更準。',
     en: 'This is not settled yet; you can add who customers compare you with and who your main customers are, and your posters will land better.',
@@ -111,8 +146,8 @@ const HINTS: Readonly<Record<string, Hint>> = {
   G7: { zh: '你提到的對象或場合，可以在標題或副標裡保留下來。', en: 'The audience or occasion you named can stay in the headline or sub headline.' },
   G8: HEALTH,
   G12: { zh: '標題可以不只重複優惠，先寫一個客人會遇到的情境。', en: 'The headline can do more than repeat the offer; start from a moment your customer knows.' },
-  K1: { zh: '目標是請人訂位、傳訊息或兌換時，可以讓這一步更明確。', en: 'When the goal is a booking, a message or a redemption, you can make that step clearer.' },
-  K2: { zh: '行動按鈕可以改成你實際提供的方式，例如傳訊息或到店。', en: 'The call to action can match a way you actually offer, such as a message or a visit.' },
+  K1: K1_HINT,
+  K2: K2_HINT,
 };
 
 export const packRowKey = (field: string): string => `pack:${field}`;
@@ -138,8 +173,10 @@ for (const key of rowKeys()) {
 
 // The member hint of one failed row in the member's language; undefined for a
 // row with no hint (the scorer's own text is never a substitute).
-export function memberHint(rowKey: string, language: MemberLanguage): string | undefined {
-  return HINTS[rowKey]?.[language];
+export function memberHint(rowKey: string, language: MemberLanguage, industry?: string): string | undefined {
+  const source = HINTS[rowKey];
+  if (source === undefined) return undefined;
+  return typeof source === 'function' ? source(industryRow(industry))[language] : source[language];
 }
 
 export const MEMBER_HINT_ROWS: readonly string[] = Object.keys(HINTS);

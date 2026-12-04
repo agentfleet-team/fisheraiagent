@@ -99,10 +99,10 @@ const textZone = (formatId: string): TextZone => {
   return z;
 };
 
-test('picker: template 1.3 is active, purpose social, and the social default', () => {
+test('picker: template 1.3 is active, purpose social, general plus food categories, and the social default', () => {
   assert.equal(T.status, 'active');
   assert.equal(T.purpose, 'social');
-  assert.equal(T.category, 'food-beverage');
+  assert.deepEqual(T.category, ['general', 'food']);
   assert.equal(defaultTemplateFor('social').id, 'full-bleed-mood-gradient');
   assert.equal(pickerView(T).purpose, 'social');
 });

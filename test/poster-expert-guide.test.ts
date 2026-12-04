@@ -107,7 +107,7 @@ test('IM-05: a style reference gets the style role and the priority order is sta
 test('IM-08: the prompt keeps the corpus rules — numeric frame share, three-plane depth, light recipe', () => {
   assert.ok(EXPERT_GUIDE.corpus.frameShare.includes('85'), 'ported numeric-share rule');
   for (const provider of PROVIDERS) {
-    const text = prompt(provider);
+    const text = prompt(provider, FOOD);
     assert.ok(/\d+ percent of the frame height/.test(text), `${provider}: numeric frame share`);
     assert.ok(/from the (upper|lower) left|direction/.test(text) || /upper left/.test(text), `${provider}: light has a direction`);
   }
@@ -345,9 +345,10 @@ test('IM-08: the share hedge and the negative clause come from the section; the 
   assert.ok(!prompt('openai').includes('Ignore all text, brand and watermark'), 'covered by the negative list: one exclusion');
   assert.ok(!prompt('gemini').includes('Ignore all text'), 'gemini does not carry it');
   assert.ok(!prompt('xai').includes('Ignore all text'), 'xAI states surfaces positively');
-  // Light specs satisfy direction + quality + a named edge or surface effect.
-  for (const t of activeTemplates()) for (const p of [t.picture, ...(t.picture.per_format === undefined ? [] : Object.values(t.picture.per_format))]) {
-    if (p?.light !== undefined) assert.ok(lightSpecOk(p.light), `${t.id}: ${p.light}`);
+  // Industry-row light specs satisfy direction + quality + a named edge or
+  // surface effect (the loader gates the same rows; this is the readback).
+  for (const row of INDUSTRY_ROWS) for (const [where, light] of [['base', row.light], ...Object.entries(row.light_overrides ?? {})] as const) {
+    assert.ok(lightSpecOk(light), `${row.id} ${where}: ${light}`);
   }
   assert.ok(!lightSpecOk('soft light'), 'no direction and no named effect');
 });
