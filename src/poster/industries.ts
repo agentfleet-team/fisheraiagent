@@ -37,6 +37,8 @@ const rowSchema = z.object({
   surface_words: z.array(z.string().min(1).max(80)).min(2).max(8),
   hint_words: labelSchema,
   business_noun: labelSchema,
+  // The plural word for the comparable businesses a table-stakes hint names (店家 for food).
+  peer_noun: labelSchema,
   // The conversion step member hints name (訂位 for food, 洽詢 for construction).
   action_words: labelSchema,
   // The product-attribute word in the reference rule: today's food output

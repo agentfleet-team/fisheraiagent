@@ -210,10 +210,11 @@ async function jobWithCta(industry: string, cta: string, purposeBrief = '為施�
   return result.versions.map((v) => v.cta);
 }
 
-test('A5: a general draft carries no food-specific CTA block, and a CTA that fits ships unchanged', async () => {
+test('A5: a general draft with a food-only CTA never ships it, and a CTA that fits ships unchanged', async () => {
   for (const cta of ['立即點餐', '立即入座', '來品嚐', '馬上享用']) {
     const shipped = await jobWithCta('general', cta);
-    assert.deepEqual(shipped, [cta, cta, cta], 'the neutral general row has no food-only blocked list');
+    assert.ok(shipped.length > 0);
+    for (const c of shipped) for (const verb of FOOD_ONLY_VERBS) assert.ok(!c.includes(verb), `${cta} -> ${c}`);
   }
   // Seeded control: the same job with a CTA the row admits ships it in all three versions, so the assertion above can fail.
   assert.deepEqual(await jobWithCta('construction', '立即洽詢'), ['立即洽詢', '立即洽詢', '立即洽詢']);
@@ -222,15 +223,15 @@ test('A5: a general draft carries no food-specific CTA block, and a CTA that fit
   assert.deepEqual(await jobWithCta('food', '立即點餐'), ['立即點餐', '立即點餐', '立即點餐']);
 });
 
-test('A5: a revision that writes a food-only CTA into a general draft is not blocked by food-specific row data', () => {
+test('A5: a revision that writes a food-only CTA into a general draft is refused, an unwritten CTA is not', () => {
   const revise = (changes: Record<string, unknown>, industry: string) =>
     checkRevision(JSON.stringify({ changes }), {
       brief: '為施工估價服務做一張海報', brandText: '工程估價與現場勘查', comment: '改短一點', previous: { ...previousDraft, cta: '立即預約' }, industry,
       assumptions: assumed, questions: [], lockedFields: new Set(), replacements: {}, givenPurpose: 'conversion',
     });
-  const foodOnly = revise({ cta: '立即點餐' }, 'general');
-  assert.equal(foodOnly.ok === false && foodOnly.kind, 'advisory', 'not accepted as a general conversion action, but not a food-specific block');
-  assert.doesNotMatch(foodOnly.ok ? '' : foodOnly.problems.join(), /holds "點餐"/);
+  const refused = revise({ cta: '立即點餐' }, 'general');
+  assert.equal(refused.ok === false && refused.kind, 'unreadable');
+  assert.match(refused.ok ? '' : refused.problems.join(), /holds "點餐"/);
   assert.equal(revise({ cta: '立即預約' }, 'general').ok, true, 'control: a CTA the row admits passes');
   assert.equal(revise({ headline: '先看工地再估價' }, 'general').ok, true, 'the CTA was not written');
   assert.notEqual(revise({ cta: '立即點餐' }, 'food').ok === false && revise({ cta: '立即點餐' }, 'food').kind, 'unreadable', 'the food row blocks no CTA word');
@@ -305,6 +306,16 @@ test('242-A5: web member wording is neutral and the category filter can list gen
   assert.match(app, /flatMap\(templateCategories\)/, 'the filter options flatten every template category list');
   assert.match(app, /templateCategories\(tpl\)\.includes\(category\)/, 'the filter matches one category inside the list');
   for (const tpl of Object.values(TEMPLATES).filter((t) => t.status === 'active')) assert.ok(tpl.category.includes('general'), tpl.id);
+});
+
+// #242 R1: every food member hint and menu label equals main a7be7ace, key by key (the golden
+// fixture was dumped from the base export). The golden food output does not trigger every row.
+test('242-R1: food member hints and menu labels are byte-identical to main a7be7ace for every key', () => {
+  const golden = JSON.parse(readFileSync('test/fixtures/poster/industry/food-member-wording.json', 'utf8')) as Record<string, string>;
+  const now: Record<string, string> = {};
+  for (const key of MEMBER_HINT_ROWS) for (const language of ['zh', 'en'] as const) now[`hint ${key} ${language}`] = String(memberHint(key, language, 'food'));
+  for (const key of Object.keys(MENU_OPTION_LABELS)) for (const language of ['zh', 'en'] as const) now[`menu ${key} ${language}`] = String(menuLabel(key, language, 'food'));
+  assert.deepEqual(now, golden);
 });
 
 test('A4: the food profile output is byte-identical to the golden captured from main e62326ae', () => {

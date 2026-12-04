@@ -75,8 +75,8 @@ const FITS_RIVAL: HintFactory = (row) => ({
 });
 
 const TABLE_STAKES: HintFactory = (row) => ({
-  zh: `這個詞多數${businessNoun(row, 'zh')}都做得到，客人不會因此選你；可以換成只有你有的特色。`,
-  en: 'Most businesses can say this word, so it will not make customers choose you; you can try something that is yours alone.',
+  zh: `這個詞多數${row.peer_noun.zh}都做得到，客人不會因此選你；可以換成只有你有的特色。`,
+  en: `Most ${row.peer_noun.en} can say this word, so it will not make customers choose you; you can try something that is yours alone.`,
 });
 
 const RANK_NO_PROOF: HintFactory = (row) => ({

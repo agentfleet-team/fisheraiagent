@@ -7,11 +7,11 @@
       "reply_shift": { "formal": 0, "enthusiastic": 0 },
       "lf_defaults": [],
       "cta_verbs": {
-        "conversion": ["了解更多", "立即洽詢", "預約", "聯絡", "來店", "私訊", "加入"],
+        "conversion": ["預約", "預訂", "下單", "來店", "加入", "掃碼", "私訊", "購買", "領取", "預留", "訂購"],
         "social": ["收藏", "儲存", "標記", "留言", "評論", "分享", "追蹤", "按讚"],
         "brand": ["了解"]
       },
-      "cta_blocked": [],
+      "cta_blocked": ["點餐", "入座", "品嚐", "享用"],
       "menu_labels": {},
       "moods": ["MATERIAL_FOCUS", "SOCIAL_ENERGY", "SEASONAL"],
       "mood_overrides": {},
@@ -31,6 +31,7 @@
       "surface_words": ["matte paper", "woven fabric", "brushed metal", "natural wood"],
       "hint_words": { "zh": "場景或心情", "en": "the scene or the mood" },
       "business_noun": { "zh": "品牌或生意", "en": "business" },
+      "peer_noun": { "zh": "品牌或生意", "en": "businesses" },
       "size_term": "size",
       "action_words": { "zh": "預約", "en": "booking" }
     },
@@ -73,6 +74,7 @@
       "surface_words": ["glaze", "grain", "fibre", "crumb", "brushed metal"],
       "hint_words": { "zh": "口感、場景或心情", "en": "taste, the scene or the mood" },
       "business_noun": { "zh": "店", "en": "shop" },
+      "peer_noun": { "zh": "店家", "en": "shops" },
       "size_term": "portion",
       "subject_overrides": {
         "hero-top-band": "the hero product the brief and the brand profile describe, as a large close-up on a plain surface, with at most one supporting prop that the sources name",
@@ -119,6 +121,7 @@
       "surface_words": ["linen", "timber", "stone", "ceramic"],
       "hint_words": { "zh": "場景或心情", "en": "the scene or the mood" },
       "business_noun": { "zh": "民宿", "en": "property" },
+      "peer_noun": { "zh": "民宿", "en": "properties" },
       "size_term": "size",
       "action_words": { "zh": "訂房", "en": "booking" }
     },
@@ -151,6 +154,7 @@
       "surface_words": ["matte paper", "cardboard", "glass", "brushed metal"],
       "hint_words": { "zh": "場景或心情", "en": "the scene or the mood" },
       "business_noun": { "zh": "店", "en": "shop" },
+      "peer_noun": { "zh": "店家", "en": "shops" },
       "size_term": "size",
       "action_words": { "zh": "購買", "en": "purchase" }
     },
@@ -186,6 +190,7 @@
       "surface_words": ["concrete", "timber", "steel", "stone"],
       "hint_words": { "zh": "場景或心情", "en": "the scene or the mood" },
       "business_noun": { "zh": "公司", "en": "company" },
+      "peer_noun": { "zh": "公司", "en": "companies" },
       "size_term": "size",
       "action_words": { "zh": "洽詢", "en": "enquiry" }
     },
@@ -221,6 +226,7 @@
       "surface_words": ["steel", "aluminium", "timber", "machined material"],
       "hint_words": { "zh": "場景或心情", "en": "the scene or the mood" },
       "business_noun": { "zh": "公司", "en": "company" },
+      "peer_noun": { "zh": "公司", "en": "companies" },
       "size_term": "size",
       "action_words": { "zh": "洽詢", "en": "enquiry" }
     },
@@ -256,6 +262,7 @@
       "surface_words": ["timber", "stone", "linen", "brushed metal"],
       "hint_words": { "zh": "場景或心情", "en": "the scene or the mood" },
       "business_noun": { "zh": "工作室", "en": "studio" },
+      "peer_noun": { "zh": "工作室", "en": "studios" },
       "size_term": "size",
       "action_words": { "zh": "洽詢", "en": "enquiry" }
     },
@@ -288,6 +295,7 @@
       "surface_words": ["matte paper", "woven fabric", "brushed metal", "natural wood"],
       "hint_words": { "zh": "場景或心情", "en": "the scene or the mood" },
       "business_noun": { "zh": "公司", "en": "company" },
+      "peer_noun": { "zh": "公司", "en": "companies" },
       "size_term": "size",
       "action_words": { "zh": "預約諮詢", "en": "consultation" }
     }
