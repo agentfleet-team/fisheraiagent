@@ -9,7 +9,9 @@ export type PosterLogEvent =
   | 'startup_failed'
   | 'node_start'
   | 'node_end'
-  | 'node_fail';
+  | 'node_fail'
+  | 'tenant_industry_mapped'
+  | 'tenant_profile_dropped';
 
 export type PosterNode = 'validate' | 'draft' | 'revise' | 'check' | 'judge' | 'score' | 'localize' | 'reply' | 'picture' | 'compose';
 
@@ -43,13 +45,27 @@ export interface PosterLogFields {
   prompt_tokens?: number;
   output_tokens?: number;
   thought_tokens?: number;
+  // Tenant profile lines (#266). The tenant id and the mapped industry id are
+  // closed formats. raw_industry is the stored value already JSON-escaped; it
+  // is capped at 120 characters here and never enters code or frames. paths
+  // holds field names only, never values.
+  tenant?: string;
+  industry?: string;
+  raw_industry?: string;
+  paths?: string;
 }
+
+export const MAX_RAW_INDUSTRY_CHARS = 120;
 
 export type PosterLogSink = (line: string) => void;
 
 export const consoleSink: PosterLogSink = (line) => {
   process.stdout.write(`${line}\n`);
 };
+
+const TENANT_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
 const ID_PATTERN = /^[0-9a-f-]{36}$/;
 
@@ -70,6 +86,12 @@ export function logLine(sink: PosterLogSink, event: PosterLogEvent, fields: Post
   if (fields.score_reasons !== undefined && Number.isInteger(fields.score_reasons) && fields.score_reasons >= 0) safe.score_reasons = fields.score_reasons;
   if (fields.ms !== undefined && Number.isInteger(fields.ms) && fields.ms >= 0) safe.ms = fields.ms;
   if (fields.limit_ms !== undefined && Number.isInteger(fields.limit_ms) && fields.limit_ms >= 0) safe.limit_ms = fields.limit_ms;
+  if (fields.tenant !== undefined && TENANT_PATTERN.test(fields.tenant)) safe.tenant = fields.tenant;
+  if (fields.industry !== undefined && /^[a-z][a-z-]{0,39}$/.test(fields.industry)) safe.industry = fields.industry;
+  if (fields.raw_industry !== undefined && !CONTROL_CHARS.test(fields.raw_industry)) {
+    safe.raw_industry = Array.from(fields.raw_industry).slice(0, MAX_RAW_INDUSTRY_CHARS).join('');
+  }
+  if (fields.paths !== undefined && /^[A-Za-z0-9_.,()?-]{1,400}$/.test(fields.paths)) safe.paths = fields.paths;
   const wholeNumber = (n: number | undefined): n is number => n !== undefined && Number.isInteger(n) && n >= 0;
   if (wholeNumber(fields.prompt_tokens)) safe.prompt_tokens = fields.prompt_tokens;
   if (wholeNumber(fields.output_tokens)) safe.output_tokens = fields.output_tokens;

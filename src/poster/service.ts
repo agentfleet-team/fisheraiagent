@@ -8,7 +8,6 @@ import {
   KEY_HEADERS,
   BRAND_LOCALES,
   INDUSTRY_IDS,
-  brandProfileSchema,
   parseBearerCopyRequest,
   parseCopyJobRequest,
   parseImageJobRequest,
@@ -39,7 +38,8 @@ import { ImageJobStore } from './imagejobs.js';
 import { createVisionModel, type VisionModel } from './visionmodels.js';
 import type { ImageModel } from './imagemodels.js';
 import { CopyJobStore } from './jobs.js';
-import { consoleSink, logLine, type PosterLogSink } from './log.js';
+import { consoleSink, logLine, type PosterLogFields, type PosterLogSink } from './log.js';
+import { escapedRaw, loadStoredProfile } from './storedprofile.js';
 import type { CopyModel } from './models.js';
 
 export interface PosterServiceOptions {
@@ -102,11 +102,31 @@ export function createPosterService(options: PosterServiceOptions): Server {
   };
   const anyKeyHeader = (req: IncomingMessage): boolean =>
     PROVIDERS.some((p) => req.headers[KEY_HEADERS[p]] !== undefined);
+  // The tenants document is parsed on every request, so a tenant profile line
+  // is written once per process for each tenant and stored value.
+  const loggedOnce = new Set<string>();
+  const logOnce = (key: string, event: 'tenant_industry_mapped' | 'tenant_profile_dropped', fields: PosterLogFields): void => {
+    if (loggedOnce.has(key)) return;
+    loggedOnce.add(key);
+    logLine(sink, event, fields);
+  };
   const tenantPoster = (tenant: Tenant): BrandProfile | undefined => {
     const block = tenant.poster;
     if (block === undefined || 'invalid' in block) return undefined;
-    const parsed = brandProfileSchema.safeParse(block.brand_profile);
-    return parsed.success ? parsed.data : undefined;
+    const loaded = loadStoredProfile(block.brand_profile);
+    if (!loaded.ok) {
+      const paths = loaded.paths.join(',');
+      logOnce(`drop:${tenant.id}:${paths}`, 'tenant_profile_dropped', { tenant: tenant.id, paths });
+      return undefined;
+    }
+    if (loaded.industry?.changed === true) {
+      logOnce(`map:${tenant.id}:${JSON.stringify(loaded.industry.raw)}`, 'tenant_industry_mapped', {
+        tenant: tenant.id,
+        industry: loaded.industry.id,
+        raw_industry: escapedRaw(loaded.industry.raw),
+      });
+    }
+    return loaded.profile;
   };
 
   const send = (res: ServerResponse, status: number, body: unknown): void => {

@@ -608,6 +608,8 @@ components:
               required_fields: { type: array, items: { type: string } }
               optional_fields: { type: array, items: { type: string } }
               thumb: { type: object }
+        industries: { type: array, items: { type: string }, description: 'The industry ids a brand profile may name (guides/data/industries.json rows), in file order.' }
+        locales: { type: array, items: { type: string }, description: 'The locale ids a brand profile may name.' }
         formats:
           type: array
           description: The poster formats from formats/poster.json — canvas size, label and the default template id (`layout`, kept for older clients). The page picks one per image job.
@@ -639,6 +641,11 @@ components:
             max_logo_bytes: { type: integer }
             max_photo_bytes: { type: integer }
             max_photos: { type: integer }
+            max_products: { type: integer }
+            max_product_contents: { type: integer }
+            max_audience_segments: { type: integer }
+            max_audience_chars: { type: integer }
+            max_colours: { type: integer }
         commit: { type: string }
     ErrorBody:
       type: object
