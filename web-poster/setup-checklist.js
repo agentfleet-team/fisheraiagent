@@ -150,7 +150,7 @@
         },
         how: {
           en: [
-            'Pick one word or short phrase you want customers to link to you, for example "smoky". One only: a brand that claims many things is remembered for none.',
+            'Pick one word or short phrase you want customers to link to you, for example "reliable". One only: a brand that claims many things is remembered for none.',
             'Add what customers call your kind of business, in their words.',
             'Add where you stand among the alternatives you name, only if you can say it and have a fact for it.',
             'Add a fact that backs your word, such as an award or a number, only if you have one. Without it, posters name your kind of business and never claim to be first or best.',
@@ -159,10 +159,10 @@
             'Add your address, opening hours and how to order, and any phrase or mark customers already know you by. Posters reuse one or two of them.',
           ],
           zh: [
-            '選一個詞或一句短語，是你希望客人一想到你就想到的，例如「煙燻」。只選一個：什麼都想主打的品牌，最後什麼都沒被記住。',
-            '寫下客人怎麼稱呼你這一類的店，用客人的說法。',
+            '選一個詞或一句短語，是你希望客人一想到你就想到的，例如「可靠」。只選一個：什麼都想主打的品牌，最後什麼都沒被記住。',
+            '寫下客人怎麼稱呼你這一類的品牌或生意，用客人的說法。',
             '如果你說得出自己在所列同類之中的位置，而且有事實可以支持，再寫下來。',
-            '如果有，再加一個能支持這個詞的事實，例如獎項或數字。沒有的話，海報只會寫出你是哪一類的店，不會說自己是第一或最好。',
+            '如果有，再加一個能支持這個詞的事實，例如獎項或數字。沒有的話，海報只會寫出你是哪一類的品牌或生意，不會說自己是第一或最好。',
             '寫下你不想主打的說法，用逗號分隔，海報就會避開它們。',
             '寫下客人拿你和什麼比較，再寫三到五個客人會提到的替代選擇，只寫你真的聽客人說過的；海報不會點名它們。',
             '如果客人要找到你、買到你，寫下地址、營業時間和訂購方式，以及客人已經認得你的口號或記號；海報會用上一兩個。',
@@ -188,7 +188,7 @@
     gates: [
       {
         id: 'wanted',
-        question: { en: 'Do customers already want this word from a business like yours?', zh: '客人會想從你這一類的店得到這個詞嗎？' },
+        question: { en: 'Do customers already want this word from a business like yours?', zh: '客人會想從你這一類的品牌或生意得到這個詞嗎？' },
         suggestion: {
           en: 'A word nobody is looking for will not bring people in. Ask a few customers what they come for, then pick the word they say.',
           zh: '沒人在找的詞，帶不來客人。先問幾位客人為什麼來，再選他們說的那個詞。',
@@ -198,8 +198,8 @@
         id: 'delivered',
         question: { en: 'Can you deliver this word every time a customer comes?', zh: '客人每次來，你都做得到這個詞嗎？' },
         suggestion: {
-          en: 'Promise only what you can keep every day. Pick a word you can deliver today, or fix the shop first and keep this word for later.',
-          zh: '只承諾你天天做得到的事。先選一個你現在就做得到的詞，或先把店裡調整好，這個詞留到之後。',
+          en: 'Promise only what you can keep every day. Pick a word you can deliver today, or fix the business first and keep this word for later.',
+          zh: '只承諾你天天做得到的事。先選一個你現在就做得到的詞，或先把生意調整好，這個詞留到之後。',
         },
       },
     ],
@@ -209,8 +209,8 @@
       {
         id: 'style-photos',
         text: {
-          en: 'Photos that show your place and your past posters: the inside, the front of the shop, posters you liked. Add them as photos with no product chosen, and describe each one.',
-          zh: '能呈現你的場所與過去海報的照片：店內、店面、你滿意的舊海報。加入時不選產品，並為每張寫說明。',
+          en: 'Photos that show your place and your past posters: the inside, the entrance or workspace, posters you liked. Add them as photos with no product chosen, and describe each one.',
+          zh: '能呈現你的場所與過去海報的照片：工作場所內部、入口或工作區、你滿意的舊海報。加入時不選產品，並為每張寫說明。',
         },
       },
       {

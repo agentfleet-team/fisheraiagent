@@ -443,9 +443,9 @@ export function assumptionsHead(a: AssumptionsLike, language: MemberLanguage): s
 // A menu value (the purpose, a platform option) shows its member label, never
 // the internal code; the audience and a member's own platform words stay as
 // written.
-export function assumptionsLine(a: AssumptionsLike): string {
+export function assumptionsLine(a: AssumptionsLike, industry?: string): string {
   const part = (label: string | undefined, v: { value: string; given: boolean }, menu = false): string =>
-    `${label}＝${menu ? menuLabel(v.value, 'zh') : v.value}${v.given ? givenMark : ''}`;
+    `${label}＝${menu ? menuLabel(v.value, 'zh', industry) : v.value}${v.given ? givenMark : ''}`;
   return `${assumptionsHead(a, 'zh')}：${[part(GOAL_LABEL, a.purpose, true), part(AUDIENCE_LABEL, a.audience), part(PLATFORM_LABEL, a.platform, true)].join('；')}`;
 }
 

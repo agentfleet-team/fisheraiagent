@@ -49,8 +49,8 @@
       positionCategory: 'What customers call your kind of business',
       positionLadder: 'Where you stand among the alternatives you name (leave empty if not yet)',
       positionProof: 'Facts that back your word, one line each',
-      positionRejected: 'Three or four things your business is not, or ideas you will not claim, separated by commas (for example: not cheap, not fast food)',
-      positionCompared: 'What customers compare you with (a kind of shop, not a name)',
+      positionRejected: 'Three or four things your business is not, or ideas you will not claim, separated by commas (for example: not cheap, not corporate)',
+      positionCompared: 'What customers compare you with (a kind of business, not a name)',
       positionAlternatives: 'Three to five alternatives customers name, separated by commas',
       availabilityTitle: 'How people find and buy from you',
       availabilityHint: 'Optional. Posters can carry one line so people can find you and buy.',
@@ -63,7 +63,7 @@
       coloursTitle: 'Brand colours',
       coloursHint: 'Up to three: one main colour plus tints and one accent.',
       colourAdd: 'Add a colour',
-      brandNameLabel: 'Shop name (printed on the poster)',
+      brandNameLabel: 'Brand name (printed on the poster)',
       industryLabel: 'Industry',
       localeLabel: 'Locale',
       industryValues: {
@@ -120,7 +120,7 @@
       knowAvailability: 'How people find and buy',
       knowDistinctive: 'What people know you by',
       knowColours: 'Colours',
-      knowBrandName: 'Shop name',
+      knowBrandName: 'Brand name',
       knowJoinLink: 'Join link',
       knowLogo: 'Logo',
       knowPhotos: 'Photos',
@@ -132,7 +132,7 @@
       knowHistory: 'Version history',
       knowChangeStart: 'first save',
       knowChangeNone: 'no count change',
-      knowField: { story: 'story', industry: 'industry', locale: 'locale', products: 'products', audience: 'segments', position: 'one-word details', colours: 'colours', logo: 'logo', photos: 'photos', name: 'shop name', join_link: 'join link' },
+      knowField: { story: 'story', industry: 'industry', locale: 'locale', products: 'products', audience: 'segments', position: 'one-word details', colours: 'colours', logo: 'logo', photos: 'photos', name: 'brand name', join_link: 'join link' },
       exportProfile: 'Export profile',
       importProfile: 'Import profile',
       importDone: 'Profile imported.',
@@ -155,7 +155,7 @@
       youSaid: 'you said',
       assumed: 'assumed',
       purposeValues: { conversion: 'to bring buyers', social: 'a social post', brand: 'the brand spirit' },
-      optionValues: { 'in-store print': 'printed material in the shop', 'Google Business Profile': 'a Google business page' },
+      optionValues: { 'in-store print': 'printed material', 'Google Business Profile': 'a Google business page' },
       questionsIntro: 'A few questions — answer by number or free text in the comment box:',
       revise: 'Revise',
       revising: 'Revising the draft…',
@@ -171,7 +171,7 @@
       posterTitle: 'Poster',
       posterGaps: 'Good to know (the poster is still made): ',
       noteNoLogo: 'no logo added yet',
-      noteNoName: 'no shop name added yet',
+      noteNoName: 'no brand name added yet',
       noteNoJoin: 'no join link added yet',
       noteNoPhotos: 'no product photos added yet',
       noteNoProduct: 'only style photos were added, so the product itself was not shown to the picture maker',
@@ -183,7 +183,7 @@
       zonePoints: 'Selling points',
       zoneBody: 'Body text',
       zoneCta: 'Call to action',
-      zoneShopName: 'Shop name',
+      zoneShopName: 'Brand name',
       zoneOther: 'Text',
       posterNotKept: 'This poster version could not be kept in this browser. It will be gone after you reload.',
       posterCheck: 'May not match: ',
@@ -290,11 +290,11 @@
       positionTitle: '你的那個詞',
       positionHint: '選填，每一欄都可以留空。除非下方有事實支持，海報不會說你是第一或最好。',
       positionWord: '你想讓客人記住的一個詞或一句短語',
-      positionCategory: '客人怎麼稱呼你這一類的店',
+      positionCategory: '客人怎麼稱呼你這一類的品牌或生意',
       positionLadder: '你在你所列的同類之中的位置（還沒有就留空）',
       positionProof: '支持這個詞的事實，每行一項',
-      positionRejected: '你的店「不是」什麼，或你不想主打的說法，寫三、四項，用逗號分隔（例如：不是便宜、不是速食）',
-      positionCompared: '客人拿你和什麼比較（寫一類店，不用寫店名）',
+      positionRejected: '你的品牌或生意「不是」什麼，或你不想主打的說法，寫三、四項，用逗號分隔（例如：不是便宜、不是大企業）',
+      positionCompared: '客人拿你和什麼比較（寫一類品牌或生意，不用寫名稱）',
       positionAlternatives: '客人會提到的三到五個替代選擇，用逗號分隔',
       availabilityTitle: '客人怎麼找到你、怎麼買',
       availabilityHint: '選填。海報可以放一句，讓客人找得到你、買得到。',
@@ -307,7 +307,7 @@
       coloursTitle: '品牌色',
       coloursHint: '至多三色：一個主色加淺色與一個強調色。',
       colourAdd: '新增顏色',
-      brandNameLabel: '店名（會印在海報上）',
+      brandNameLabel: '品牌名稱（會印在海報上）',
       industryLabel: '產業別',
       localeLabel: '地區語言',
       industryValues: {
@@ -355,7 +355,7 @@
       knowProducts: '產品',
       knowAudience: '客群',
       knowPosition: '你的那個詞',
-      knowPositionCategory: '你這一類的店',
+      knowPositionCategory: '你這一類的品牌或生意',
       knowPositionLadder: '你所在的位置',
       knowPositionProof: '支持這個詞的事實',
       knowPositionRejected: '你不想主打的說法',
@@ -364,7 +364,7 @@
       knowAvailability: '怎麼找到你、怎麼買',
       knowDistinctive: '客人認得你的東西',
       knowColours: '品牌色',
-      knowBrandName: '店名',
+      knowBrandName: '品牌名稱',
       knowJoinLink: '加入連結',
       knowLogo: '標誌',
       knowPhotos: '照片',
@@ -376,7 +376,7 @@
       knowHistory: '版本紀錄',
       knowChangeStart: '第一次儲存',
       knowChangeNone: '數量沒有變化',
-      knowField: { story: '故事', industry: '產業', locale: '語言', products: '產品', audience: '客群', position: '那個詞的內容', colours: '顏色', logo: '標誌', photos: '照片', name: '店名', join_link: '加入連結' },
+      knowField: { story: '故事', industry: '產業', locale: '語言', products: '產品', audience: '客群', position: '那個詞的內容', colours: '顏色', logo: '標誌', photos: '照片', name: '品牌名稱', join_link: '加入連結' },
       exportProfile: '匯出品牌檔',
       importProfile: '匯入品牌檔',
       importDone: '品牌檔已匯入。',
@@ -399,7 +399,7 @@
       youSaid: '你提供的',
       assumed: '推測',
       purposeValues: { conversion: '導購', social: '社群貼文', brand: '品牌精神' },
-      optionValues: { 'in-store print': '店內印刷品', 'Google Business Profile': 'Google 商家頁面' },
+      optionValues: { 'in-store print': '實體印刷品', 'Google Business Profile': 'Google 品牌頁面' },
       questionsIntro: '幾個問題——可在修改意見中用編號或自由文字回答：',
       revise: '修改',
       revising: '正在修改草稿……',
@@ -415,7 +415,7 @@
       posterTitle: '海報',
       posterGaps: '提醒（海報仍會產生）：',
       noteNoLogo: '尚未加入標誌',
-      noteNoName: '尚未填店名',
+      noteNoName: '尚未填品牌名稱',
       noteNoJoin: '尚未填入加入連結',
       noteNoPhotos: '尚未加入產品照片',
       noteNoProduct: '只加入了風格參考照片，圖片中的產品並未依照實物呈現',
@@ -427,7 +427,7 @@
       zonePoints: '賣點',
       zoneBody: '內文',
       zoneCta: '行動呼籲',
-      zoneShopName: '店名',
+      zoneShopName: '品牌名稱',
       zoneOther: '文字',
       posterNotKept: '這個海報版本無法保存在此瀏覽器，重新整理後會消失。',
       posterCheck: '可能與產品不符：',
@@ -1748,6 +1748,7 @@
   let selectedTemplate = '';
   const templateName = (tpl) => tpl.name?.[lang === 'zh' ? 'zh-TW' : 'en'] || tpl.id;
   const purposeName = (id) => STRINGS[lang]['purpose_' + id] ?? id;
+  const templateCategories = (tpl) => (Array.isArray(tpl.category) ? tpl.category : [tpl.category].filter(Boolean));
   const defaultFor = (purpose) => {
     const list = (config.templates ?? []).filter((x) => x.purpose === purpose);
     return list.find((x) => x.default_for_purpose) ?? list[0];
@@ -1784,7 +1785,7 @@
     const category = categorySelect.value;
     templateGrid.replaceChildren();
     for (const tpl of config.templates ?? []) {
-      if ((purpose && tpl.purpose !== purpose) || (category && tpl.category !== category)) continue;
+      if ((purpose && tpl.purpose !== purpose) || (category && !templateCategories(tpl).includes(category))) continue;
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'template-card';
@@ -1839,7 +1840,7 @@
       }
     };
     fill(purposeSelect, [...new Set(list.map((x) => x.purpose))], purposeName);
-    fill(categorySelect, [...new Set(list.map((x) => x.category))], (c) => c);
+    fill(categorySelect, [...new Set(list.flatMap(templateCategories))], (c) => c);
     eTemplate.replaceChildren();
     for (const tpl of list) {
       const o = document.createElement('option');

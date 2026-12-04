@@ -125,7 +125,7 @@ test('prompt: the draft and revise prompts hold the one shared block with all th
   }
   for (const [purpose, frame] of Object.entries(FRAME_OF)) {
     assert.ok(COPY_GUIDE_BLOCK.includes(frame), frame);
-    for (const verb of NINE.ctaVerbs[purpose as keyof typeof FRAME_OF].slice(0, 3)) assert.ok(buildDraftPrompt({ brief: 'x', brand_text: '', purpose: 'conversion' }).includes(verb), verb);
+    for (const verb of NINE.ctaVerbs[purpose as keyof typeof FRAME_OF].slice(0, 3)) assert.ok(buildDraftPrompt({ brief: 'x', brand_text: '', purpose: 'conversion', brand_profile: { industry: 'food' } }).includes(verb), verb);
   }
   assert.ok(COPY_GUIDE_BLOCK.includes('Life Force 8'));
 });

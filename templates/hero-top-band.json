@@ -4,7 +4,10 @@
     "zh-TW": "\u4e3b\u89d2\u7279\u5beb\uff0c\u4e0a\u65b9\u6a19\u984c\u5e36",
     "en": "Hero close-up, title band on top"
   },
-  "category": "food-beverage",
+  "category": [
+    "general",
+    "food"
+  ],
   "purpose": "conversion",
   "version": 1,
   "status": "active",
@@ -505,14 +508,12 @@
     }
   ],
   "picture": {
-    "subject": "the hero product the brief and the brand profile describe, as a large close-up on a plain surface, with at most one supporting prop that the sources name",
     "frame_share": 0.5,
     "position": "lower",
     "empty_area": {
       "position": "upper",
       "share": 0.4
     },
-    "light": "soft window light from the upper left, diffused, with a gentle highlight on the product surface and a soft shadow falling to the lower right.",
     "text_in_picture": false,
     "composition": "CLOSE_UP",
     "dominant": "brand.primary",

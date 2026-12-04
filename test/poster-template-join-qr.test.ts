@@ -221,10 +221,10 @@ function worstBackground(png: Buffer, box: Box): number {
 }
 const contrastAgainstText = (bgLum: number): number => (luminance(TEXT_HEX) + 0.05) / (bgLum + 0.05);
 
-test('picker: template 1.4 is active, purpose conversion, food-beverage, and not the default', () => {
+test('picker: template 1.4 is active, purpose conversion, general plus food categories, and not the default', () => {
   assert.equal(T.status, 'active');
   assert.equal(T.purpose, 'conversion');
-  assert.equal(T.category, 'food-beverage');
+  assert.deepEqual(T.category, ['general', 'food']);
   assert.equal(T.default_for_purpose, false);
   assert.equal(defaultTemplateFor('conversion').id, 'full-bleed-bottom-band');
   assert.deepEqual(pickerView(T).formats, ['ig-4x5', 'square-1x1', 'story-9x16']);

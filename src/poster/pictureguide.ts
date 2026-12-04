@@ -82,6 +82,7 @@ const guideSchema = z
         camera_appearance: prose,
         backdrop_context: prose,
         surface_cues: prose,
+        surface_cues_tail: prose,
         grain_lead: prose,
       }),
     marks: z

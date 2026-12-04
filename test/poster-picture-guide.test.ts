@@ -14,6 +14,7 @@ import { buildJudgePrompt, textTarget } from '../src/poster/imagecheck.js';
 import { ImageJobStore } from '../src/poster/imagejobs.js';
 import { buildImagePrompt, type ImagePromptInput } from '../src/poster/imageprompt.js';
 import { createImageModel, createImageVariantsModel, type PictureRequest } from '../src/poster/imagemodels.js';
+import { industryRow, subjectFor } from '../src/poster/industries.js';
 import { parsePictureGuide, PICTURE_GUIDE } from '../src/poster/pictureguide.js';
 import { activeTemplates, LEGACY_TEMPLATE_ID, parseTemplate, TEMPLATES } from '../src/poster/templates.js';
 import { createVisionModel } from '../src/poster/visionmodels.js';
@@ -22,6 +23,7 @@ import { pairedRole, refLabel, TEST_DRAFT, TEST_PICTURE, TEST_PICTURE_B64 } from
 
 const FMT = FORMATS[DEFAULT_FORMAT_ID];
 const TPL = TEMPLATES[LEGACY_TEMPLATE_ID];
+const TPL_SUBJECT = subjectFor(industryRow('food'), LEGACY_TEMPLATE_ID);
 const MODELS: Record<Provider, string> = { gemini: 'gemini-test', openai: 'openai-test', xai: 'xai-test' };
 const KEYS: Record<Provider, string> = { gemini: 'SEED-G', openai: 'SEED-O', xai: 'SEED-X' };
 const BRIEF = 'A ceramic cup on a table. Warm kitchen, steam rising.';
@@ -462,7 +464,7 @@ test('the same scene reaches each provider in its own form', () => {
   assert.ok(xai.includes('<IMAGE_0> is product photo 1 of 2') && xai.includes('<IMAGE_1> is product photo 2 of 2'));
   assert.ok(!/^(Scene|Constraints|Composition):/m.test(xai));
   for (const text of [openai, gemini, xai]) {
-    assert.ok(text.includes(TPL.picture.subject));
+    assert.ok(text.includes(TPL_SUBJECT));
     assert.ok(text.includes('4:5 frame'));
   }
 });
@@ -716,7 +718,7 @@ test('a revision keeps the list of what stays and never repeats the whole scene 
     const edit = prompt(provider, { hasPrevious: true, photoCount: 1, comment: 'make the light warmer' });
     for (const item of PICTURE_GUIDE.edit.keep) assert.ok(edit.includes(item), `${provider} keep ${item}`);
     assert.ok(edit.length < fresh.length, `${provider}: the edit prompt is shorter than the generation prompt`);
-    assert.ok(!edit.includes(TPL.picture.subject), provider);
+    assert.ok(!edit.includes(TPL_SUBJECT), provider);
     assert.ok(edit.includes(`${refLabel(provider, 1)} is the previous picture`));
   }
   assert.ok(prompt('xai', { hasPrevious: true, comment: 'x' }).startsWith('Change only this: x'));
@@ -727,7 +729,7 @@ test('a change asked for while the picture is drawn again is a request, not an e
     const text = prompt(provider, { comment: 'put it on a wooden table' });
     assert.ok(text.includes('Requested change: put it on a wooden table') || text.includes('requested change put it on a wooden table'), provider);
     assert.ok(!text.includes('previous picture'), provider);
-    assert.ok(text.includes(TPL.picture.subject), provider);
+    assert.ok(text.includes(TPL_SUBJECT), provider);
   }
 });
 

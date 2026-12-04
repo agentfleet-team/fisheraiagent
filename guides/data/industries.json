@@ -1,13 +1,13 @@
 {
   "version": 1,
-  "note": "One row per industry id (#241, intent rule 57). Code reads the row for the brand profile's industry; an unknown or absent id reads the general row. Food values are the former food constants, moved unchanged (must-keep, golden snapshot). cta_blocked lists the words a CTA of that industry never holds (the food-only verbs of guide section 2.9); the food row blocks none.",
+  "note": "One row per industry id (#241, intent rule 57). Code reads the row for the brand profile's industry; an unknown or absent id reads the general row. Food values are the former food constants, moved unchanged (must-keep, golden snapshot). cta_blocked lists the words a CTA of that industry never holds (the food-only verbs of guide section 2.9); the food row blocks none. subject, light, surface_words, hint_words, business_noun and size_term drive the picture and member wording (#242); food holds the legacy exact strings so its output is unchanged.",
   "rows": [
     {
       "id": "general",
       "reply_shift": { "formal": 0, "enthusiastic": 0 },
       "lf_defaults": [],
       "cta_verbs": {
-        "conversion": ["訂位", "預約", "預訂", "下單", "來店", "加入", "掃碼", "私訊", "購買", "領取", "預留", "訂購"],
+        "conversion": ["預約", "預訂", "下單", "來店", "加入", "掃碼", "私訊", "購買", "領取", "預留", "訂購"],
         "social": ["收藏", "儲存", "標記", "留言", "評論", "分享", "追蹤", "按讚"],
         "brand": ["了解"]
       },
@@ -24,7 +24,16 @@
         "recruitment": "SOCIAL_ENERGY"
       },
       "compositions": ["HERO_THREE_QUARTER", "CLOSE_UP", "FULL_SET"],
-      "check_pack": null
+      "check_pack": null,
+      "subject_kind": "product",
+      "subject": "the subject the brief and the brand profile describe, shown clearly in a setting that fits the brand",
+      "light": "soft daylight from the left, diffused, with a gentle highlight on the subject and a soft shadow to the right",
+      "surface_words": ["matte paper", "woven fabric", "brushed metal", "natural wood"],
+      "hint_words": { "zh": "場景或心情", "en": "the scene or the mood" },
+      "business_noun": { "zh": "品牌或生意", "en": "business" },
+      "peer_noun": { "zh": "品牌或生意", "en": "businesses" },
+      "size_term": "size",
+      "action_words": { "zh": "預約", "en": "booking" }
     },
     {
       "id": "food",
@@ -37,8 +46,13 @@
       },
       "cta_blocked": [],
       "menu_labels": {
+        "conversion": { "zh": "促銷成交（讓人來買、來店或報名）", "en": "Sell or bring people in" },
+        "map or profile": { "zh": "看地圖或店家頁面", "en": "Open the map or the shop page" },
         "walk in": { "zh": "直接到店", "en": "Come to the shop" },
-        "group booking": { "zh": "揪團訂位", "en": "Book as a group" }
+        "group booking": { "zh": "揪團訂位", "en": "Book as a group" },
+        "Google Business Profile": { "zh": "Google 商家頁面（地圖上的店家資訊）", "en": "Google business page" },
+        "in-store print": { "zh": "店內印刷品", "en": "Printed material in the shop" },
+        "a product shown as served": { "zh": "實際上桌的商品照片", "en": "A photo of the product as served" }
       },
       "moods": ["PROMOTIONAL_WARMTH", "GATHERING", "MATERIAL_FOCUS", "SOCIAL_ENERGY", "SEASONAL"],
       "mood_overrides": {
@@ -53,7 +67,25 @@
         "recruitment": "SOCIAL_ENERGY"
       },
       "compositions": ["HERO_THREE_QUARTER", "TOP_DOWN", "CLOSE_UP", "ACTION", "FULL_SET"],
-      "check_pack": "food-and-beverage"
+      "check_pack": "food-and-beverage",
+      "subject_kind": "product",
+      "subject": "the product the brief and the brand profile describe, one hero subject, on a plain surface with at most one supporting prop that the sources name",
+      "light": "soft window light from the upper left, diffused, with a gentle highlight on the product surface and a soft shadow falling to the lower right.",
+      "surface_words": ["glaze", "grain", "fibre", "crumb", "brushed metal"],
+      "hint_words": { "zh": "口感、場景或心情", "en": "taste, the scene or the mood" },
+      "business_noun": { "zh": "店", "en": "shop" },
+      "peer_noun": { "zh": "店家", "en": "shops" },
+      "size_term": "portion",
+      "subject_overrides": {
+        "hero-top-band": "the hero product the brief and the brand profile describe, as a large close-up on a plain surface, with at most one supporting prop that the sources name",
+        "full-bleed-mood-gradient": "the scene the brief and the brand profile describe, one hero subject in the upper two thirds of the frame; the lower third may carry texture and supporting detail",
+        "split-panel-join-qr": "the hero subject the brief and the brand profile describe, filling the upper half of the frame on a calm, simple background"
+      },
+      "light_overrides": {
+        "full-bleed-mood-gradient": "soft warm light from the left, diffused, with a gentle glow on the subject's edge and a soft shadow falling to the right",
+        "split-panel-join-qr": "soft warm light from the left, diffused, with a gentle glow on the subject's edge and a soft shadow falling to the right"
+      },
+      "action_words": { "zh": "訂位", "en": "booking" }
     },
     {
       "id": "lodging",
@@ -82,7 +114,16 @@
         "recruitment": "SOCIAL_ENERGY"
       },
       "compositions": ["HERO_THREE_QUARTER", "CLOSE_UP", "ACTION", "FULL_SET"],
-      "check_pack": null
+      "check_pack": null,
+      "subject_kind": "space",
+      "subject": "the space or stay experience the brief and the brand profile describe, shown clearly in its real setting",
+      "light": "soft natural daylight from the left, diffused, with a gentle highlight across the room and a soft shadow to the right",
+      "surface_words": ["linen", "timber", "stone", "ceramic"],
+      "hint_words": { "zh": "場景或心情", "en": "the scene or the mood" },
+      "business_noun": { "zh": "民宿", "en": "property" },
+      "peer_noun": { "zh": "民宿", "en": "properties" },
+      "size_term": "size",
+      "action_words": { "zh": "訂房", "en": "booking" }
     },
     {
       "id": "retail",
@@ -106,7 +147,16 @@
         "recruitment": "SOCIAL_ENERGY"
       },
       "compositions": ["HERO_THREE_QUARTER", "CLOSE_UP", "FULL_SET"],
-      "check_pack": null
+      "check_pack": null,
+      "subject_kind": "product",
+      "subject": "the product the brief and the brand profile describe, shown clearly in a setting that fits the brand",
+      "light": "soft daylight from the left, diffused, with a gentle highlight on the product and a soft shadow to the right",
+      "surface_words": ["matte paper", "cardboard", "glass", "brushed metal"],
+      "hint_words": { "zh": "場景或心情", "en": "the scene or the mood" },
+      "business_noun": { "zh": "店", "en": "shop" },
+      "peer_noun": { "zh": "店家", "en": "shops" },
+      "size_term": "size",
+      "action_words": { "zh": "購買", "en": "purchase" }
     },
     {
       "id": "construction",
@@ -133,7 +183,16 @@
         "recruitment": "SOCIAL_ENERGY"
       },
       "compositions": ["HERO_THREE_QUARTER", "CLOSE_UP", "FULL_SET"],
-      "check_pack": null
+      "check_pack": null,
+      "subject_kind": "project site",
+      "subject": "the project site or finished work the brief and the brand profile describe, shown clearly in its real setting",
+      "light": "clear daylight from the left, even and natural, with crisp edges on the materials and a soft shadow to the right",
+      "surface_words": ["concrete", "timber", "steel", "stone"],
+      "hint_words": { "zh": "場景或心情", "en": "the scene or the mood" },
+      "business_noun": { "zh": "公司", "en": "company" },
+      "peer_noun": { "zh": "公司", "en": "companies" },
+      "size_term": "size",
+      "action_words": { "zh": "洽詢", "en": "enquiry" }
     },
     {
       "id": "manufacturing",
@@ -160,7 +219,16 @@
         "recruitment": "SOCIAL_ENERGY"
       },
       "compositions": ["HERO_THREE_QUARTER", "CLOSE_UP", "FULL_SET"],
-      "check_pack": null
+      "check_pack": null,
+      "subject_kind": "product",
+      "subject": "the product or production work the brief and the brand profile describe, shown clearly in its real setting",
+      "light": "clear daylight from the left, even and natural, with crisp edges on the materials and a soft shadow to the right",
+      "surface_words": ["steel", "aluminium", "timber", "machined material"],
+      "hint_words": { "zh": "場景或心情", "en": "the scene or the mood" },
+      "business_noun": { "zh": "公司", "en": "company" },
+      "peer_noun": { "zh": "公司", "en": "companies" },
+      "size_term": "size",
+      "action_words": { "zh": "洽詢", "en": "enquiry" }
     },
     {
       "id": "interior-design",
@@ -187,7 +255,16 @@
         "recruitment": "SOCIAL_ENERGY"
       },
       "compositions": ["HERO_THREE_QUARTER", "CLOSE_UP", "FULL_SET"],
-      "check_pack": null
+      "check_pack": null,
+      "subject_kind": "space",
+      "subject": "the finished space or design detail the brief and the brand profile describe, shown clearly in its real setting",
+      "light": "soft natural daylight from the left, diffused, with clear highlights on the materials and a soft shadow to the right",
+      "surface_words": ["timber", "stone", "linen", "brushed metal"],
+      "hint_words": { "zh": "場景或心情", "en": "the scene or the mood" },
+      "business_noun": { "zh": "工作室", "en": "studio" },
+      "peer_noun": { "zh": "工作室", "en": "studios" },
+      "size_term": "size",
+      "action_words": { "zh": "洽詢", "en": "enquiry" }
     },
     {
       "id": "professional-services",
@@ -211,7 +288,16 @@
         "recruitment": "SOCIAL_ENERGY"
       },
       "compositions": ["HERO_THREE_QUARTER", "CLOSE_UP", "FULL_SET"],
-      "check_pack": null
+      "check_pack": null,
+      "subject_kind": "service",
+      "subject": "the service outcome or working scene the brief and the brand profile describe, shown clearly in a setting that fits the brand",
+      "light": "soft daylight from the left, even and natural, with a gentle highlight on the subject and a soft shadow to the right",
+      "surface_words": ["matte paper", "woven fabric", "brushed metal", "natural wood"],
+      "hint_words": { "zh": "場景或心情", "en": "the scene or the mood" },
+      "business_noun": { "zh": "公司", "en": "company" },
+      "peer_noun": { "zh": "公司", "en": "companies" },
+      "size_term": "size",
+      "action_words": { "zh": "預約諮詢", "en": "consultation" }
     }
   ]
 }

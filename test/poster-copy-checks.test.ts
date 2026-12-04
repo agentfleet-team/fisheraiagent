@@ -203,7 +203,7 @@ test('menus: a menu question carries the guide choices even when the model wrote
     { field: 'offer' as const, text: 'o' },
   ];
   const out = withMenuOptions(asked, 'conversion', 'en');
-  assert.deepEqual(out[0]?.options, ['Sell or bring people in', 'Get likes and shares', 'Show what the brand stands for']);
+  assert.deepEqual(out[0]?.options, ['Sell or invite action', 'Get likes and shares', 'Show what the brand stands for']);
   assert.deepEqual(out[1]?.options, ['x', 'y', 'z']);
   assert.ok(out[2]?.options?.includes('Instagram'));
   assert.equal(out[3]?.options, undefined);
@@ -797,7 +797,7 @@ test('job: the purpose question carries the menu options; an audience question n
 });
 
 test('checkDraft: the claims verdict becomes the unsupported kind with the withheld indexes', () => {
-  const sources = { brief: CJK_BRIEF, brandText: '', givenPurpose: 'conversion' as const };
+  const sources = { brief: CJK_BRIEF, brandText: '', givenPurpose: 'conversion' as const, industry: 'food' };
   const draft = cjkDraft();
   const scored = checkDraft(draft, { ...sources, scores: [0, 1, 2].map((i) => ({ failed: [], unsupported: i === 2, claimsReason: 'a deadline the sources do not hold' })) });
   assert.equal(scored.ok, false);

@@ -15,6 +15,7 @@ import {
 import { DEFAULT_FORMAT_ID, FORMATS } from '../src/poster/formats.js';
 import { activeTemplates, LEGACY_TEMPLATE_ID, TEMPLATES } from '../src/poster/templates.js';
 import { buildImagePrompt, PICTURE_PROMPT_VERSION } from '../src/poster/imageprompt.js';
+import { industryRow, subjectFor } from '../src/poster/industries.js';
 import { createImageModel } from '../src/poster/imagemodels.js';
 import { createPosterService } from '../src/poster/service.js';
 import { fakeImageProviderFetch, type FakeImageCall } from './fakes-poster.js';
@@ -451,6 +452,7 @@ const jobBody = (over: Record<string, unknown> = {}) => ({
   brand_text: BRAND,
   provider: 'gemini',
   ...over,
+  brand_profile: { industry: 'food', ...(over.brand_profile as Record<string, unknown> | undefined) },
 });
 
 test('image job: only the approved copy can render — a wrong hash is unapproved_copy', async () => {
@@ -656,7 +658,7 @@ test('picture prompts: subject, frame share, position and empty area come from t
   for (const provider of PROVIDERS) for (const template of activeTemplates()) {
     const prompt = buildImagePrompt({ request, provider, format: FMT, template, textMode: 'compose', hasPrevious: false, photoCount: 0 });
     const pic = template.picture;
-    assert.ok(prompt.includes(pic.subject), `${provider} ${template.id}`);
+    assert.ok(prompt.includes(subjectFor(industryRow('food'), template.id)), `${provider} ${template.id}`);
     assert.ok(prompt.includes(`fills about ${Math.round(pic.frame_share * 100)} percent of the frame height, placed in the ${pic.position} part`), prompt);
     assert.ok(prompt.includes(`${pic.empty_area.position} ${Math.round(pic.empty_area.share * 100)} percent of the frame is a`), prompt);
   }

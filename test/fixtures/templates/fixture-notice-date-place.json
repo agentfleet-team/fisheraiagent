@@ -4,7 +4,9 @@
     "zh-TW": "測試通知",
     "en": "Fixture notice"
   },
-  "category": "company-notice",
+  "category": [
+    "general"
+  ],
   "purpose": "notice",
   "version": 1,
   "status": "active",
@@ -166,7 +168,6 @@
     }
   ],
   "picture": {
-    "subject": "a calm generic scene with soft colour and no people",
     "frame_share": 0.4,
     "position": "upper",
     "empty_area": {

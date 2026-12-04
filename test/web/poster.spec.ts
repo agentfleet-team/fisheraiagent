@@ -292,7 +292,7 @@ test('a revision that only answers numbered choices regenerates three versions w
   // label (the internal 'conversion'), platform 2 is Instagram — not Facebook.
   const reviseBody = (await revisePost).postDataJSON();
   assert.equal(reviseBody.note_facts != null, true, 'the revise request echoes the draft note_facts');
-  assert.match((await page.textContent('#assumptions')) ?? '', /^EN 我先這樣假設.*目標＝促銷成交（讓人來買、來店或報名）（你提供）.*平台＝Instagram（你提供）/);
+  assert.match((await page.textContent('#assumptions')) ?? '', /^EN 我先這樣假設.*目標＝促銷成交（讓人了解、聯絡或報名）（你提供）.*平台＝Instagram（你提供）/);
   assert.equal(await page.isHidden('#scope-line'), true, 'a regenerating answer round is a fresh draft, not a field-scoped change');
   assert.equal(await page.locator('#questions > li').count(), 1, 'only the still-assumed audience question stays');
   await context.close();
@@ -857,8 +857,9 @@ test('a poster version can be recomposed, picture-revised and adopted', async ()
   );
   assert.equal(await page.locator('#template-grid .template-card[aria-checked="true"]').getAttribute('data-template'), 'full-bleed-bottom-band');
   assert.equal(await page.locator('#template-grid .template-card svg rect').count() > 4, true);
-  await page.selectOption('#category-select', 'food-beverage');
-  assert.equal(await page.locator('#template-grid .template-card').count(), active.filter((t) => t.category === 'food-beverage').length);
+  assert.ok((await page.locator('#category-select option').allTextContents()).includes('general'));
+  await page.selectOption('#category-select', 'general');
+  assert.equal(await page.locator('#template-grid .template-card').count(), active.filter((t) => t.category.includes('general')).length);
   await page.selectOption('#purpose-select', '');
   await page.locator('#template-grid .template-card[data-template="hero-top-band"]').click();
   assert.equal(await page.locator('#template-grid .template-card[aria-checked="true"]').getAttribute('data-template'), 'hero-top-band');
@@ -1515,10 +1516,10 @@ test('setup guide: the welcome can be dismissed and a Chinese page shows Chinese
 });
 
 // Template 1.4 (agentfleet-team/fisheraiagent#223): the member's join link and
-// shop name are brand-profile fields saved and versioned like the rest, they
+// brand name are brand-profile fields saved and versioned like the rest, they
 // ride the image job's brand profile, and a code-text-only template offers no
 // model-text mode in the picker.
-test('a member sets the join link and shop name in Settings; the QR poster job carries them and offers no model-text mode', async () => {
+test('a member sets the join link and brand name in Settings; the QR poster job carries them and offers no model-text mode', async () => {
   oidc.email = 'alice@example.com';
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
@@ -1533,7 +1534,7 @@ test('a member sets the join link and shop name in Settings; the QR poster job c
   await page.fill('#join-link', 'https://line.me/R/ti/p/@example-shop');
   await page.click('#save-settings');
   // The saved profile lists both in the "what we know" rows.
-  await waitText(page, '#know-counts', /Shop name: 招牌小館/);
+  await waitText(page, '#know-counts', /Brand name: 招牌小館/);
   assert.match((await page.textContent('#know-counts')) ?? '', /Join link: https:\/\/line\.me\/R\/ti\/p\/@example-shop/);
   await page.click('#close-drawer');
   await page.selectOption('#provider-select', 'openai');

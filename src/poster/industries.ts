@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { EXPERT_GUIDE } from './expertguide.js';
+import { EXPERT_GUIDE, lightSpecOk } from './expertguide.js';
 
 const labelSchema = z.object({ zh: z.string().min(1), en: z.string().min(1) }).strict();
 const verbsSchema = z.object({
@@ -18,6 +18,9 @@ const verbsSchema = z.object({
   brand: z.array(z.string().min(1)).min(1),
 }).strict();
 
+const templateKey = z.string().regex(/^[a-z0-9][a-z0-9-]*$/).max(60);
+const promptLine = z.string().min(1).max(300);
+
 const rowSchema = z.object({
   id: z.string().regex(/^[a-z][a-z-]*$/),
   reply_shift: z.object({ formal: z.number().int().min(-2).max(2), enthusiastic: z.number().int().min(-2).max(2) }).strict(),
@@ -25,6 +28,24 @@ const rowSchema = z.object({
   cta_verbs: verbsSchema,
   cta_blocked: z.array(z.string().min(1)),
   menu_labels: z.record(z.string().min(1), labelSchema),
+  // The picture and member wording variables (#242, intent rule 57). The base
+  // subject and light are the row's template sentence; a legacy row may hold
+  // per-template overrides so an accepted output stays byte-identical.
+  subject_kind: z.enum(['product', 'space', 'project site', 'team', 'service']),
+  subject: promptLine,
+  light: promptLine,
+  surface_words: z.array(z.string().min(1).max(80)).min(2).max(8),
+  hint_words: labelSchema,
+  business_noun: labelSchema,
+  // The plural word for the comparable businesses a table-stakes hint names (店家 for food).
+  peer_noun: labelSchema,
+  // The conversion step member hints name (訂位 for food, 洽詢 for construction).
+  action_words: labelSchema,
+  // The product-attribute word in the reference rule: today's food output
+  // keeps "portion"; industry-neutral rows use "size".
+  size_term: z.string().min(1).max(40),
+  subject_overrides: z.record(templateKey, promptLine).optional(),
+  light_overrides: z.record(templateKey, promptLine).optional(),
   moods: z.array(z.string().min(1)).min(1),
   mood_overrides: z.record(z.string().min(1), z.string().min(1)),
   mood_for_purpose: z.record(z.string().min(1), z.string().min(1)),
@@ -43,6 +64,10 @@ function loadRows(): readonly IndustryRow[] {
   if (new Set(ids).size !== ids.length) throw new Error('guides/data/industries.json: an industry id is listed twice');
   if (!ids.includes('general')) throw new Error('guides/data/industries.json: the neutral general row is missing');
   for (const r of file.rows) {
+    if (!lightSpecOk(r.light)) throw new Error(`guides/data/industries.json: ${r.id} light does not satisfy the corpus light recipe`);
+    for (const [templateId, light] of Object.entries(r.light_overrides ?? {})) {
+      if (!lightSpecOk(light)) throw new Error(`guides/data/industries.json: ${r.id} light for ${templateId} does not satisfy the corpus light recipe`);
+    }
     for (const id of Object.keys(r.mood_overrides)) {
       if (!r.moods.includes(id)) throw new Error(`guides/data/industries.json: ${r.id} overrides mood ${id}, which the row does not list`);
     }
@@ -76,4 +101,15 @@ export function industryRow(industry: string | undefined): IndustryRow {
   const row = industryRowOf(industry) ?? BY_ID.get('general');
   if (row === undefined) throw new Error('guides/data/industries.json: the general row is missing');
   return row;
+}
+
+// The picture wording one template uses. Most industries use one base row;
+// food carries per-template overrides only so its accepted output remains
+// byte-identical while the wording is data rather than template literals.
+export function subjectFor(row: IndustryRow, templateId: string): string {
+  return row.subject_overrides?.[templateId] ?? row.subject;
+}
+
+export function lightFor(row: IndustryRow, templateId: string): string {
+  return row.light_overrides?.[templateId] ?? row.light;
 }

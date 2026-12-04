@@ -1,8 +1,7 @@
 import type { ImageJobRequest, ImageSuggestion } from './contract.js';
 import { EXPERT_GUIDE, articleless, compositionsFor, fillInstruction, moodsFor } from './expertguide.js';
-import { industryRow } from './industries.js';
+import { industryRow, lightFor } from './industries.js';
 import type { PhotoRole } from './imagecheck.js';
-import { PICTURE_GUIDE } from './pictureguide.js';
 import { pictureFor, type Template } from './templates.js';
 
 // The post-delivery change menu (IM-17): exactly three numbered changes,
@@ -14,7 +13,7 @@ import { pictureFor, type Template } from './templates.js';
 // The scene words a suggestion's preset instruction fills with — the hero
 // and the supporting items the member's hierarchy names, generic wording
 // otherwise. Kept small: the menu is code-side, not member prose.
-function menuFills(request: ImageJobRequest, roles: readonly PhotoRole[]): Record<string, string> {
+function menuFills(request: ImageJobRequest, roles: readonly PhotoRole[], row: ReturnType<typeof industryRow>): Record<string, string> {
   const product = roles.find((r) => r.product !== undefined)?.product ?? 'the product';
   const hier = (request.brand_profile?.products ?? []).map((p) => p.hierarchy).find((h) => h !== undefined);
   const hero = hier?.hero ?? product;
@@ -36,7 +35,7 @@ function menuFills(request: ImageJobRequest, roles: readonly PhotoRole[]): Recor
     'at the product': 'at the product',
     set: 'set the photos show',
     setting: 'the setting the brief names',
-    category: 'product',
+    category: row.subject_kind,
     gathering: 'gathering',
     'ingredient/material': 'material',
   };
@@ -61,8 +60,8 @@ function lightVariant(light: string): string {
 
 export function imageSuggestions(template: Template, formatId: string, request: ImageJobRequest, roles: readonly PhotoRole[]): ImageSuggestion[] {
   const pic = pictureFor(template, formatId);
-  const fills = menuFills(request, roles);
   const row = industryRow(request.brand_profile?.industry);
+  const fills = menuFills(request, roles, row);
   const compositions = compositionsFor(row);
   const moods = moodsFor(row);
   const moodId = row.mood_for_purpose[template.purpose] ?? 'MATERIAL_FOCUS';
@@ -78,7 +77,7 @@ export function imageSuggestions(template: Template, formatId: string, request: 
     'composition preset': () => builders['composition'](),
     angle: () => builders['composition'](),
     crop: () => builders['composition'](),
-    light: () => ({ id: 'light', comment: `Change the light: ${lightVariant(pic.light ?? PICTURE_GUIDE.realism.light_fallback)}` }),
+    light: () => ({ id: 'light', comment: `Change the light: ${lightVariant(lightFor(row, template.id))}` }),
     mood: () => {
       const preset = nextPreset(moods, moodId);
       return preset === undefined ? undefined : { id: 'mood', comment: `Try another mood: ${fillInstruction(preset.instruction, fills)}` };
