@@ -45,10 +45,14 @@ interface Run {
   versions: { headline: string; sub: string; body: string; cta: string; selling_points: string[] }[];
   reply: string | undefined;
   writerCalls: number;
+  judgeCalls: number;
+  scoreCalls: number;
 }
 
 const run = async (raw: typeof mill, outputs: unknown[], profile: BrandProfile | undefined, brief = raw.brief, parts: ReplyParts = PARTS): Promise<Run> => {
   const calls: FakeCall[] = [];
+  const judgeCalls: FakeCall[] = [];
+  const scoreCalls: FakeCall[] = [];
   const store = new CopyJobStore({
     logSink: () => undefined,
     modelFactory: (provider, apiKey) =>
@@ -57,7 +61,7 @@ const run = async (raw: typeof mill, outputs: unknown[], profile: BrandProfile |
         apiKey,
         model: MODEL,
         fetchImpl: fakeProviderFetch(
-          { provider: 'gemini', apiKey: KEY, texts: outputs.map((o) => JSON.stringify({ ...(o as object), reply: joinReplyParts(parts, 'en') })), calls },
+          { provider: 'gemini', apiKey: KEY, texts: outputs.map((o) => JSON.stringify({ ...(o as object), reply: joinReplyParts(parts, 'en') })), calls, judgeCalls, scoreCalls },
           MODEL,
         ),
       }),
@@ -74,7 +78,7 @@ const run = async (raw: typeof mill, outputs: unknown[], profile: BrandProfile |
     return v;
   };
   const view = await settled();
-  return { status: view?.status, versions: view?.result?.versions ?? [], reply: view?.result?.reply, writerCalls: calls.length };
+  return { status: view?.status, versions: view?.result?.versions ?? [], reply: view?.result?.reply, writerCalls: calls.length, judgeCalls: judgeCalls.length, scoreCalls: scoreCalls.length };
 };
 
 const delivered = (r: Run): string => JSON.stringify(r.versions);
@@ -85,6 +89,9 @@ test('275-A1: a construction job whose writer holds hotpot in the headline on ev
   const r = await run(mill, [dirty], PROFILE('construction'));
   assert.equal(r.status, 'done');
   assert.equal(r.writerCalls, 2);
+  // A flagged draft costs no judge or score call (F11): both drafts here are flagged.
+  assert.equal(r.judgeCalls, 0);
+  assert.equal(r.scoreCalls, 0);
   assert.equal(r.versions.length, 1);
   assert.equal(foodHit(delivered(r)), undefined);
   assert.equal(/hotpot/i.test(delivered(r)), false);
@@ -95,6 +102,9 @@ test('275-A2: hotpot on the first call and clean on the repair ships 3 clean ver
   const r = await run(mill, [dirty, mill.model_output], PROFILE('construction'));
   assert.equal(r.status, 'done');
   assert.equal(r.writerCalls, 2);
+  // Only the clean repair is judged and scored: one call each, not two.
+  assert.equal(r.judgeCalls, 1);
+  assert.equal(r.scoreCalls, 1);
   assert.equal(r.versions.length, 3);
   assert.equal(foodHit(delivered(r)), undefined);
 });

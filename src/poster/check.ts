@@ -606,6 +606,19 @@ function versionHints(score: VersionScore | undefined, quality: readonly string[
 
 const languageOf = (brief: string): MemberLanguage => (isCjkBrief(brief) ? 'zh' : 'en');
 
+// Rule 57: a blocked industry term in any model-written field of a draft is a bad output
+// (the one repair, then the fixed fallback). The job reads this before the judge and the
+// scorer, so a flagged draft costs no extra judge or score call.
+export function draftVocabularyProblems(parsed: ModelDraft, industry: string | undefined, memberSource: string): string[] {
+  return parsed.versions.flatMap((v, i) =>
+    industryVocabularyProblems(
+      [...industryCopyFields({ ...v, selling_points: v.selling_points.map(sellingPointText) }), ['note', v.note], ['angle', v.angle], ['feeling', v.feeling]],
+      industry,
+      memberSource,
+    ).map((x) => `version ${i + 1}: ${x}`),
+  );
+}
+
 export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   const parsed = parseDraft(raw);
   if (parsed === undefined) {
@@ -647,6 +660,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     const bad = copyTextProblem(value, own);
     if (bad) problems.push(`the ${name} assumption ${bad}`);
   }
+  problems.push(...draftVocabularyProblems(parsed, sources.industry, own));
   const drafts = parsed.versions.map((v) => ({ ...v, selling_points: v.selling_points.map(sellingPointText) }));
   const quality: string[][] = drafts.map(() => []);
   const facts: string[] = [];
@@ -663,12 +677,6 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
       versionFacts[i]?.push('the note is not a booking path, map link, URL or phone number the sources hold');
     }
     for (const x of ctaBlockedProblems(d, sources.industry)) problems.push(`version ${i + 1}: ${x}`);
-    // Rule 57: a blocked industry term in any model-written field is a bad output (repair, then the fixed fallback).
-    for (const x of industryVocabularyProblems(
-      [...industryCopyFields(d), ['note', d.note], ['angle', v.angle], ['feeling', v.feeling]],
-      sources.industry,
-      own,
-    )) problems.push(`version ${i + 1}: ${x}`);
     const q = quality[i];
     if (on('fields')) q?.push(...fieldRuleProblems(d, purpose, sources.brief, sources.industry));
     if (on('ctaVerb')) q?.push(...ctaVerbProblems(d, purpose, sources.brief, sources.industry));
