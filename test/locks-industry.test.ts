@@ -148,25 +148,16 @@ const runCopyJob = async (spec: JobSpec) => {
   return { view, writerCalls: calls.length, versions: view?.result?.versions ?? [] };
 };
 
-// A refused copy seed ships the one brief-built fallback version, which no image template
-// reads: this path asserts the copy, the reply, the hints and the writer calls, and does not
-// build an image request.
-const runRefusedJob = async (spec: JobSpec): Promise<Surfaces> => {
-  const { view, writerCalls, versions } = await runCopyJob(spec);
-  assert.equal(versions.length, 1);
-  for (const ver of versions) {
-    assert.ok(ver.headline.length > 0);
-    assert.ok(ver.cta.length > 0);
-  }
-  return { copyText: JSON.stringify(versions), reply: view?.result?.reply, writerCalls, hints: JSON.stringify(view?.result?.hints ?? []), prompt: '' };
-};
+// A refused copy seed withholds only its own version (rule 57, #282): the job ships the two
+// clean versions, and the image request built from the first one is scanned like any other.
+const runRefusedJob = (spec: JobSpec): Promise<Surfaces> => runIndustryJob(spec, 2);
 
 // Runs one industry through both job stores with fake providers and returns
 // every delivered surface the lock scans.
-const runIndustryJob = async (spec: JobSpec): Promise<Surfaces> => {
+const runIndustryJob = async (spec: JobSpec, expectedVersions = 3): Promise<Surfaces> => {
   const { raw, profile } = spec;
   const { view, writerCalls, versions } = await runCopyJob(spec);
-  assert.equal(versions.length, 3);
+  assert.equal(versions.length, expectedVersions);
   for (const ver of versions) {
     assert.ok(ver.headline.length > 0);
     assert.ok(ver.cta.length > 0);
@@ -269,10 +260,11 @@ test('lock: a seeded food term is caught; construction copy, reply and image req
 });
 
 test('lock: a seeded portion or 口感 in construction copy is caught', async () => {
-  // 口感 is an engine term: the writer is called again, and the fallback ships (rule 57, #275).
-  // The image request is not checked for a refused seed: the fallback version feeds no image template.
+  // 口感 is an engine term: the writer is called again, and the version that holds it is withheld (rule 57, #282):
+  // the two clean versions ship and the captured image request is scanned again.
   const refused = await runRefusedJob({ ...CONSTRUCTION, seedCopy: '口感' });
   assert.equal(refused.writerCalls, 2);
+  assert.ok(refused.prompt.length > 0, 'the image request was captured');
   assert.deepEqual(foodSurfaces(refused), []);
   // portion is left out of the engine list on purpose (it is ordinary copy: "a portion of every hire"):
   // it ships as written after one writer call. The seed oracle above still catches it.
@@ -325,9 +317,10 @@ for (const [label, spec] of [
 
     // The seeds must be catchable by the oracle first, then the engine must refuse them.
     assert.ok(foodHit('seeded hotpot line'));
-    // The image request is not checked for a refused seed: the fallback version feeds no image template.
+    // The two clean versions ship; the captured image request is scanned for the refused seed.
     const copySeed = await runRefusedJob({ ...spec, seedCopy: 'hotpot' });
     assert.equal(copySeed.writerCalls, 2, 'copy seed: the writer is called once more');
+    assert.ok(copySeed.prompt.length > 0, 'copy seed: the image request was captured');
     assert.deepEqual(foodSurfaces(copySeed), [], `copy seed: ${foodSurfaces(copySeed).join(', ')}`);
     const replySeed = await runIndustryJob({ ...spec, seedReply: 'hotpot' });
     assert.equal(typeof replySeed.reply, 'string');

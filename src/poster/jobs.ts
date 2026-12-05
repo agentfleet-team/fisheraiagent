@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { checkDraft, checkRevision, claimValues, draftVocabularyProblems, numbers, parseDraft, parseRevision, sellingPointText, versionClaimText, type CheckPass, type CheckResult, type FrozenBrief, type InternalStrategy } from './check.js';
+import { checkDraft, checkRevision, claimValues, numbers, parseDraft, parseRevision, sellingPointText, versionClaimText, type CheckPass, type CheckResult, type FrozenBrief, type InternalStrategy } from './check.js';
 import { judgeHeadlines } from './judge.js';
 import { draftFallbackVersion, reviseFallbackVersion } from './fallback.js';
 import { scoreVersions, type ScoreInput, type VersionScore } from './score.js';
@@ -447,7 +447,8 @@ async function runPipeline(model: CopyModel, pipeline: Pipeline, ctx: NodeLogCon
     const stand = (c: CheckPass, problems: readonly string[], wasUnchecked: boolean): Made => {
       const kept = c.versions.map((v, i) => ({ v, i })).filter(({ i }) => !c.unsupported.includes(i));
       if (kept.length === 0) {
-        if (pipeline.whenNoneLeft === 'fallback') {
+        // A blocked industry word costs its own version, never the draft: with none left the fixed fallback ships (rule 57).
+        if (pipeline.whenNoneLeft === 'fallback' || c.vocabularyWithheld.length > 0) {
           logLine(ctx.sink, 'node_end', { ...fields, trigger: 'unsupported', mismatches: problems.length, ms: ctx.now() - checkStart });
           return pipeline.fallback();
         }
@@ -549,13 +550,12 @@ function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogConte
       whenNoneLeft: 'fail',
       check: async (output, judge, score) => {
         const parsed = parseDraft(output);
-        // A draft that holds a blocked industry term is refused whatever the judge and the scorer
-        // say (rule 57): they are not called for it, so the repair does not double their calls.
-        const flagged = parsed !== undefined && draftVocabularyProblems(parsed, request.brand_profile?.industry, vocabularySource).length > 0;
+        // A blocked industry term withholds only its own version (rule 57): the judge and the
+        // scorer still read every version, so each shipped version is checked and scored.
         // The headline judge and the scorer read the same draft and do not
         // depend on each other: one wait, not two.
         const [headlineDesires, scores] =
-          parsed === undefined || flagged
+          parsed === undefined
             ? [undefined, undefined]
             : await together(
                 () => judge(parsed.versions.map((v) => v.headline)),

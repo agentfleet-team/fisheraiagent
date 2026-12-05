@@ -557,11 +557,19 @@
       "tests": [
         {
           "file": "test/poster-industry-vocab.test.ts",
-          "name": "275-A1: a construction job whose writer holds hotpot in the headline on every call ships the fallback after 2 calls"
+          "name": "275-A1 (re-baselined by #282): a construction job whose writer holds hotpot in the version 1 headline on every call ships versions 2 and 3 after 2 calls, judged and scored"
         },
         {
           "file": "test/poster-industry-vocab.test.ts",
           "name": "275-A5: a reply insight that holds hotpot never reaches a construction member"
+        },
+        {
+          "file": "test/poster-industry-vocab.test.ts",
+          "name": "282-A4: hotpot in all three versions on every call ships the fixed fallback, equal to the fallback of an unusable writer, never invented_fact"
+        },
+        {
+          "file": "test/poster-industry-vocab.test.ts",
+          "name": "282-A6: the withheld version 1 that holds the only address line does not count as shipping: the two shipped versions carry the find-and-buy hint"
         }
       ]
     }

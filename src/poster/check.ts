@@ -81,6 +81,9 @@ export interface CheckPass {
   // The subset the claims judge found. Only these carry forward when a later
   // score is unreadable; deterministic checks judge the new output themselves.
   claimJudgeUnsupported: number[];
+  // The subset withheld for a blocked industry term (rule 57). A draft with none
+  // left ships the fixed fallback when this is not empty, not invented_fact.
+  vocabularyWithheld: number[];
   // Per withheld index, the claim values its verdict named and the version
   // carries ("$249", "may 24"). The carry-forward block compares the repair
   // against them when the repair's own score is unreadable; an index not
@@ -610,11 +613,11 @@ function versionHints(score: VersionScore | undefined, quality: readonly string[
 
 const languageOf = (brief: string): MemberLanguage => (isCjkBrief(brief) ? 'zh' : 'en');
 
-// Rule 57: a blocked industry term in any model-written field of a draft is a bad output
-// (the one repair, then the fixed fallback). The job reads this before the judge and the
-// scorer, so a flagged draft costs no extra judge or score call.
-export function draftVocabularyProblems(parsed: ModelDraft, industry: string | undefined, memberSource: string): string[] {
-  return parsed.versions.flatMap((v, i) =>
+// Rule 57: a blocked industry term in any model-written field of a version withholds that
+// version only (the one repair runs; the judge and the scorer still read every version).
+// The problem lines are per version, indexed like `parsed.versions`.
+function versionVocabularyProblems(parsed: ModelDraft, industry: string | undefined, memberSource: string): string[][] {
+  return parsed.versions.map((v, i) =>
     industryVocabularyProblems(
       [...industryCopyFields({ ...v, selling_points: v.selling_points.map(sellingPointText) }), ['note', v.note], ['angle', v.angle], ['feeling', v.feeling]],
       industry,
@@ -665,7 +668,8 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     const bad = copyTextProblem(value, own);
     if (bad) problems.push(`the ${name} assumption ${bad}`);
   }
-  problems.push(...draftVocabularyProblems(parsed, sources.industry, vocabularySource));
+  const vocabulary = versionVocabularyProblems(parsed, sources.industry, vocabularySource);
+  const vocabularyVersions = vocabulary.flatMap((p, i) => (p.length > 0 ? [i] : []));
   const drafts = parsed.versions.map((v) => ({ ...v, selling_points: v.selling_points.map(sellingPointText) }));
   const quality: string[][] = drafts.map(() => []);
   const facts: string[] = [];
@@ -715,7 +719,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   const judgedUnsupported = (sources.scores ?? []).flatMap((s, i) => (s.unsupported ? [i] : []));
   const rivalVersions = rivals.flatMap((r, i) => (r.length > 0 ? [i] : []));
   const factVersions = versionFacts.flatMap((problemsOf, i) => (problemsOf.length > 0 ? [i] : []));
-  const withheld = new Set([...judgedUnsupported, ...rivalVersions, ...factVersions]);
+  const withheld = new Set([...judgedUnsupported, ...rivalVersions, ...factVersions, ...vocabularyVersions]);
   const shipping = drafts.filter((_, i) => !withheld.has(i));
   const noFindBuy = shipping.length > 0 && shipping.every((d) => findBuyMissing(`${draftText(d)}\n${d.note ?? ''}`, sources.position));
   const required: string[] = [
@@ -749,7 +753,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     ...(v.learned_want === undefined ? {} : { learned_want: v.learned_want }),
   }));
   // P8 and deterministic fact findings withhold only the version they name.
-  const unsupported = [...new Set([...judgedUnsupported, ...rivalVersions, ...factVersions])].sort((a, b) => a - b);
+  const unsupported = [...new Set([...judgedUnsupported, ...rivalVersions, ...factVersions, ...vocabularyVersions])].sort((a, b) => a - b);
   const unsupportedClaims: Record<number, string[]> = {};
   for (const i of judgedUnsupported) {
     const s = sources.scores?.[i];
@@ -768,6 +772,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     ...(parsed.reply === undefined ? {} : { reply: parsed.reply }),
     unsupported,
     claimJudgeUnsupported: judgedUnsupported,
+    vocabularyWithheld: vocabularyVersions,
     unsupportedClaims,
     rows: ranRows(purpose, sources.scores !== undefined),
   };
@@ -777,6 +782,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     ...judgedUnsupported.map((i) => `version ${i + 1}: ${sources.scores?.[i]?.claimsReason ?? 'a claim the sources do not hold'}`),
     ...rivals.flatMap((r, i) => r.map((p) => `version ${i + 1}: ${p}`)),
     ...versionFactProblems,
+    ...vocabulary.flat(),
   ];
   const advisory = [...advice, ...quality.flatMap((q, i) => q.map((p) => `version ${i + 1}: ${p}`)), ...s20];
   if (claims.length > 0) return { ok: false, kind: 'unsupported', problems: [...claims, ...required, ...advisory], candidate: pass };
@@ -1012,6 +1018,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
     ...(patch.reply === undefined ? {} : { reply: patch.reply }),
     unsupported,
     claimJudgeUnsupported: sources.score?.unsupported === true ? [0] : [],
+    vocabularyWithheld: [],
     unsupportedClaims: named.length === 0 ? {} : { 0: named },
     rows: ranRows(purpose, sources.score !== undefined),
   };
