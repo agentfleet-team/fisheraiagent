@@ -2,10 +2,10 @@
 section: "2.10"
 ids: ["CP-13"]
 heading: "Generation rules (CP-13) — generic rules extracted from `instructions.generate` (verbatim fragments, case patches dropped)"
-sha256: ff0c70a8528e05fd0bae323549daca5fe9b0adee181f574600f94fc4b217a953
+sha256: 1b27cf820401e01981b04ad006eb4b46d21be1ff44fbb6df6fa6ffa376b37949
 generated_by: port_extract.py (verbatim copy; do not edit by hand)
 ---
-1. "Each feature is a verbatim fragment of quote, and quote must occur in ask or brand_facts.texts; never invent ingredients, seasons, exclusivity or prices."
+1. "Each feature is a verbatim fragment of quote, and quote must occur in ask or brand_facts.texts; never invent materials, seasons, exclusivity or prices."
 2. "No ... invented scarcity, urgency, proof or calculated lunar/festival dates."
 3. "Conversion body uses 4Ps with Prove only when proof supplied; social uses BAB; otherwise AIDA/identity. Never generate a proof sentence if brief.proof.text is empty."
 4. "Only use urgency tied to the exact user_time when allowed."

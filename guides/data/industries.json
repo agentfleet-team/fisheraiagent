@@ -13,6 +13,7 @@
         "brand": ["了解"]
       },
       "cta_blocked": ["點餐", "入座", "品嚐", "享用"],
+      "cta_destinations": "預約或私訊",
       "vocabulary_blocked": [],
       "menu_labels": {},
       "moods": ["MATERIAL_FOCUS", "SOCIAL_ENERGY", "SEASONAL"],
@@ -48,6 +49,7 @@
         "brand": ["了解"]
       },
       "cta_blocked": [],
+      "cta_destinations": "預約、查看地圖或到店",
       "vocabulary_blocked": [],
       "menu_labels": {
         "conversion": { "zh": "促銷成交（讓人來買、來店或報名）", "en": "Sell or bring people in" },
@@ -102,6 +104,7 @@
         "brand": ["了解"]
       },
       "cta_blocked": ["點餐", "入座"],
+      "cta_destinations": "預約或查看地圖",
       "vocabulary_blocked": [],
       "menu_labels": {
         "walk in": { "zh": "直接到店", "en": "Come to the property" },
@@ -142,6 +145,7 @@
         "brand": ["了解"]
       },
       "cta_blocked": ["點餐", "入座"],
+      "cta_destinations": "查看地圖或到店",
       "vocabulary_blocked": [],
       "menu_labels": {},
       "moods": ["MATERIAL_FOCUS", "SOCIAL_ENERGY", "SEASONAL"],
@@ -177,6 +181,7 @@
         "brand": ["了解"]
       },
       "cta_blocked": ["點餐", "入座", "品嚐", "享用"],
+      "cta_destinations": "洽詢或預約估價",
       "vocabulary_blocked": ["dining"],
       "menu_labels": {
         "walk in": { "zh": "到現場參觀", "en": "Visit the site" },
@@ -215,6 +220,7 @@
         "brand": ["了解"]
       },
       "cta_blocked": ["點餐", "入座", "品嚐", "享用"],
+      "cta_destinations": "洽詢或索取型錄",
       "vocabulary_blocked": ["dining"],
       "menu_labels": {
         "walk in": { "zh": "到現場參觀", "en": "Visit the site" },
@@ -253,6 +259,7 @@
         "brand": ["了解"]
       },
       "cta_blocked": ["點餐", "入座", "品嚐", "享用"],
+      "cta_destinations": "預約丈量或參觀作品",
       "vocabulary_blocked": ["dining"],
       "menu_labels": {
         "walk in": { "zh": "到現場參觀", "en": "Visit the site" },
@@ -291,6 +298,7 @@
         "brand": ["了解"]
       },
       "cta_blocked": ["點餐", "入座", "品嚐", "享用"],
+      "cta_destinations": "預約諮詢",
       "vocabulary_blocked": ["dining"],
       "menu_labels": {},
       "moods": ["MATERIAL_FOCUS", "SOCIAL_ENERGY", "SEASONAL"],

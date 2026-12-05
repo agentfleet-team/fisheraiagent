@@ -15,7 +15,7 @@
 
 import { ASSUMPTION_FIELDS, OPEN_FIELDS, PURPOSES, isOpenField, type Assumptions, type Purpose, type Question } from '../contract.js';
 import { expertSection } from './expert.js';
-import { industryRowOf } from '../industries.js';
+import { industryRow, industryRowOf } from '../industries.js';
 import { hasMenuLabel, menuLabel, type MemberLanguage } from './menulabels.js';
 
 export const CHECKS_VERSION = 'copy-checks-v2';
@@ -221,10 +221,15 @@ export interface NoteFacts {
 }
 
 // A text slot "[x]" is a value to fill or a list of choices. [法規] takes the
-// pack's laws and [行業] the brand's industry; a slot with no value is dropped,
+// pack's laws, [行業] the brand's industry and [去處] the industry row's call to
+// action destinations; a slot with no value is dropped,
 // and a slot that lists choices shows them without the brackets.
 function fillSlots(text: string, f: NoteFacts): string {
-  const slots: Record<string, string | undefined> = { 法規: f.laws.length === 0 ? undefined : f.laws.join('、'), 行業: f.industry };
+  const slots: Record<string, string | undefined> = {
+    法規: f.laws.length === 0 ? undefined : f.laws.join('、'),
+    行業: f.industry,
+    去處: industryRow(f.industry).cta_destinations,
+  };
   return text
     .replace(/\[([^\]]+)\]\s?/g, (whole, inner: string) => {
       const key = inner.trim();
@@ -474,9 +479,36 @@ const labelled = (label: string, body: string): string => `${label}\n${body.trim
 // section here has one consumer in code: the rubric and the claims rules go to
 // the scorer (score.ts), the pack rows to the claim check (check.ts), the
 // notes, the reply lines and the template order to the result (jobs.ts).
+//
+// The proof menu is not in the shared block: its first option is a product
+// photo, and the member's own word for it depends on the industry. The request
+// prompt carries that one row (proofMenuLines), so a construction brand never
+// reads a food word in it (#276, intent rule 57).
+const PROOF_MENU = menuNamed('Proof');
+const proofRowStart = `| ${PROOF_MENU.n} ${PROOF_MENU.name} |`;
+const proofRow = lineWith(S27, proofRowStart);
+const S27_SHARED = S27.split('\n').filter((l) => l !== proofRow).join('\n');
+
 export const CHECKS_PROMPT_LINES: readonly string[] = [
-  labelled('Decision menus. Decide each one the way its row says; ask only when "ask when" holds, and then as short numbered options:', S27),
+  labelled('Decision menus. Decide each one the way its row says; ask only when "ask when" holds, and then as short numbered options:', S27_SHARED),
 ];
+
+// The proof menu row with each option in the options cell written as the
+// member's label for the brand's industry. The decision cell is copied as it is.
+export function proofMenuLines(industry: string | undefined): string[] {
+  const optionsCell = need(cells(proofRow)[3], 'the proof menu options');
+  const labelledCell = optionsCell
+    .split(';')
+    .map((token) => {
+      // The option and its remark, then an optional closing sentence in quotes.
+      const [, lead = '', head = '', tail = ''] = /^(\s*)(.*?)(\.\s+".*)?$/s.exec(token) ?? [];
+      const option = plainOption(head);
+      return hasMenuLabel(option) ? `${lead}${menuLabel(option, 'en', industry)}${tail}` : token;
+    })
+    .join(';');
+  const [heading, ask, decide] = cells(proofRow);
+  return [`Decision menu ${PROOF_MENU.n}, with the member's wording of each option for this brand:`, `| ${heading} | ${ask} | ${decide} | ${labelledCell} |`];
+}
 
 // The scorer's rules, verbatim.
 export const SCORER_RULES: string = S211.trim();

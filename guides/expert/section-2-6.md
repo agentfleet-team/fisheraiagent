@@ -2,14 +2,14 @@
 section: "2.6"
 ids: ["CP-06"]
 heading: "Unknown unknowns (CP-06) — `KNOWLEDGE.md` §B, generic rules only"
-sha256: 0ed3039245b89ea08650ed9fb0efdb79e3080c16ad275b6483ae3a1142d11c84
+sha256: 285aa3f8b56218c5b301fb1a1459965deb57c74da570d8211450af9258b9d544
 generated_by: port_extract.py (verbatim copy; do not edit by hand)
 ---
 | id | rule (source wording, neutralised) | zone | conf. |
 |---|---|---|---|
 | B1 | Google Business Profile photo: JPG/PNG, 10 KB-5 MB, recommended 720x720, minimum 250x250, "in focus, well lit, no significant alterations, no excessive filters. The photo should represent reality." Do not claim 1200x900 is the official post size. | image/format | HIGH |
 | B2 | Answer engines: "keep the [brand] name, address, hours, and menu factual and consistent, because an answer can only cite what is true. Do not write 'GEO copy' that stuffs keywords. Do not quote a CTR lift." | copy | LOW |
-| B3 | Reviews/UGC: "use a review sentence or a guest photo only when the colleague pastes the real one and confirms rights. Never invent a star count, a quote, or a '客人說.'" | copy | HIGH (partly) |
+| B3 | Reviews/UGC: "use a review sentence or a customer photo only when the colleague pastes the real one and confirms rights. Never invent a star count, a quote, or a '客人說.'" | copy | HIGH (partly) |
 | B5 | Festivals: "must not print [a festival name] on a date it calculated from memory. Ask ... for the date, or read the official holiday calendar ... If the sentence has no date, decide 'no festival' and say so." | copy | — |
 | B6 | Price anchoring: "a crossed-out price, a '原價,' or a percentage off may appear only if the colleague supplied both numbers. Never anchor against an invented price." | copy | — |
 | B7 | Product truth in pictures: "generate the [product] the colleague named, in its real color. Do not make [it] redder or the portion larger than [it is]." | image | HIGH constraint via B1 |

@@ -2,7 +2,7 @@
 section: "2.3"
 ids: ["CP-03"]
 heading: "Frame library (CP-03) — `KNOWLEDGE.md` §A3-A22"
-sha256: 3309f3eaf06ebdf8f0a00d4c03d02d9fcf7de7c1da828031ac6b4aa068ff9c89
+sha256: 89f41765268ad1555d1e998d5b456c353415b1e6e9814f5bf06958294db1444b
 generated_by: port_extract.py (verbatim copy; do not edit by hand)
 ---
 | id | definition | use_when | guardrail | conf. |
@@ -18,7 +18,7 @@ generated_by: port_extract.py (verbatim copy; do not edit by hand)
 | StoryBrand | customer = hero; brand = guide (empathy + authority); plan; CTA; failure; success | brand spirit or a social story | "The customer is the hero. The brand is the guide." | LOW |
 | JTBD | "people hire a product to make progress in a circumstance" (functional, social, emotional) | "before writing, name the job in the colleague's sentence" | "Do not write a poster for 'awareness' with no circumstance." | HIGH (abstract) |
 | VPC | jobs, pains, gains / pain relievers, gain creators | the brief is vague | "Force one job, one pain, one gain before copy." | LOW |
-| Unity (Cialdini) | shared identity "we", distinct from liking | brand identity lines | "social proof only with a real review; scarcity only with a real seat or time limit; reciprocity only with a real gift. Fake scarcity is a legal problem ..., not a tactic." | HIGH (unity) / LOW (others) |
+| Unity (Cialdini) | shared identity "we", distinct from liking | brand identity lines | "social proof only with a real review; scarcity only with a real quantity or time limit; reciprocity only with a real gift. Fake scarcity is a legal problem ..., not a tactic." | HIGH (unity) / LOW (others) |
 | Schwartz | awareness: most aware, product aware, solution aware, problem aware, unaware; sophistication levels | "hot readers ... say the offer. Cold strangers ... name the [problem] before the offer." | a bare "best" claim "is a late-stage sophistication error and also a legal risk" | LOW |
 | Funnel labels | TOFU / MOFU / BOFU | "use the labels as a filing system for the poster purpose" | "Do not tell the colleague that people move down a funnel in order." | LOW |
 | Flywheel | attract, engage, delight; momentum from customer experience | after a good experience, the next poster can be a real customer scene (with permission) | consent rule UNVERIFIED; "Reduce friction: one tap ... one map" | HIGH |
