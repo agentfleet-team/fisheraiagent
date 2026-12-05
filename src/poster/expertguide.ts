@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkedBody, loadIndexFiles } from './guide/checkedbody.js';
 import type { IndustryRow } from './industries.js';
 
 // The expert guide is versioned shared data (agentfleet-team/fisheraiagent#183):
@@ -108,12 +109,6 @@ export interface ExpertGuide {
 
 const EXPERT_DIR = fileURLToPath(new URL('../../guides/expert/', import.meta.url));
 
-// The body after the front matter (the second --- line onward).
-function sectionBody(file: string): string {
-  const parts = file.split(/^---\s*$/m);
-  return parts.slice(2).join('---').trim();
-}
-
 function tableRows(text: string): string[][] {
   const rows = text
     .split('\n')
@@ -167,9 +162,12 @@ function presets(file: string, body: string, required: readonly string[]): Prese
 }
 
 export function loadExpertGuide(dir: string = EXPERT_DIR): ExpertGuide {
+  // Every section is proved against the index.json beside it before it is read.
+  const files = loadIndexFiles(dir);
   const read = (section: string): { file: string; body: string } => {
-    const file = join(dir, `section-${section.replace('.', '-')}.md`);
-    return { file, body: sectionBody(readFileSync(file, 'utf8')) };
+    const name = `section-${section.replace('.', '-')}.md`;
+    const file = join(dir, name);
+    return { file, body: checkedBody(name, readFileSync(file, 'utf8'), files).trim() };
   };
   const label = (r: { file: string }): string => r.file.split('/').pop() ?? r.file;
 

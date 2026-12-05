@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Resvg } from '@resvg/resvg-js';
+import { writeSection } from './expert-fixture-helpers.js';
 import { EXPERT_GUIDE, loadExpertGuide } from '../src/poster/expertguide.js';
 import { decodeRaster, posterSvg, renderPoster, wrapText } from '../src/poster/compose.js';
 import { getFormat, type PosterFormat } from '../src/poster/formats.js';
@@ -292,10 +293,9 @@ test('IM-09: the section 2.25 accent rule gates chip zones, and a drift from sec
   try {
     cpSync(fileURLToPath(new URL('../guides/expert/', import.meta.url)), dir, { recursive: true });
     assert.ok(loadExpertGuide(dir), 'negative control: the unchanged copy loads');
-    const path = join(dir, 'section-2-25.md');
-    const body = readFileSync(path, 'utf8');
+    const body = readFileSync(join(dir, 'section-2-25.md'), 'utf8');
     assert.ok(body.includes('keyword, the button and the offer'));
-    writeFileSync(path, body.replace('keyword, the button and the offer', 'keyword'));
+    writeSection(dir, 'section-2-25.md', body.replace('keyword, the button and the offer', 'keyword'));
     assert.throws(() => loadExpertGuide(dir), /disagree on where the accent is spent/);
   } finally {
     rmSync(dir, { recursive: true, force: true });

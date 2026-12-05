@@ -62,6 +62,16 @@ test('expert: a hand-edited section is refused, and the refusal can fail', () =>
   assert.throws(() => checkedBody('section-2-9.md', text, {}), /no entry/);
 });
 
+test('expert: a tail after a later --- line is refused, in a section with and without one', () => {
+  for (const file of ['section-2-9.md', 'section-2-32.md']) {
+    const text = readSection(file);
+    const body = text.slice(text.indexOf('\n---\n', 4) + 5);
+    const index = { [file]: { sha256: sha(body) } };
+    assert.equal(checkedBody(file, text, index), body, `${file}: the control loads`);
+    assert.throws(() => checkedBody(file, `${text}\n---\nAn appended tail.\n`, index), /differs from its recorded sha256/, file);
+  }
+});
+
 test('expert: the menus and numbers the engine reads are the ones in the files', () => {
   assert.deepEqual(HOOKS, ['self-identification', 'question', 'ease', 'supplied-number', 'curiosity']);
   assert.deepEqual(VARIANT_FORMULAS, ['4U', 'BAB', 'PAS', 'AIDA']);

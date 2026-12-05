@@ -15,6 +15,7 @@ import { FORMATS, checkPlacements } from '../src/poster/formats.js';
 import { photoRoles, buildJudgePrompt } from '../src/poster/imagecheck.js';
 import { buildImagePrompt } from '../src/poster/imageprompt.js';
 import { activeTemplates, lightSpecOk, pictureFor, safeAreaBox, TEMPLATES } from '../src/poster/templates.js';
+import { copyExpertDir, rewrite } from './expert-fixture-helpers.js';
 import { TEST_DRAFT } from './poster-image-helpers.js';
 
 const PROVIDERS = ['openai', 'gemini', 'xai'] as const;
@@ -233,14 +234,9 @@ test('every preset fills to a complete instruction with no placeholder left', ()
 // value is edited, the loader is run on it, and the render is driven by the
 // fixture guide through the `expert` input.
 const fixtureGuide = (edit: (dir: string) => void): string => {
-  const dir = mkdtempSync(join(tmpdir(), 'expert-guide-'));
-  cpSync(fileURLToPath(new URL('../guides/expert/', import.meta.url)), dir, { recursive: true });
+  const dir = copyExpertDir();
   edit(dir);
   return dir;
-};
-const rewrite = (dir: string, section: string, fn: (body: string) => string): void => {
-  const path = join(dir, `section-${section}.md`);
-  writeFileSync(path, fn(readFileSync(path, 'utf8')));
 };
 const promptWith = (guide: ReturnType<typeof loadExpertGuide>, provider: (typeof PROVIDERS)[number], over: Record<string, unknown> = {}) =>
   buildImagePrompt({
@@ -499,3 +495,16 @@ test('rule 41: the presets each non-food row offers are industry-neutral, before
     }
   }
 });
+
+// --- rule 56: a hand edit of any section the loader reads is refused ---
+
+for (const section of ['2-20', '2-21', '2-22', '2-23', '2-24', '2-25', '2-27', '2-28', '2-29', '2-32']) {
+  test(`rule 56: an edited body of section-${section} is refused at load`, () => {
+    const control = fixtureGuide(() => {});
+    assert.ok(loadExpertGuide(control), 'the unchanged copy loads');
+    const dir = fixtureGuide(() => {});
+    const path = join(dir, `section-${section}.md`);
+    writeFileSync(path, `${readFileSync(path, 'utf8')}\nA hand edit.\n`);
+    assert.throws(() => loadExpertGuide(dir), /differs from its recorded sha256/);
+  });
+}
