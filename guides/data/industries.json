@@ -39,7 +39,7 @@
     },
     {
       "id": "food",
-      "aliases": ["food and beverage", "food-and-beverage", "beverage", "餐飲"],
+      "aliases": ["food and beverage", "food-and-beverage", "beverage", "餐飲", "火鍋店", "火鍋", "餐廳", "餐飲業", "restaurant", "food & beverage"],
       "reply_shift": { "formal": 1, "enthusiastic": 1 },
       "lf_defaults": [2, 7, 8],
       "cta_verbs": {
@@ -168,7 +168,7 @@
     },
     {
       "id": "construction",
-      "aliases": ["營造工程", "營建"],
+      "aliases": ["營造工程", "營建", "營造", "營造業", "建築", "contractor"],
       "reply_shift": { "formal": 0, "enthusiastic": -1 },
       "lf_defaults": [],
       "cta_verbs": {
@@ -206,7 +206,7 @@
     },
     {
       "id": "manufacturing",
-      "aliases": ["製造"],
+      "aliases": ["製造", "工廠", "製造業", "manufacturer"],
       "reply_shift": { "formal": 0, "enthusiastic": -1 },
       "lf_defaults": [],
       "cta_verbs": {
@@ -244,7 +244,7 @@
     },
     {
       "id": "interior-design",
-      "aliases": ["interior design", "interior_design", "室內設計"],
+      "aliases": ["interior design", "interior_design", "室內設計", "裝修", "室內裝修", "裝潢", "室內裝潢"],
       "reply_shift": { "formal": 0, "enthusiastic": -1 },
       "lf_defaults": [],
       "cta_verbs": {

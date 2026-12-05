@@ -11,7 +11,9 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { createAuth, createOidcClient } from '../src/auth.js';
 import { INDUSTRY_IDS, brandProfileSchema } from '../src/poster/contract.js';
+import { ctaBlockedProblems, ctaVerbProblems } from '../src/poster/check.js';
 import { industryRow, INDUSTRY_ROWS } from '../src/poster/industries.js';
+import { industryVocabularyProblems } from '../src/poster/industryvocab.js';
 import { createPosterService } from '../src/poster/service.js';
 import { loadStoredProfile, mapStoredIndustry } from '../src/poster/storedprofile.js';
 import { industryReport } from '../tools/industry-report.js';
@@ -245,4 +247,73 @@ test('every industry row lists its aliases as trimmed lowercase words held by on
       seen.set(alias, row.id);
     }
   }
+});
+
+// #277 (intent rule 57): the free-text words of the construction, manufacturing, interior-design
+// and food rows reach their real row; the ambiguous words stay general.
+const ALIAS_WORDS: [string, string][] = [
+  ...['營造', '營造業', '建築', 'contractor'].map((w): [string, string] => [w, 'construction']),
+  ...['工廠', '製造業', 'manufacturer'].map((w): [string, string] => [w, 'manufacturing']),
+  ...['裝修', '室內裝修', '裝潢', '室內裝潢'].map((w): [string, string] => [w, 'interior-design']),
+  ...['火鍋店', '火鍋', '餐廳', '餐飲業', 'restaurant', 'food & beverage'].map((w): [string, string] => [w, 'food']),
+];
+
+test('277-A1: each new word, also with spaces and capitals, maps to its row and its profile loads', () => {
+  for (const [word, id] of ALIAS_WORDS) {
+    assert.equal(mapStoredIndustry(word), id, word);
+    assert.equal(loadStoredProfile({ industry: word }).profile.industry, id, word);
+  }
+  assert.equal(mapStoredIndustry(' Contractor '), 'construction');
+  assert.equal(mapStoredIndustry(' FOOD & Beverage\t'), 'food');
+  assert.equal(loadStoredProfile({ industry: ' Contractor ' }).profile.industry, 'construction');
+});
+
+test('277-A2: 火鍋店 and food & beverage keep the TW claim pack', () => {
+  for (const word of ['火鍋店', 'food & beverage']) {
+    const loaded = loadStoredProfile({ industry: word });
+    assert.ok(loaded.ok, word);
+    assert.equal(loaded.profile.industry, 'food');
+    assert.equal(industryRow(loaded.profile.industry).check_pack, 'food-and-beverage', word);
+  }
+});
+
+test('277-A3: a stored 營造 tenant gets the construction CTA menu and the dining-term check', () => {
+  const stored = loadStoredProfile({ name: 'Mill', industry: '營造' });
+  assert.ok(stored.ok);
+  const industry = stored.profile.industry;
+  assert.equal(industry, 'construction');
+  const cta = { cta: '立即洽詢' };
+  assert.deepEqual(ctaBlockedProblems(cta, industry), []);
+  assert.deepEqual(ctaVerbProblems(cta, 'conversion', '為鋼模租賃寫一張海報', industry), []);
+  // The same CTA on the general row is refused: the seed that proves the check can fail.
+  assert.equal(ctaVerbProblems(cta, 'conversion', '為鋼模租賃寫一張海報', 'general').length, 1);
+  const problems = industryVocabularyProblems([['headline', '火鍋暖心夜'], ['sub', '鋼模租賃兩天到貨']], industry, '為鋼模租賃寫一張海報');
+  assert.equal(problems.length, 1);
+  assert.match(problems[0] ?? '', /headline/);
+});
+
+test('277-A4: the industry report of exact ids and absent values is the same lines as before', () => {
+  const doc = JSON.stringify({
+    tenants: [
+      { id: 'agentfleet', poster: { provider: 'gemini', brand_profile: { industry: 'professional-services' } } },
+      { id: 'podcast-a' },
+      { id: 'caguo', poster: { provider: 'gemini', brand_profile: { story: 'x' } } },
+    ],
+  });
+  assert.deepEqual(industryReport(doc).lines.map((l) => l.split('\t')), [
+    ['tenant', 'raw_industry', 'mapped_id', 'loads', 'failing_paths', 'error'],
+    ['agentfleet', '"professional-services"', 'professional-services', 'yes', '-', '-'],
+    ['podcast-a', '-', '-', 'no_poster', '-', '-'],
+    ['caguo', '(absent)', 'general', 'yes', '-', '-'],
+  ]);
+});
+
+test('277-A5: the ambiguous and longer words stay general', () => {
+  for (const word of ['工程', '軟體工程', '建築師', '營造公司', '火鍋店老闆', 'ｒｅｓｔａｕｒａｎｔ']) {
+    assert.equal(mapStoredIndustry(word), 'general', word);
+  }
+});
+
+test('277-A6: the request body schema still refuses a free-text industry word', () => {
+  for (const [word] of ALIAS_WORDS) assert.equal(brandProfileSchema.safeParse({ industry: word }).success, false, word);
 });
