@@ -572,6 +572,7 @@ test('A9: a target outside the tenant guild or with an unlisted parent is refuse
       assert.equal(h.discord.posts.length, 0, target);
       assert.ok(Buffer.from(job.result.png, 'base64').subarray(0, 8).equals(PNG_MAGIC));
     }
+    writeReview('A9-refused-no-post', h.discord.posts);
     const none = await postImage(h, { copy_job_id: copy.id });
     const noneJob = await poll(h, 'image', none.body.job_id);
     assert.equal(noneJob.delivery.status, 'none');
