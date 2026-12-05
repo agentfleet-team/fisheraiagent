@@ -480,34 +480,45 @@ const labelled = (label: string, body: string): string => `${label}\n${body.trim
 // the scorer (score.ts), the pack rows to the claim check (check.ts), the
 // notes, the reply lines and the template order to the result (jobs.ts).
 //
-// The proof menu is not in the shared block: its first option is a product
-// photo, and the member's own word for it depends on the industry. The request
-// prompt carries that one row (proofMenuLines), so a construction brand never
-// reads a food word in it (#276, intent rule 57).
-const PROOF_MENU = menuNamed('Proof');
-const proofRowStart = `| ${PROOF_MENU.n} ${PROOF_MENU.name} |`;
-const proofRow = lineWith(S27, proofRowStart);
-const S27_SHARED = S27.split('\n').filter((l) => l !== proofRow).join('\n');
+// Two menus are not in the shared block: the CTA destination menu (5) and the
+// proof menu (8). Their options name a visit or a product photo, and the
+// member's own word for each depends on the industry. The request prompt
+// carries those two rows (industryMenuLines), so a construction brand never
+// reads a food or shopfront word in them (#276, #286, intent rule 57).
+const INDUSTRY_MENUS = [menuNamed('CTA destination'), menuNamed('Proof')];
+const industryRows = INDUSTRY_MENUS.map((m) => lineWith(S27, `| ${m.n} ${m.name} |`));
+const S27_SHARED = S27.split('\n').filter((l) => !industryRows.includes(l)).join('\n');
 
 export const CHECKS_PROMPT_LINES: readonly string[] = [
   labelled('Decision menus. Decide each one the way its row says; ask only when "ask when" holds, and then as short numbered options:', S27_SHARED),
 ];
 
-// The proof menu row with each option in the options cell written as the
-// member's label for the brand's industry. The decision cell is copied as it is.
-export function proofMenuLines(industry: string | undefined): string[] {
-  const optionsCell = need(cells(proofRow)[3], 'the proof menu options');
+// One menu row with each option in the options cell written as the member's
+// label for the brand's industry. The other cells are copied as they are.
+function labelledRow(row: string, what: string, industry: string | undefined): string {
+  const optionsCell = need(cells(row)[3], what);
   const labelledCell = optionsCell
     .split(';')
     .map((token) => {
-      // The option and its remark, then an optional closing sentence in quotes.
-      const [, lead = '', head = '', tail = ''] = /^(\s*)(.*?)(\.\s+".*)?$/s.exec(token) ?? [];
-      const option = plainOption(head);
-      return hasMenuLabel(option) ? `${lead}${menuLabel(option, 'en', industry)}${tail}` : token;
+      // An optional purpose heading, the option or a comma list of options with
+      // their remarks, then an optional closing sentence in quotes.
+      const [, lead = '', purpose = '', head = '', tail = ''] = /^(\s*)((?:conversion|social|brand): )?(.*?)(\.\s+".*)?$/s.exec(token) ?? [];
+      const label = (option: string): string | undefined => (hasMenuLabel(option) ? menuLabel(option, 'en', industry) : undefined);
+      const whole = label(plainOption(head));
+      const text = whole ?? head.split(/,\s+/).map((part) => label(plainOption(part)) ?? part).join(', ');
+      return `${lead}${purpose}${text}${tail}`;
     })
     .join(';');
-  const [heading, ask, decide] = cells(proofRow);
-  return [`Decision menu ${PROOF_MENU.n}, with the member's wording of each option for this brand:`, `| ${heading} | ${ask} | ${decide} | ${labelledCell} |`];
+  const [heading, ask, decide] = cells(row);
+  return `| ${heading} | ${ask} | ${decide} | ${labelledCell} |`;
+}
+
+// The CTA destination row and the proof row, each option in the industry's words.
+export function industryMenuLines(industry: string | undefined): string[] {
+  return [
+    'Decision menus with the member\'s wording of each option for this brand:',
+    ...industryRows.map((row, i) => labelledRow(row, `the options of menu ${INDUSTRY_MENUS[i]?.n}`, industry)),
+  ];
 }
 
 // The scorer's rules, verbatim.
