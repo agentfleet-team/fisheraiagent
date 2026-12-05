@@ -1,0 +1,163 @@
+{
+  "brief": "Poster for Alder Lane Interiors. Book a free room survey for a home refit. Tone: quiet and precise.",
+  "brand_text": "Alder Lane Interiors plans home refits for families. A designer visits to measure every room and draws the layout before any work starts. The room survey is free.",
+  "purpose": "conversion",
+  "model_output": {
+    "purpose": {
+      "value": "conversion",
+      "given": true
+    },
+    "audience": {
+      "value": "families planning a home refit",
+      "given": true
+    },
+    "platform": {
+      "value": "a window card in the studio",
+      "given": false
+    },
+    "brief": {
+      "proposition": {
+        "value": "Measure first, then plan the rooms.",
+        "given": false
+      },
+      "offer": {
+        "value": "",
+        "given": false
+      },
+      "period": {
+        "value": "",
+        "given": false
+      },
+      "proof": {
+        "items": [],
+        "given": false
+      }
+    },
+    "questions": [
+      {
+        "field": "platform",
+        "text": "Where will this poster go?"
+      }
+    ],
+    "versions": [
+      {
+        "headline": "Measured room by room, then planned",
+        "sub": "A free room survey for your home refit",
+        "body": "Alder Lane Interiors plans home refits for families. A designer visits to measure every room and draws the layout before any work starts.",
+        "selling_points": [
+          {
+            "feature": "designer visits",
+            "benefit": "someone who sees your rooms",
+            "source": "BRAND",
+            "quote": "A designer visits to measure every room"
+          },
+          {
+            "feature": "draws the layout",
+            "benefit": "you see the plan before work",
+            "source": "BRAND",
+            "quote": "draws the layout before any work starts"
+          },
+          {
+            "feature": "room survey is free",
+            "benefit": "no cost to begin",
+            "source": "BRAND",
+            "quote": "The room survey is free"
+          }
+        ],
+        "cta": "Book your free survey",
+        "angle": "measure then plan",
+        "feeling": "quiet confidence",
+        "life_forces": [
+          5
+        ],
+        "considered": [
+          5,
+          1,
+          7
+        ],
+        "headline_leads": 5,
+        "hook": "self-identification",
+        "formula": "4U"
+      },
+      {
+        "headline": "See the layout before any work starts",
+        "sub": "Alder Lane Interiors draws it first",
+        "body": "A designer visits to measure every room and draws the layout before any work starts. The room survey is free.",
+        "selling_points": [
+          {
+            "feature": "measure every room",
+            "benefit": "a plan that fits",
+            "source": "BRAND",
+            "quote": "measure every room"
+          },
+          {
+            "feature": "layout before any work starts",
+            "benefit": "no surprises",
+            "source": "BRAND",
+            "quote": "draws the layout before any work starts"
+          },
+          {
+            "feature": "home refits for families",
+            "benefit": "made for how you live",
+            "source": "BRAND",
+            "quote": "plans home refits for families"
+          }
+        ],
+        "cta": "Call Alder Lane Interiors",
+        "angle": "the drawn plan",
+        "feeling": "clear and unhurried",
+        "life_forces": [
+          1
+        ],
+        "considered": [
+          1,
+          5,
+          7
+        ],
+        "headline_leads": 1,
+        "hook": "question",
+        "formula": "BAB"
+      },
+      {
+        "headline": "A free survey is the first step",
+        "sub": "Home refits planned for families",
+        "body": "Alder Lane Interiors plans home refits for families. The room survey is free.",
+        "selling_points": [
+          {
+            "feature": "room survey is free",
+            "benefit": "an easy first step",
+            "source": "BRAND",
+            "quote": "The room survey is free"
+          },
+          {
+            "feature": "plans home refits",
+            "benefit": "a designer on your side",
+            "source": "BRAND",
+            "quote": "plans home refits for families"
+          },
+          {
+            "feature": "measure every room",
+            "benefit": "exact numbers",
+            "source": "BRAND",
+            "quote": "measure every room"
+          }
+        ],
+        "cta": "Visit Alder Lane Interiors",
+        "angle": "the free survey",
+        "feeling": "an easy start",
+        "life_forces": [
+          5,
+          7
+        ],
+        "considered": [
+          5,
+          7,
+          1
+        ],
+        "headline_leads": 5,
+        "hook": "supplied-number",
+        "formula": "PAS"
+      }
+    ]
+  }
+}

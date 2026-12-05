@@ -232,8 +232,16 @@
           "name": "golden mill.json: three labeled versions, assumptions, questions, facts pass"
         },
         {
+          "file": "test/poster-copy.test.ts",
+          "name": "golden press.json: three labeled versions, assumptions, questions, facts pass"
+        },
+        {
+          "file": "test/poster-copy.test.ts",
+          "name": "golden studio.json: three labeled versions, assumptions, questions, facts pass"
+        },
+        {
           "file": "test/locks-industry.test.ts",
-          "name": "lock: recorded golden briefs cover four invented industries"
+          "name": "lock: recorded golden briefs cover six invented industries"
         }
       ]
     },
@@ -354,6 +362,10 @@
         {
           "file": "test/locks-industry.test.ts",
           "name": "lock: a seeded food term is caught; construction copy, reply and image request stay clean"
+        },
+        {
+          "file": "test/locks-industry.test.ts",
+          "name": "lock: a seeded portion or 口感 in construction copy is caught"
         }
       ]
     },
@@ -516,6 +528,26 @@
         {
           "file": "test/poster-copy-late-localize.test.ts",
           "name": "late localize: CJK, literal and fallback jobs keep their lines and make no translation call"
+        }
+      ]
+    },
+    {
+      "id": "manufacturing-no-food-vocabulary",
+      "source": "#243",
+      "tests": [
+        {
+          "file": "test/locks-industry.test.ts",
+          "name": "lock(manufacturing-no-food-vocabulary): a seeded food term is caught; manufacturing copy, reply, hints and image request stay clean"
+        }
+      ]
+    },
+    {
+      "id": "interior-design-no-food-vocabulary",
+      "source": "#243",
+      "tests": [
+        {
+          "file": "test/locks-industry.test.ts",
+          "name": "lock(interior-design-no-food-vocabulary): a seeded food term is caught; interior-design copy, reply, hints and image request stay clean"
         }
       ]
     }
