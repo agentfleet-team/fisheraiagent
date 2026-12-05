@@ -15,6 +15,9 @@ export type PosterErrorCode =
   | 'compose_failed'
   | 'qr_unreadable'
   | 'too_many_jobs'
+  | 'copy_not_ready'
+  | 'copy_failed'
+  | 'join_link_required'
   | 'unauthorized'
   | 'not_invited'
   | 'tenant_forbidden'
@@ -35,6 +38,9 @@ const MESSAGES: Readonly<Record<PosterErrorCode, string>> = Object.freeze({
   compose_failed: 'the poster could not be composed',
   qr_unreadable: 'the join link is too long or not readable as a QR code; use a shorter link and try again',
   too_many_jobs: 'too many copy jobs are running for this member',
+  copy_not_ready: 'the copy job has not finished yet',
+  copy_failed: 'the copy job failed, so there is no copy to draw',
+  join_link_required: 'this template draws a join QR code and the tenant profile has no join link',
   unauthorized: 'sign in is required',
   not_invited: 'this account is not invited yet',
   tenant_forbidden: 'the named tenant is unknown or this bearer token does not authorize it',

@@ -37,7 +37,9 @@ import {
   type PhotoRole,
   type CheckTarget,
 } from './imagecheck.js';
-import type { JobStatus, SubmitOutcome } from './jobs.js';
+import { deliverToTenant, type DiscordApiFactory } from '../discord/deliver.js';
+import type { Tenant } from '../tenants.js';
+import type { JobStatus, PosterDeliveryView, SubmitOutcome } from './jobs.js';
 import type { VisionModel } from './visionmodels.js';
 
 export interface ImageJobResult {
@@ -80,6 +82,23 @@ export interface ImageJobView {
   brand_profile_version?: number;
   result?: ImageJobResult;
   error?: PosterErrorView;
+  // Present only on a bearer job that carries a delivery option.
+  delivery?: PosterDeliveryView;
+}
+
+export const IMAGE_WORKING_LINE = 'Working on the poster.';
+export const IMAGE_READY_LINE = 'Poster ready.';
+export const IMAGE_FILE_NAME = 'poster.png';
+
+export function imageFailedLine(code: string): string {
+  return `Poster failed: ${code}`;
+}
+
+// The tenant delivery of a bearer image job: who may be posted to and how.
+export interface ImageDeliveryOpts {
+  tenant: Tenant;
+  deliverTo?: string;
+  discord?: DiscordApiFactory;
 }
 
 export interface ImageJobStoreDeps {
@@ -111,6 +130,7 @@ interface ImageJobRecord {
   finishedAt?: number;
   result?: ImageJobResult;
   error?: PosterErrorView;
+  delivery?: PosterDeliveryView;
 }
 
 type NodeLog = (
@@ -216,6 +236,20 @@ function qualityRows(input: {
   return rows;
 }
 
+async function postImageDelivery(
+  delivery: ImageDeliveryOpts,
+  input: Parameters<typeof deliverToTenant>[2],
+): Promise<PosterDeliveryView> {
+  const target = delivery.deliverTo;
+  if (target === undefined) return { status: 'none' };
+  const result = await deliverToTenant(delivery.tenant, target, input, {
+    ...(delivery.discord === undefined ? {} : { discord: delivery.discord }),
+  });
+  if (result.status === 'sent') return { status: 'sent', message_id: result.message_id };
+  if (result.code === 'delivery_refused') return { status: 'refused' };
+  return { status: 'failed', code: result.code };
+}
+
 export class ImageJobStore {
   private readonly records = new Map<string, ImageJobRecord>();
 
@@ -225,7 +259,7 @@ export class ImageJobStore {
     return (this.deps.now ?? Date.now)();
   }
 
-  submit(owner: string, request: ImageJobRequest, apiKey: string): SubmitOutcome {
+  submit(owner: string, request: ImageJobRequest, apiKey: string, delivery?: ImageDeliveryOpts): SubmitOutcome {
     this.prune();
     let running = 0;
     for (const r of this.records.values()) {
@@ -238,9 +272,10 @@ export class ImageJobStore {
       provider: request.provider,
       ...(request.brand_profile_version === undefined ? {} : { brandProfileVersion: request.brand_profile_version }),
       status: 'queued',
+      ...(delivery === undefined ? {} : { delivery: { status: 'none' } }),
     });
     logLine(this.deps.logSink, 'job_submitted', { job_id: id, provider: request.provider });
-    setImmediate(() => void this.run(id, request, apiKey));
+    setImmediate(() => void this.run(id, request, apiKey, delivery));
     return { kind: 'accepted', jobId: id };
   }
 
@@ -256,13 +291,17 @@ export class ImageJobStore {
     if (record.brandProfileVersion !== undefined) view.brand_profile_version = record.brandProfileVersion;
     if (record.result !== undefined) view.result = record.result;
     if (record.error !== undefined) view.error = record.error;
+    if (record.delivery !== undefined) view.delivery = record.delivery;
     return view;
   }
 
-  private async run(id: string, request: ImageJobRequest, apiKey: string): Promise<void> {
+  private async run(id: string, request: ImageJobRequest, apiKey: string, delivery?: ImageDeliveryOpts): Promise<void> {
     const record = this.records.get(id);
     if (!record) return;
     record.status = 'running';
+    if (delivery?.deliverTo !== undefined) {
+      record.delivery = await postImageDelivery(delivery, { content: IMAGE_WORKING_LINE });
+    }
     const ctx = { job_id: id, provider: request.provider };
     const node = (name: 'picture' | 'compose' | 'check', attempt?: number) => {
       const fields = { node: name, ...ctx, ...(attempt === undefined ? {} : { attempt }) };
@@ -488,11 +527,23 @@ export class ImageJobStore {
         ...(poster.flags.length === 0 ? {} : { flags: poster.flags }),
         suggestions: imageSuggestions(template, format.id, request, roles),
       };
+      // A bearer job is terminal only when its delivery receipt is final; a
+      // delivery failure never fails the image job.
+      const png = poster.png;
+      if (delivery?.deliverTo !== undefined && record.delivery?.status !== 'refused') {
+        record.delivery = await postImageDelivery(delivery, () => ({
+          content: IMAGE_READY_LINE,
+          attachment: { name: IMAGE_FILE_NAME, data: new Uint8Array(png), mimeType: 'image/png' },
+        }));
+      }
       record.status = 'done';
       logLine(this.deps.logSink, 'job_done', { job_id: id, provider: request.provider });
     } catch (err) {
       const code = posterCodeOf(err);
       record.error = errorView(code);
+      if (delivery?.deliverTo !== undefined && record.delivery?.status !== 'refused') {
+        record.delivery = await postImageDelivery(delivery, { content: imageFailedLine(code) });
+      }
       record.status = 'failed';
       logLine(this.deps.logSink, 'job_failed', { job_id: id, provider: request.provider, code });
     }

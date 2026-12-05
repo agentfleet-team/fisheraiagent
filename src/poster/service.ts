@@ -9,6 +9,7 @@ import {
   BRAND_LOCALES,
   INDUSTRY_IDS,
   parseBearerCopyRequest,
+  parseBearerImageRequest,
   parseCopyJobRequest,
   parseImageJobRequest,
   PROVIDERS,
@@ -18,6 +19,7 @@ import {
   sniffMime,
   type BrandProfile,
   type CopyJobRequest,
+  type ImageJobRequest,
   MAX_BRAND_TEXT_CHARS,
   MAX_BRIEF_CHARS,
   MAX_COMMENT_CHARS,
@@ -33,8 +35,8 @@ import {
 } from './contract.js';
 import { errorView, type PosterErrorCode } from './errors.js';
 import { DEFAULT_FORMAT_ID, FORMAT_IDS, FORMATS } from './formats.js';
-import { activeTemplates, LEGACY_TEMPLATE_ID, pickerView, PURPOSES, resolveJobLayout } from './templates.js';
-import { ImageJobStore } from './imagejobs.js';
+import { activeTemplates, LEGACY_TEMPLATE_ID, pickerView, PURPOSES, resolveJobLayout, type Template } from './templates.js';
+import { ImageJobStore, type ImageDeliveryOpts, type ImageJobView } from './imagejobs.js';
 import { createVisionModel, type VisionModel } from './visionmodels.js';
 import type { ImageModel } from './imagemodels.js';
 import { CopyJobStore } from './jobs.js';
@@ -61,6 +63,8 @@ export interface PosterServiceOptions {
   tenantsJson?: string;
   discord?: DiscordApiFactory;
   env?: NodeJS.Dict<string>;
+  // The clock of both job stores (result expiry); tests inject it.
+  now?: () => number;
 }
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -76,13 +80,14 @@ export const NOT_INVITED_HTML =
 
 export function createPosterService(options: PosterServiceOptions): Server {
   const sink = options.logSink ?? consoleSink;
-  const jobs = new CopyJobStore({ modelFactory: options.modelFactory, logSink: sink });
+  const jobs = new CopyJobStore({ modelFactory: options.modelFactory, logSink: sink, ...(options.now === undefined ? {} : { now: options.now }) });
   const imageJobs = new ImageJobStore({
     modelFactory: options.imageModelFactory,
     visionFactory:
       options.visionModelFactory ??
       ((provider, apiKey) => createVisionModel({ provider, apiKey, model: options.models[provider] })),
     logSink: sink,
+    ...(options.now === undefined ? {} : { now: options.now }),
   });
   const webRoot = options.webRoot ?? fileURLToPath(new URL('../../web-poster/', import.meta.url));
   const hasTenants = options.tenantsFile !== undefined || options.tenantsJson !== undefined;
@@ -310,6 +315,105 @@ export function createPosterService(options: PosterServiceOptions): Server {
     send(res, 202, { job_id: outcome.jobId });
   }
 
+  // Bearer POST /v1/image-jobs: the tenant bot names a finished copy job; code
+  // picks the version, computes the approved hash and takes the brand data
+  // from the tenant profile. The model never decides any of it.
+  async function submitBearerImage(req: IncomingMessage, res: ServerResponse, token: string): Promise<void> {
+    const failValidate = (code: PosterErrorCode, provider?: Provider): void => {
+      logLine(sink, 'node_fail', { node: 'validate', code, ...(provider === undefined ? {} : { provider }) });
+    };
+    const refuse = (status: number, code: PosterErrorCode): void => {
+      failValidate(code);
+      sendError(res, status, code);
+    };
+    logLine(sink, 'node_start', { node: 'validate' });
+    let body: unknown;
+    try {
+      body = await readJsonBody(req, MAX_BODY_BYTES);
+    } catch {
+      refuse(400, 'invalid_request');
+      return;
+    }
+    const bearer = parseBearerImageRequest(body);
+    if (bearer === undefined || anyKeyHeader(req)) {
+      refuse(400, 'invalid_request');
+      return;
+    }
+    const tenant = tryTenants().find((t) => callerAuthorized(t, token));
+    const profile = tenant === undefined ? undefined : tenantPoster(tenant);
+    if (tenant === undefined || profile === undefined) {
+      refuse(403, 'tenant_forbidden');
+      return;
+    }
+    const env = options.env ?? process.env;
+    const apiKey = tenant.gemini_key_env === undefined ? '' : (env[tenant.gemini_key_env] ?? '').trim();
+    if (apiKey === '') {
+      failValidate('missing_key', 'gemini');
+      sendError(res, 400, 'missing_key');
+      return;
+    }
+    const owner = `tenant:${tenant.id}`;
+    const found = jobs.forImage(owner, bearer.copy_job_id);
+    if (found.kind === 'missing') {
+      refuse(404, 'not_found');
+      return;
+    }
+    if (found.kind === 'not_ready') {
+      refuse(409, 'copy_not_ready');
+      return;
+    }
+    if (found.kind === 'failed') {
+      refuse(409, 'copy_failed');
+      return;
+    }
+    const version = found.versions[(bearer.version ?? 1) - 1];
+    if (version === undefined) {
+      refuse(400, 'invalid_request');
+      return;
+    }
+    const copy = {
+      headline: version.headline,
+      sub: version.sub,
+      body: version.body,
+      selling_points: version.selling_points,
+      cta: version.cta,
+    };
+    const layout = resolveJobLayout({ template: bearer.template, format: bearer.format }, DEFAULT_FORMAT_ID);
+    if (templateHasQr(layout.template) && profile.join_link === undefined) {
+      refuse(400, 'join_link_required');
+      return;
+    }
+    const parsed = parseImageJobRequest({
+      copy,
+      approved_hash: approvedCopyHash(copy),
+      brand_text: profile.story ?? '',
+      provider: 'gemini',
+      brand_profile: profile,
+      ...(bearer.template === undefined ? {} : { template: bearer.template }),
+      ...(bearer.format === undefined ? {} : { format: bearer.format }),
+    });
+    if (parsed === undefined) {
+      refuse(400, 'invalid_request');
+      return;
+    }
+    admitImage(res, owner, parsed, () => apiKey, {
+      tenant,
+      ...(bearer.deliver_to === undefined ? {} : { deliverTo: bearer.deliver_to }),
+      ...(options.discord === undefined ? {} : { discord: options.discord }),
+    });
+  }
+
+  // The bearer GET view of an image job: the composed PNG, not the raw
+  // picture the cookie page keeps for revisions (it doubles the size).
+  function bearerImageView(view: ImageJobView): Omit<ImageJobView, 'result'> & { result?: Omit<NonNullable<ImageJobView['result']>, 'picture'> } {
+    if (view.result === undefined) {
+      const { result: _none, ...rest } = view;
+      return rest;
+    }
+    const { picture: _picture, ...result } = view.result;
+    return { ...view, result };
+  }
+
   // Only the chosen provider's key header may be present: a key for another
   // provider is refused (undefined), never forwarded and never ignored.
   // An empty string means the chosen provider's header was missing.
@@ -343,6 +447,22 @@ export function createPosterService(options: PosterServiceOptions): Server {
       sendError(res, 400, 'invalid_request');
       return;
     }
+    admitImage(res, owner, request, (recompose) => (recompose ? '' : keyOf(req, request.provider)));
+  }
+
+  // The validate node of an image job and its submit, shared by the cookie
+  // route and the bearer route. `keyFor` gives the provider key for the job:
+  // undefined means the key source was refused, '' means it is missing.
+  function admitImage(
+    res: ServerResponse,
+    owner: string,
+    request: ImageJobRequest,
+    keyFor: (recompose: boolean) => string | undefined,
+    delivery?: ImageDeliveryOpts,
+  ): void {
+    const failValidate = (code: PosterErrorCode, provider?: Provider): void => {
+      logLine(sink, 'node_fail', { node: 'validate', code, ...(provider === undefined ? {} : { provider }) });
+    };
     // The approved-copy gate: only the copy the member approved may become a
     // poster. The hash pins it to the canonical Markdown bytes.
     if (approvedCopyHash(request.copy) !== request.approved_hash) {
@@ -424,7 +544,7 @@ export function createPosterService(options: PosterServiceOptions): Server {
     // A recompose makes no model call and needs no key. A template or
     // format switch is a new picture, so it needs the key.
     const recompose = request.previous !== undefined && request.comment === undefined && !layout.switched;
-    const apiKey = recompose ? '' : keyOf(req, request.provider);
+    const apiKey = keyFor(recompose);
     if (apiKey === undefined) {
       failValidate('invalid_request', request.provider);
       sendError(res, 400, 'invalid_request');
@@ -436,7 +556,7 @@ export function createPosterService(options: PosterServiceOptions): Server {
       return;
     }
     logLine(sink, 'node_end', { node: 'validate', provider: request.provider });
-    const outcome = imageJobs.submit(owner, effective, apiKey);
+    const outcome = imageJobs.submit(owner, effective, apiKey, delivery);
     if (outcome.kind === 'too_many_jobs') {
       sendError(res, 429, 'too_many_jobs');
       return;
@@ -509,6 +629,33 @@ export function createPosterService(options: PosterServiceOptions): Server {
       await submitBearer(req, res, token);
       return;
     }
+    if (token !== undefined && method === 'POST' && path === '/v1/image-jobs') {
+      await submitBearerImage(req, res, token);
+      return;
+    }
+    const imageMatchEarly = IMAGE_JOB_PATH.exec(path);
+    if (token !== undefined && method === 'GET' && imageMatchEarly) {
+      if (anyKeyHeader(req)) {
+        sendError(res, 400, 'invalid_request');
+        return;
+      }
+      const tenant = tryTenants().find((t) => callerAuthorized(t, token));
+      if (tenant === undefined || tenantPoster(tenant) === undefined) {
+        sendError(res, 403, 'tenant_forbidden');
+        return;
+      }
+      let id: string;
+      try {
+        id = decodeURIComponent(imageMatchEarly[1] ?? '');
+      } catch {
+        sendError(res, 404, 'not_found');
+        return;
+      }
+      const view = imageJobs.get(`tenant:${tenant.id}`, id);
+      if (view) send(res, 200, bearerImageView(view));
+      else sendError(res, 404, 'not_found');
+      return;
+    }
     const jobMatchEarly = JOB_PATH.exec(path);
     if (token !== undefined && method === 'GET' && jobMatchEarly) {
       if (anyKeyHeader(req)) {
@@ -579,6 +726,10 @@ export function createPosterService(options: PosterServiceOptions): Server {
       else res.end();
     });
   });
+}
+
+function templateHasQr(template: Template): boolean {
+  return Object.values(template.formats).some((f) => f.zones.some((z) => z.kind === 'qr'));
 }
 
 function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
