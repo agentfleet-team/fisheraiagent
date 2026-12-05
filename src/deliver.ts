@@ -175,7 +175,9 @@ export function createTranscriptDeliverer(
       });
       return { status: 'sent', message_id: result.message_id };
     }
-    log('delivery_failed', { ...fields, code: result.code });
-    return failed(result.code);
+    // The transcript deliverer has one failure code for a post Discord refused.
+    const code = result.code === 'attachment_too_large' ? 'delivery_failed' : result.code;
+    log('delivery_failed', { ...fields, code });
+    return failed(code);
   };
 }

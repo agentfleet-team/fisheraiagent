@@ -20,7 +20,8 @@ export interface DiscordChannel {
 
 export interface DiscordAttachment {
   name: string;
-  data: string;
+  // A string is UTF-8 text (copy.md); a Uint8Array is sent byte for byte.
+  data: string | Uint8Array;
   mimeType?: string;
 }
 
@@ -48,7 +49,18 @@ export interface TenantDeliveryMessage {
 
 export type TenantDeliveryResult =
   | { status: 'sent'; message_id: string }
-  | { status: 'failed'; code: 'delivery_failed' | 'delivery_refused' | 'invalid_config' };
+  | {
+      status: 'failed';
+      code: 'delivery_failed' | 'delivery_refused' | 'invalid_config' | 'attachment_too_large';
+    };
+
+// Discord's bot upload cap is near 10 MiB (not verified live); a larger
+// attachment is a fixed failure before any post.
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+function attachmentBytes(data: string | Uint8Array): number {
+  return typeof data === 'string' ? Buffer.byteLength(data, 'utf8') : data.byteLength;
+}
 
 // The message may be built lazily: deliverToTenant calls it only after the
 // target is authorized, so a refused target costs no metadata or rendering.
@@ -198,9 +210,15 @@ export async function deliverToTenant(
   }
   try {
     const message = typeof input === 'function' ? await input() : input;
+    if (message.attachment !== undefined && attachmentBytes(message.attachment.data) > MAX_ATTACHMENT_BYTES) {
+      return { status: 'failed', code: 'attachment_too_large' };
+    }
     const message_id = await api.postMessage(target, message.content, message.attachment);
     return { status: 'sent', message_id };
-  } catch {
+  } catch (err) {
+    if (err instanceof DiscordError && err.status === 413) {
+      return { status: 'failed', code: 'attachment_too_large' };
+    }
     return { status: 'failed', code: 'delivery_failed' };
   }
 }
