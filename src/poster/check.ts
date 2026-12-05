@@ -604,9 +604,11 @@ function dedupeHints(lines: readonly string[]): string[] {
 
 // The hints of one version: one fixed member hint for each failed scorer row
 // (the scorer's own reason text never reaches the member), the quality checks,
-// then the code hints. Each hint reaches the member once.
-function versionHints(score: VersionScore | undefined, quality: readonly string[], code: readonly string[], language: MemberLanguage, industry?: string): string[] {
-  const rows = (score?.failedRows ?? []).flatMap((key) => memberHint(key, language, industry) ?? []);
+// then the code hints. Each hint reaches the member once. G2 compares the
+// three versions, so it stays off a result that ships fewer than three (#291).
+const VERSIONS_COMPARED = 3;
+function versionHints(score: VersionScore | undefined, quality: readonly string[], code: readonly string[], language: MemberLanguage, shipping: number, industry?: string): string[] {
+  const rows = (score?.failedRows ?? []).filter((key) => key !== 'G2' || shipping >= VERSIONS_COMPARED).flatMap((key) => memberHint(key, language, industry) ?? []);
   const own = quality.map(capital).filter((r) => memberTextProblem(r) === undefined);
   return dedupeHints([...rows, ...own, ...code]).slice(0, 12);
 }
@@ -741,7 +743,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: [...facts, ...versionFactProblems] };
   const versions: CopyVersion[] = drafts.map(
     ({ life_forces: _life, considered: _considered, headline_leads: _leads, learned_want: _learned, hook: _hook, formula: _formula, ...v }, i) => {
-      const hints = versionHints(sources.scores?.[i], quality[i] ?? [], [...(codeHints[i] ?? []), ...(propositionAdvice.length > 0 ? [PROPOSITION_HINT] : []), ...advice24], languageOf(sources.brief), sources.industry);
+      const hints = versionHints(sources.scores?.[i], quality[i] ?? [], [...(codeHints[i] ?? []), ...(propositionAdvice.length > 0 ? [PROPOSITION_HINT] : []), ...advice24], languageOf(sources.brief), shipping.length, sources.industry);
       return hints.length === 0 ? v : { ...v, hints };
     },
   );
@@ -1006,7 +1008,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   if (problems.length > 0) return { ok: false, kind: 'unreadable', problems: [...problems, ...facts] };
   if (facts.length > 0) return { ok: false, kind: 'invented', problems: facts };
   const lead = patch.life_forces?.[0];
-  const hints = versionHints(sources.score, quality, [...claimed.hints, ...procedureHints(`${draftText(draft)}\n${version.note ?? ''}`, sources.position, false, languageOf(sources.brief), sources.industry)], languageOf(sources.brief), sources.industry);
+  const hints = versionHints(sources.score, quality, [...claimed.hints, ...procedureHints(`${draftText(draft)}\n${version.note ?? ''}`, sources.position, false, languageOf(sources.brief), sources.industry)], languageOf(sources.brief), 1, sources.industry);
   const unsupported = sources.score?.unsupported === true || rivalHits.length > 0 ? [0] : [];
   const named = sources.score?.unsupported === true ? namedClaims(sources.score.claimsReason, memberText) : [];
   const pass: CheckPass = {
