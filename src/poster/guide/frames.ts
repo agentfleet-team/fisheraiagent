@@ -136,7 +136,7 @@ export const FRAME_LIBRARY: readonly Frame[] = [
     definition: 'Cialdini\'s unity principle: a shared identity ("we"), distinct from liking',
     use_when: 'brand identity lines',
     guardrail:
-      'social proof only with a real review; scarcity only with a real seat or time limit; reciprocity only with a real gift. Fake scarcity is a legal problem, not a tactic',
+      'social proof only with a real review; scarcity only with a real quantity or time limit; reciprocity only with a real gift. Fake scarcity is a legal problem, not a tactic',
     source: 'src-frames-unity',
     confidence: 'HIGH',
     confidence_note: 'HIGH for unity only; reciprocity, commitment, social proof, authority, liking and scarcity are LOW (search snippets)',

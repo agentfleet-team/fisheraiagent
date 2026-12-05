@@ -113,6 +113,7 @@ const PINNED: Record<string, string> = {
   'copy-guide-v1h': '868ef04f565a0681c8d3595d694f36ad86e5d6c6ba1827e8a3163efd60f61064',
   'copy-guide-v1i': '89dfb68a9d583566335c31b099b7a910ff0a62c5f937b33a0e8be6bdee5d4865',
   'copy-guide-v1j': '254031f88bd2ad30d337a9be26c39b03e1a13b207e0c12a835d025dca876f3df',
+  'copy-guide-v1k': '034fe002de34351087d9b70f27b10d81bb49e39cf3bb647a1fedc2e5171e6184',
 };
 
 test('prompt version: one id names one block text', () => {

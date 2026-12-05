@@ -1,0 +1,173 @@
+// #276 and #271 (intent rule 57): the writer prompt and the member suggestions
+// of a non-food member hold no food or shopfront wording, and food stays as it
+// was. The writer calls are captured through the fake provider, so the check
+// reads the exact request bodies a member's job sends (system and user).
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { checkDraft } from '../src/poster/check.js';
+import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
+import { createCopyModel } from '../src/poster/models.js';
+import { noteBlocks } from '../src/poster/guide/checks.js';
+import { INDUSTRY_ROWS, industryRow } from '../src/poster/industries.js';
+import { buildDraftPrompt, buildRevisePrompt } from '../src/poster/prompt.js';
+import type { Assumptions, ReviseRequest } from '../src/poster/contract.js';
+import { fakeProviderFetch, type FakeCall } from './fakes-poster.js';
+
+const KEY = 'SEED-GEMINI-KEY-neutral276';
+const MODEL = 'neutral-model';
+const TEA = JSON.parse(readFileSync(new URL('./fixtures/poster/golden/tea.json', import.meta.url), 'utf8')) as {
+  brief: string;
+  brand_text: string;
+  model_output: Record<string, unknown> & { versions: Record<string, unknown>[] };
+};
+
+// What a non-food writer message never holds (ticket A2). The named exceptions
+// (the desire-2 rows and the "never holds" CTA line) are not on this list.
+const FORBIDDEN = ['prefer food', 'real seat', 'shown as served', '訂位電話', 'invent ingredients', '無菜單料理', 'hours and menu'];
+const leaks = (text: string): string[] => FORBIDDEN.filter((phrase) => text.includes(phrase));
+
+const previous = { headline: '施工估價先規劃', sub: '工程估價與現場勘查服務', body: '安排工程估價。', selling_points: [], cta: '立即洽詢' };
+
+async function finish(store: CopyJobStore, id: string): Promise<CopyJobView> {
+  for (let i = 0; i < 400; i += 1) {
+    const view = store.get('m', id);
+    if (view && (view.status === 'done' || view.status === 'failed')) return view;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error('job did not finish');
+}
+
+// One job through the fake provider; the writer calls it sent, as request body text.
+async function writerBodies(industry: string, language: 'en' | 'zh', kind: 'draft' | 'revise'): Promise<string[]> {
+  const calls: FakeCall[] = [];
+  const texts = kind === 'draft' ? [JSON.stringify(TEA.model_output)] : [JSON.stringify({ changes: { headline: 'A shorter headline' } })];
+  const store = new CopyJobStore({
+    logSink() {},
+    modelFactory: (provider, apiKey) =>
+      createCopyModel({ provider, apiKey, model: MODEL, fetchImpl: fakeProviderFetch({ provider: 'gemini', apiKey: KEY, texts, calls }, MODEL) }),
+  });
+  const brief = language === 'en' ? 'Make a poster for our new service.' : '為新服務做一張海報';
+  const comment = language === 'en' ? 'make the sub shorter' : '改短一點';
+  const base = { brief, brand_text: language === 'en' ? 'We offer a new service.' : '提供新服務', provider: 'gemini' as const, brand_profile: { industry } };
+  const out = store.submit('m', kind === 'draft' ? { ...base, purpose: 'conversion' as const } : { ...base, previous, comment }, KEY);
+  assert.equal(out.kind, 'accepted');
+  if (out.kind !== 'accepted') throw new Error('not accepted');
+  await finish(store, out.jobId);
+  assert.ok(calls.length >= 1, 'the fake provider saw a writer call');
+  return calls.map((c) => c.body);
+}
+
+test('A2: the leak check can fail: each seeded phrase is caught', () => {
+  for (const phrase of FORBIDDEN) assert.deepEqual(leaks(`a line with ${phrase} in it`), [phrase]);
+  assert.deepEqual(leaks('a clean line'), []);
+});
+
+test('A2: captured writer messages of construction and professional services hold no food or shopfront wording', async () => {
+  for (const industry of ['construction', 'professional-services']) {
+    for (const language of ['en', 'zh'] as const) {
+      for (const kind of ['draft', 'revise'] as const) {
+        const bodies = await writerBodies(industry, language, kind);
+        for (const body of bodies) {
+          assert.deepEqual(leaks(body), [], `${industry} ${language} ${kind}`);
+          // The named exceptions stay: the desire-2 row of the Life Force 8 table.
+          assert.ok(body.includes('enjoyment of food and beverages'), `${industry} ${language} ${kind}: the desire-2 row stays`);
+          // The neutral replacements of the three code residues are in the system message.
+          assert.ok(body.includes('usual desires of the category or social approval'), `${industry} ${language} ${kind}: lf8 residue`);
+          assert.ok(body.includes('real quantity or time limit'), `${industry} ${language} ${kind}: frames residue`);
+          assert.ok(body.includes('hours and offer factual'), `${industry} ${language} ${kind}: blindspots residue`);
+        }
+      }
+    }
+  }
+});
+
+test('A2: the "never holds" CTA line for a non-food industry stays in the user message', async () => {
+  const row = industryRow('professional-services');
+  const body = (await writerBodies('professional-services', 'zh', 'draft'))[0] ?? '';
+  const line = row.cta_blocked.length === 0 ? undefined : `A call to action never holds ${row.cta_blocked.join(', ')} for this brand.`;
+  assert.ok(line !== undefined && body.includes(line), 'the row blocks the food verbs and the user message names them');
+});
+
+// --- A6: the proof row of the request prompt -------------------------------------------------------
+
+const assumed: Assumptions = { purpose: { value: 'conversion', given: true }, audience: { value: '業主', given: false }, platform: { value: 'Facebook', given: false } };
+const draftPrompt = (industry: string): string => buildDraftPrompt({ brief: 'A poster', brand_text: 'text', purpose: 'conversion', brand_profile: { industry } });
+const revisePrompt = (industry: string): string =>
+  buildRevisePrompt({ brief: 'A poster', brand_text: 'text', provider: 'gemini', brand_profile: { industry }, previous, comment: 'shorter' } as ReviseRequest, assumed);
+
+test('A6: the proof row of the draft and revise request lists the photo in the industry wording', () => {
+  for (const build of [draftPrompt, revisePrompt]) {
+    const food = build('food');
+    assert.ok(food.includes('A photo of the product as served'));
+    assert.ok(!food.includes('A photo of the real product or finished work'));
+    for (const industry of ['construction', 'professional-services', 'general']) {
+      const text = build(industry);
+      assert.ok(text.includes('A photo of the real product or finished work'), industry);
+      assert.ok(!text.includes('as served'), industry);
+    }
+  }
+});
+
+test('A6: the proof row keeps its decision cell and the closing sentence as the guide writes them', () => {
+  const row = draftPrompt('construction').split('\n').find((l) => l.startsWith('| 8 Proof |')) ?? '';
+  assert.ok(row.includes(`"Decide '4 none' only when they already said none."`));
+  assert.ok(row.includes('"Never invent a star, a quote, or a crossed-out price."'));
+  assert.ok(row.includes('A real customer review, pasted in'));
+});
+
+// --- A4: the destinations of the 2.12 suggestion (#271) ---------------------------------------------
+
+const FACTS = { purpose: 'social', proof_supplied: true, channel_named: true, date_named: true, audience_named: true, laws: [] as string[] };
+const suggestion = (industry: string | undefined): string[] => noteBlocks({ ...FACTS, ...(industry === undefined ? {} : { industry }) }, false).suggestions('收藏起來');
+
+test('A4: the food social suggestion is the line it was before the change', () => {
+  // Pinned from main cfe9466 (the 2.12 row held "[預約]、查看地圖或到店", which fillSlots prints after the space).
+  assert.ok(suggestion('food').includes('行動：收藏起來，可改為 預約、查看地圖或到店'));
+});
+
+test('A4: every row fills the 2.12 destination slot from its own value; no slot or literal 去處 ships', () => {
+  const expected: Record<string, string> = {
+    general: '預約或私訊',
+    food: '預約、查看地圖或到店',
+    lodging: '預約或查看地圖',
+    retail: '查看地圖或到店',
+    construction: '洽詢或預約估價',
+    manufacturing: '洽詢或索取型錄',
+    'interior-design': '預約丈量或參觀作品',
+    'professional-services': '預約諮詢',
+  };
+  assert.deepEqual(INDUSTRY_ROWS.map((r) => r.id), Object.keys(expected));
+  for (const row of INDUSTRY_ROWS) {
+    assert.equal(row.cta_destinations, expected[row.id]);
+    const lines = suggestion(row.id).filter((l) => l.startsWith('行動：'));
+    assert.deepEqual(lines, [`行動：收藏起來，可改為 ${expected[row.id]}`], row.id);
+  }
+  for (const text of [...suggestion(undefined), ...suggestion('unknown-industry')]) assert.ok(!text.includes('去處') && !/[\[\]]/.test(text));
+});
+
+test('A4: construction and manufacturing suggestions hold no shopfront wording', () => {
+  for (const industry of ['construction', 'manufacturing']) {
+    const text = suggestion(industry).join('\n');
+    assert.ok(text.includes('行動：'), `${industry}: the action line is there`);
+    for (const word of ['到店', '查看地圖', '去處']) assert.ok(!text.includes(word), `${industry}: ${word}`);
+  }
+});
+
+// --- A5: the note pattern (2.9) ---------------------------------------------------------------------
+
+function noteResult(note: string, industry: string, brief = `${TEA.brief} ${note}`): boolean {
+  const raw = JSON.stringify({ ...TEA.model_output, versions: TEA.model_output.versions.map((v, i) => (i === 0 ? { ...v, note } : v)) });
+  return checkDraft(raw, { brief, brandText: TEA.brand_text, givenPurpose: 'conversion', industry }).ok;
+}
+
+test('A5: a phone note passes for food and for any other industry, and a note with no path is still refused', () => {
+  for (const industry of ['food', 'construction']) {
+    for (const note of ['訂位電話 02-2345-6789', '訂位電話請洽門市', '02-2345-6789', '洽詢專線 02-2345-6789', '0912-345-678']) {
+      assert.equal(noteResult(note, industry), true, `${industry}: ${note}`);
+    }
+    // Control: the check can fail.
+    assert.equal(noteResult('A nice winter cup', industry), false);
+    assert.equal(noteResult('02-2345-6789', industry, TEA.brief), false, 'a phone the sources lack');
+  }
+});

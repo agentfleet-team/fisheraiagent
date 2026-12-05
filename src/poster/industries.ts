@@ -30,6 +30,9 @@ const rowSchema = z.object({
   lf_defaults: z.array(z.number().int().min(1).max(8)).max(3),
   cta_verbs: verbsSchema,
   cta_blocked: z.array(z.string().min(1)),
+  // The places a social post's call to action may send people (#271, rule 57); the
+  // 2.12 suggestion note fills its [去處] slot from this value.
+  cta_destinations: z.string().min(1).max(40),
   // Ids of the term sets in guides/data/vocabulary-sets.json whose terms this industry's
   // delivered copy and reply never hold (#275, rule 57). Empty: no check.
   vocabulary_blocked: z.array(z.string().regex(/^[a-z][a-z-]*$/)).max(8),

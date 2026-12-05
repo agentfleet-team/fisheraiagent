@@ -34,7 +34,7 @@ export const BLIND_SPOTS: readonly BlindSpot[] = [
   },
   {
     id: 'B2',
-    rule: 'For answer engines, keep the brand name, address, hours and menu factual and consistent, because an answer can only cite what is true. Do not write keyword-stuffed copy for them. Do not quote a click-through lift.',
+    rule: 'For answer engines, keep the brand name, address, hours and offer factual and consistent, because an answer can only cite what is true. Do not write keyword-stuffed copy for them. Do not quote a click-through lift.',
     applies_to: ['copy'],
     source: 'src-geo',
     confidence: 'LOW',

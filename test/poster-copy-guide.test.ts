@@ -172,7 +172,7 @@ test('guide: the draft and revise prompts carry the ported content, and the vers
   for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) {
     assert.ok(system.includes(COPY_GUIDE_BLOCK));
   }
-  assert.equal(COPY_PROMPT_VERSION, 'copy-guide-v1j');
+  assert.equal(COPY_PROMPT_VERSION, 'copy-guide-v1k');
   assert.deepEqual(Object.keys(GUIDE_DATA_VERSIONS).sort(), ['blindspots', 'checklist', 'checks', 'expert', 'frames', 'latin', 'lf8', 'position', 'procedures', 'reply']);
   for (const v of Object.values(GUIDE_DATA_VERSIONS)) assert.match(v, /-v\d/);
 });

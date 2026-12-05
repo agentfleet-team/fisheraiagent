@@ -2,7 +2,7 @@
 section: "2.12"
 ids: ["CP-15"]
 heading: "Notes and suggestions (CP-15) — guide v1 (generic text, translated where marked)"
-sha256: e894c47001e63987b358806abdbf5657bec50f39126e44d8628dc96e7377d3fb
+sha256: a8ae86849e51266486776733e71ac70059f0329765d21e46b0b2bcb3b3bb7fdc
 generated_by: port_extract.py (verbatim copy; do not edit by hand)
 ---
 Closed fact set (CONTRACT): `purpose, proof_supplied, channel_named, date_named, audience_named, cta_verb`. `notes_max: 5`. Titles (verbatim): notes "行銷提醒", suggestions "可以這樣調整".
@@ -16,6 +16,6 @@ Closed fact set (CONTRACT): `purpose, proof_supplied, channel_named, date_named,
 | note | `not audience_named` | "對象是第一次接觸的新顧客，還是已經認識的老顧客？會影響要不要先說明" |
 | note | jurisdiction pack | "[行業] 廣告不能寫療效、第一／唯一／100%、虛構限量或價格（[法規]）" |
 | suggestion | `purpose != social` | "行動：{{cta}}，可改為分享、收藏或標記朋友" |
-| suggestion | `purpose == social` | "行動：{{cta}}，可改為 [預約]、查看地圖或到店" |
+| suggestion | `purpose == social` | "行動：{{cta}}，可改為 [去處]" |
 | suggestion | `not channel_named` | "可指定平台與尺寸，例如：FB、IG、Threads…；尺寸可指定為：4:5 動態貼文（1440×1800）、9:16 限時動態／Reels（1440×2560）、1:1 方形（1080×1080）" |
 | suggestion | `not proof_supplied` | "加上真實評價或優惠內容當證明（選項）" |

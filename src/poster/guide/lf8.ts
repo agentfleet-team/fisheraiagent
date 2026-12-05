@@ -61,7 +61,7 @@ const LF8_ENGLISH: readonly Omit<LifeForce, 'owner'>[] = [
   {
     id: 4,
     name: 'sexual companionship',
-    use_when: 'only when the brief is explicitly about a couple or romance; even then prefer food or social approval for family-oriented brands',
+    use_when: 'only when the brief is explicitly about a couple or romance; even then prefer the usual desires of the category or social approval for family-oriented brands',
     avoid_when: 'any family or child-oriented brief',
     source: 'src-lf8-list',
     confidence: 'HIGH',

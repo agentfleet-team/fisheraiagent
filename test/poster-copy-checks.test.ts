@@ -159,8 +159,15 @@ test('checklist: the scorer is asked the judge rows of the purpose and must answ
 // --- each loaded value has one consumer -----------------------------------------
 
 test('prompt: the writer holds the menus as copied; the rubric, the pack and the reply rules have one consumer each', () => {
-  const menus = expertSection('section-2-7.md').trim();
-  for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) assert.ok(system.includes(menus), 'the menus are in the writer prompt');
+  // The proof menu row is not in the shared system block: the request prompt renders it in the industry's words (#276).
+  const menuLines = expertSection('section-2-7.md').trim().split('\n');
+  const proofRow = menuLines.filter((l) => l.startsWith('| 8 Proof |'));
+  assert.equal(proofRow.length, 1, 'the guide holds one proof row');
+  const menus = menuLines.filter((l) => !l.startsWith('| 8 Proof |')).join('\n');
+  for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) {
+    assert.ok(system.includes(menus), 'the menus are in the writer prompt');
+    assert.ok(!system.includes(proofRow[0] ?? ''), 'the proof row is not in the shared writer prompt');
+  }
   // The rubric and claims rules go to the scorer only; the pack rows to the claim check; the reply rules to the result.
   for (const file of ['section-2-11.md', 'section-2-13.md', 'section-2-16.md', 'section-2-12.md', 'section-3-1.md']) {
     const body = expertSection(file).trim();
