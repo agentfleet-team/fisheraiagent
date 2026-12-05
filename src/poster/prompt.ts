@@ -1,7 +1,7 @@
 import { COPY_GUIDE_BLOCK } from './copyprompt.js';
 import { industryRow } from './industries.js';
 import { MAX_FAB } from './guide/expert.js';
-import { MAX_QUESTIONS, proofMenuLines } from './guide/checks.js';
+import { MAX_QUESTIONS, industryMenuLines } from './guide/checks.js';
 import { positionPromptLines, positionSourceLines } from './guide/position.js';
 import { memberWords, replyLocale, replyPromptLines, toneFor } from './guide/replystyle.js';
 import { OPEN_FIELDS } from './contract.js';
@@ -99,7 +99,7 @@ export function buildDraftPrompt(request: PromptRequest): string {
     ...replyLines(request),
     ...lfDefaultLines(request),
     ...ctaVerbLines(request),
-    ...proofMenuLines(request.brand_profile?.industry),
+    ...industryMenuLines(request.brand_profile?.industry),
     'Write the three versions as the JSON object.',
   ].join('\n');
 }
@@ -178,7 +178,7 @@ export function buildRevisePrompt(request: ReviseRequest, assumptions: Assumptio
     ...replyLines(request),
     ...lfDefaultLines(request),
     ...ctaVerbLines(request),
-    ...proofMenuLines(request.brand_profile?.industry),
+    ...industryMenuLines(request.brand_profile?.industry),
     'Write the revision as the {"changes": {...}} object.',
   ].join('\n');
 }

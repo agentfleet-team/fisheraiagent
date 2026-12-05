@@ -84,10 +84,10 @@ export const PROCEDURE_GUIDE_LINES: readonly string[] = [
   'Positioning procedures (internal; never name them, an id, the word ladder, rung or Sharp to the member). Apply a row when its trigger holds and its inputs are given. When an input is missing, skip the row: never guess, never invent a rival or a rank, and never ask the member for it in jargon:',
   ...PROCEDURES.map(lineOf),
   'Balance the brand\'s place in the customer\'s mind with how people find and buy, and with the signs customers already know it by: apply them together at the purpose stage. Neither alone decides the copy.',
-  'When the POSITION block holds an address, opening hours or how to order, at least one version carries a find-and-buy line (where to find the shop, when it is open or how to order), copied word for word from those lines, whatever the purpose. For a small shop with limited capacity this means easy to find and easy to buy, never a push to reach everyone.',
+  'When the POSITION block holds an address, opening hours or how to order, at least one version carries a find-and-buy line (where to find the business, when it is open or how to order), copied word for word from those lines, whatever the purpose. For a small business with limited capacity this means easy to find and easy to buy, never a push to reach everyone.',
   'When the POSITION block holds a signature phrase or signature marks, every version reuses one or two of them (never all three or more) before it adds a fresh message; the phrase stays word for word and a mark keeps the name the member gave it.',
   'A rank claim keeps its scope in the same sentence: the place, the period or the measure the proof item names. A rank claim without that scope is rewritten as a plain claim the member can verify.',
-  'A contrast never names a rival, a brand or a shop. Use one verifiable fact about the usual choice, then name what the brand offers instead. The lines marked reasoning only are for your thinking and never appear in the copy.',
+  'A contrast never names a rival, a brand or a business. Use one verifiable fact about the usual choice, then name what the brand offers instead. The lines marked reasoning only are for your thinking and never appear in the copy.',
   'A red flag or an unstable one-word choice is advice for the member, never a reason to refuse a poster.',
 ];
 

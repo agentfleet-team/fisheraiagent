@@ -26,7 +26,7 @@ import {
   LIFE_FORCE_8,
 } from './guide/lf8.js';
 
-export const COPY_PROMPT_VERSION = 'copy-guide-v1k';
+export const COPY_PROMPT_VERSION = 'copy-guide-v1l';
 
 // The data modules under ./guide carry their own version ids. The prompt
 // version above moves with every edit to this block or to any of them; the
@@ -100,7 +100,7 @@ export const COPY_GUIDE_LINES: readonly string[] = [
   'A driver sets the angle only. It never licenses a fact: a driver does not allow a number, a price, a date, an award, a claim, a name or a link the sources lack.',
   'Professional checks you apply for the member, who may not know them. Never ask the member about them and never name them:',
   ...blindSpotLines,
-  '"angle" names the version\'s approach in plain member words (for example "store visit with friends") — never a frame name, a driver name, a code or a number, and no two versions share a label.',
+  '"angle" names the version\'s approach in plain member words (for example "an easy first step") — never a frame name, a driver name, a code or a number, and no two versions share a label.',
   '"feeling" is one plain phrase naming the human want the version leans on, shaped by the drivers without naming them.',
   '"life_forces" holds the driver numbers, one or two, for the internal record only. The first number is the driver the headline leads with.',
   '"learned_want" (optional, one number from 1 to 9) records the one learned want the version adds, for the internal record only.',

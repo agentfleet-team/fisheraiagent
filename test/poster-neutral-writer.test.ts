@@ -10,7 +10,7 @@ import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { noteBlocks } from '../src/poster/guide/checks.js';
 import { INDUSTRY_ROWS, industryRow } from '../src/poster/industries.js';
-import { buildDraftPrompt, buildRevisePrompt } from '../src/poster/prompt.js';
+import { SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE, buildDraftPrompt, buildRevisePrompt } from '../src/poster/prompt.js';
 import type { Assumptions, ReviseRequest } from '../src/poster/contract.js';
 import { fakeProviderFetch, type FakeCall } from './fakes-poster.js';
 
@@ -87,6 +87,72 @@ test('A2: the "never holds" CTA line for a non-food industry stays in the user m
   const body = (await writerBodies('professional-services', 'zh', 'draft'))[0] ?? '';
   const line = row.cta_blocked.length === 0 ? undefined : `A call to action never holds ${row.cta_blocked.join(', ')} for this brand.`;
   assert.ok(line !== undefined && body.includes(line), 'the row blocks the food verbs and the user message names them');
+});
+
+// --- #286 A2: the shopfront wording that stays out of every non-food writer message ---------------------
+// The scan reads calls[0] only (system and user). The repair call echoes the fake
+// reply, which holds "a counter card in the shop", so a scan of every call turns
+// red for a reason that is not in the prompt.
+
+const SHOPFRONT = ['recipes', 'appetite', 'walk in', 'group booking', 'last sitting', 'store visit with friends', 'the shop', 'shops', 'a shop', 'capacity-limited shops', 'hours and menu'];
+const shopLeaks = (text: string): string[] => SHOPFRONT.filter((phrase) => text.toLowerCase().includes(phrase));
+
+test('#286 A2: the shopfront leak check can fail: each seeded phrase is caught', () => {
+  for (const phrase of SHOPFRONT) assert.ok(shopLeaks(`a line with ${phrase} in it`).includes(phrase), phrase);
+  assert.deepEqual(shopLeaks('a clean line'), []);
+});
+
+test('#286 A2: the first writer call of five non-food industries holds no shopfront wording', async () => {
+  for (const industry of ['construction', 'professional-services', 'manufacturing', 'interior-design', 'general']) {
+    for (const language of ['en', 'zh'] as const) {
+      for (const kind of ['draft', 'revise'] as const) {
+        const first = (await writerBodies(industry, language, kind))[0] ?? '';
+        const where = `${industry} ${language} ${kind}`;
+        assert.deepEqual(shopLeaks(first), [], where);
+        // The named exceptions stay: the desire-2 row, the "never holds" CTA line (a row that blocks verbs) and how to order.
+        assert.ok(first.includes('enjoyment of food and beverages'), `${where}: the desire-2 row stays`);
+        assert.ok(first.includes('how to order'), `${where}: how to order stays`);
+        assert.ok(industryRow(industry).cta_blocked.length > 0, `${where}: the industry row blocks CTA verbs`);
+        assert.ok(first.includes('A call to action never holds'), `${where}: the CTA ban line stays`);
+        // The neutral replacements.
+        assert.ok(first.includes('a confirmed count or a confirmed deadline'), `${where}: B15`);
+        assert.ok(first.includes('an easy first step'), `${where}: angle example`);
+        assert.ok(first.includes('where to find the business'), `${where}: find-and-buy`);
+      }
+    }
+  }
+});
+
+// --- #286 A3: menu 5 in the request prompt -------------------------------------------------------------
+
+const menuRow = (prompt: string, start: string): string => prompt.split('\n').find((l) => l.startsWith(start)) ?? '';
+const RAW_OPTIONS = ['walk in', 'group booking', 'map or profile', 'message/chat'];
+
+test('#286 A3: the CTA destination row of the draft and revise request is in the industry wording', () => {
+  for (const build of [draftPrompt, revisePrompt]) {
+    const food = menuRow(build('food'), '| 5 CTA destination |');
+    assert.ok(food.includes('Come to the shop'));
+    assert.ok(food.includes('Book as a group'));
+    for (const industry of ['construction', 'manufacturing', 'interior-design']) {
+      const row = menuRow(build(industry), '| 5 CTA destination |');
+      assert.ok(row.includes('Visit the site') && row.includes('Arrange a group visit'), industry);
+      assert.ok(!row.includes('shop'), industry);
+    }
+    const services = menuRow(build('professional-services'), '| 5 CTA destination |');
+    assert.ok(services.includes('Visit in person'));
+    assert.ok(!services.includes('shop'));
+    for (const industry of ['food', 'construction', 'professional-services', 'general']) {
+      const row = menuRow(build(industry), '| 5 CTA destination |');
+      for (const raw of RAW_OPTIONS) assert.ok(!row.includes(raw), `${industry}: no raw option key ${raw}`);
+    }
+  }
+});
+
+test('#286 A3: the shared system prompt holds no CTA destination row', () => {
+  for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) {
+    assert.ok(!system.includes('5 CTA destination'));
+    assert.ok(!system.includes('Come to the shop'));
+  }
 });
 
 // --- A6: the proof row of the request prompt -------------------------------------------------------

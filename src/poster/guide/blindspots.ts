@@ -113,7 +113,7 @@ export const BLIND_SPOTS: readonly BlindSpot[] = [
   },
   {
     id: 'B15',
-    rule: 'Scarcity only with a confirmed count or a confirmed last sitting. Show a customer\'s face only with a confirmation the member records.',
+    rule: 'Scarcity only with a confirmed count or a confirmed deadline. Show a customer\'s face only with a confirmation the member records.',
     applies_to: ['copy', 'image'],
     source: 'src-scarcity',
   },
