@@ -10,6 +10,7 @@ import { CopyJobStore } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { buildDraftPrompt, buildRevisePrompt, SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE } from '../src/poster/prompt.js';
 import { fakeProviderFetch } from './fakes-poster.js';
+import { foodHit } from './industry-food.js';
 import { parseImageJobRequest, approvedCopyHash, INDUSTRY_IDS, type Assumptions, type ReviseRequest } from '../src/poster/contract.js';
 import { FORMATS } from '../src/poster/formats.js';
 import { buildImagePrompt } from '../src/poster/imageprompt.js';
@@ -323,4 +324,67 @@ test('A4: the food profile output is byte-identical to the golden captured from 
   const now = foodSnapshot();
   assert.deepEqual(Object.keys(now), Object.keys(golden));
   for (const key of Object.keys(golden)) assert.equal(JSON.stringify(now[key]), JSON.stringify(golden[key]), `food golden: ${key}`);
+});
+
+// #243: a non-food industry never holds food wording in its row data or member strings (rule 57).
+const NON_FOOD_IDS = ['construction', 'manufacturing', 'interior-design', 'professional-services', 'general'] as const;
+type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+const ROWS_FILE = new URL('../guides/data/industries.json', import.meta.url);
+const rowFile = (): { rows: Array<{ id: string } & Record<string, Json>> } => JSON.parse(readFileSync(ROWS_FILE, 'utf8'));
+
+// Every string value of a row, with its path. Keys are not scanned.
+const stringValues = (value: Json, path: string): Array<[string, string]> => {
+  if (typeof value === 'string') return [[path, value]];
+  if (Array.isArray(value)) return value.flatMap((v, i) => stringValues(v, `${path}[${i}]`));
+  if (value !== null && typeof value === 'object') return Object.entries(value).flatMap(([k, v]) => stringValues(v, `${path}.${k}`));
+  return [];
+};
+const foodInRows = (rows: Array<{ id: string } & Record<string, Json>>): string[] =>
+  rows
+    .filter((r) => (NON_FOOD_IDS as readonly string[]).includes(r.id))
+    .flatMap((r) => stringValues(r, r.id))
+    .filter(([, text]) => foodHit(text) !== undefined)
+    .map(([path, text]) => `${path}: ${text}`);
+
+test('243-A4: no non-food industry row holds a food word; a seeded word in any field is caught', () => {
+  const file = rowFile();
+  assert.deepEqual(NON_FOOD_IDS.filter((id) => !file.rows.some((r) => r.id === id)), [], 'every non-food row exists');
+  assert.deepEqual(foodInRows(file.rows), []);
+
+  const seeded = (id: string, edit: (row: Record<string, Json>) => void): string[] => {
+    const copy: typeof file = JSON.parse(JSON.stringify(file));
+    const row = copy.rows.find((r) => r.id === id);
+    assert.ok(row, id);
+    edit(row);
+    return foodInRows(copy.rows);
+  };
+  const verbs = (row: Record<string, Json>): { conversion: Json[] } => row.cta_verbs as { conversion: Json[] };
+  const hits = seeded('construction', (r) => verbs(r).conversion.push('火鍋'));
+  assert.ok(hits.some((h) => h.startsWith('construction.cta_verbs.conversion')), hits.join('\n'));
+  const surface = seeded('construction', (r) => (r.surface_words as Json[]).push('crumb'));
+  assert.ok(surface.some((h) => h.startsWith('construction.surface_words')), surface.join('\n'));
+  const hint = seeded('manufacturing', (r) => {
+    const words = r.hint_words as { zh: string };
+    words.zh = `${words.zh}口感`;
+  });
+  assert.ok(hint.some((h) => h.startsWith('manufacturing.hint_words.zh')), hint.join('\n'));
+});
+
+test('243-A5: member hints and menu labels for manufacturing and interior design hold no food word', () => {
+  for (const industry of ['manufacturing', 'interior-design']) {
+    for (const key of MEMBER_HINT_ROWS) {
+      for (const language of ['zh', 'en'] as const) {
+        const text = memberHint(key, language, industry) ?? '';
+        assert.equal(foodHit(text), undefined, `${industry} ${key} ${language}: ${text}`);
+      }
+    }
+    for (const key of Object.keys(MENU_OPTION_LABELS)) {
+      for (const language of ['zh', 'en'] as const) {
+        const text = menuLabel(key, language, industry);
+        assert.equal(foodHit(text), undefined, `${industry} ${key} ${language}: ${text}`);
+      }
+    }
+  }
+  // The food row still holds food wording, so this scan can fail.
+  assert.ok(foodHit(memberHint('6.forbidden', 'zh', 'food') ?? ''));
 });

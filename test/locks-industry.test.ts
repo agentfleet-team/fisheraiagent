@@ -9,6 +9,7 @@ import { createImageModel } from '../src/poster/imagemodels.js';
 import { CopyJobStore } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { fakeImageProviderFetch, fakeProviderFetch, type FakeCall, type FakeImageCall } from './fakes-poster.js';
+import { assertNoFood, foodHit } from './industry-food.js';
 import { TEST_PICTURE_B64 } from './poster-image-helpers.js';
 
 const GOLDEN_DIR = new URL('./fixtures/poster/golden/', import.meta.url);
@@ -17,8 +18,6 @@ const KEY = 'SEED-GEMINI-KEY-locks-industry';
 const MODEL = 'gem-model';
 const OAI_KEY = 'SEED-OPENAI-KEY-locks-industry';
 const OAI_MODEL = 'oai-img-model';
-const FOOD =
-  /\b(hotpot|tea|restaurant|bakery|latte|pizza|burger|cuisine|food|cafe|café|menu)\b|火鍋|麻辣|鍋物/iu;
 
 const PROFILE: BrandProfile = {
   name: 'Northspan Formwork',
@@ -36,22 +35,18 @@ const REPLY_PARTS: ReplyParts = {
   next: 'Would you like a shorter headline, or should I keep the hire window in view?',
 };
 
-const foodHit = (text: string): string | undefined => FOOD.exec(text)?.[0];
-const assertNoFood = (text: string, surface: string): void => {
-  const hit = foodHit(text);
-  assert.equal(hit, undefined, `${surface} holds food vocabulary ${hit}`);
-};
-
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-test('lock: recorded golden briefs cover four invented industries', async () => {
+test('lock: recorded golden briefs cover six invented industries', async () => {
   const files = readdirSync(GOLDEN_DIR).filter((f) => f.endsWith('.json')).sort();
-  assert.deepEqual(files, ['bike.json', 'mill.json', 'tea.json', 'tutor.json']);
+  assert.deepEqual(files, ['bike.json', 'mill.json', 'press.json', 'studio.json', 'tea.json', 'tutor.json']);
   const fixtures = files.map((f) => JSON.parse(readFileSync(new URL(f, GOLDEN_DIR), 'utf8')));
   assert.match(fixtures[0].brand_text ?? '', /Northgate Bike Repair/);
   assert.match(fixtures[1].brand_text ?? '', /Northspan Formwork/);
-  assert.match(fixtures[2].brand_text ?? '', /Tidewater Tea/);
-  assert.match(fixtures[3].brand_text ?? '', /Brightpath Tutoring/);
+  assert.match(fixtures[2].brand_text ?? '', /Kestrel Bracket Works/);
+  assert.match(fixtures[3].brand_text ?? '', /Alder Lane Interiors/);
+  assert.match(fixtures[4].brand_text ?? '', /Tidewater Tea/);
+  assert.match(fixtures[5].brand_text ?? '', /Brightpath Tutoring/);
 
   for (const fx of fixtures) {
     const calls: FakeCall[] = [];
@@ -85,14 +80,35 @@ test('lock: recorded golden briefs cover four invented industries', async () => 
   }
 });
 
-test('lock: a seeded food term is caught; construction copy, reply and image request stay clean', async () => {
-  assert.ok(foodHit('seeded hotpot line'), 'the copy seed must be caught');
-  assert.ok(foodHit('a tea shop line'), 'the reply seed must be caught');
-  assert.ok(foodHit('draw the food stall'), 'the image-request seed must be caught');
-  assert.equal(foodHit('reusable steel wall frames on a square pour'), undefined);
+type Raw = typeof millRaw;
+interface JobSpec {
+  raw: Raw;
+  profile: BrandProfile;
+  parts: ReplyParts;
+  // A food word seeded to prove a surface can go red. The copy seed rides in the
+  // fake model output. The engine's reply gate refuses a food word in a model
+  // reply and ships its own line, so the reply seed lands on the delivered reply.
+  seedCopy?: string;
+  seedReply?: string;
+}
 
+const waitFor = async <T>(read: () => T, done: (v: T) => boolean, rounds: number): Promise<T> => {
+  let v = read();
+  for (let i = 0; i < rounds && !done(v); i += 1) {
+    await new Promise((r) => setTimeout(r, 5));
+    v = read();
+  }
+  return v;
+};
+
+// Runs one industry through both job stores with fake providers and returns
+// every delivered surface the lock scans.
+const runIndustryJob = async (spec: JobSpec) => {
+  const { raw, profile } = spec;
+  const { parts } = spec;
+  const output = JSON.parse(JSON.stringify(raw.model_output));
+  if (spec.seedCopy !== undefined) output.versions[0].sub = `${output.versions[0].sub} ${spec.seedCopy}`;
   const calls: FakeCall[] = [];
-  const reply = joinReplyParts(REPLY_PARTS, 'en');
   const store = new CopyJobStore({
     logSink: () => undefined,
     modelFactory: (provider, apiKey) =>
@@ -101,33 +117,24 @@ test('lock: a seeded food term is caught; construction copy, reply and image req
         apiKey,
         model: MODEL,
         fetchImpl: fakeProviderFetch(
-          { provider: 'gemini', apiKey: KEY, texts: [JSON.stringify({ ...millRaw.model_output, reply })], calls },
+          { provider: 'gemini', apiKey: KEY, texts: [JSON.stringify({ ...output, reply: joinReplyParts(parts, 'en') })], calls },
           MODEL,
         ),
       }),
   });
   const out = store.submit(
     'm',
-    {
-      provider: 'gemini',
-      brief: millRaw.brief,
-      brand_text: millRaw.brand_text,
-      purpose: millRaw.purpose,
-      brand_profile: PROFILE,
-    },
+    { provider: 'gemini', brief: raw.brief, brand_text: raw.brand_text, purpose: raw.purpose, brand_profile: profile },
     KEY,
   );
   assert.equal(out.kind, 'accepted');
   if (out.kind !== 'accepted') throw new Error('not accepted');
-  let view = store.get('m', out.jobId);
-  for (let i = 0; i < 400 && view && view.status !== 'done' && view.status !== 'failed'; i += 1) {
-    await new Promise((r) => setTimeout(r, 5));
-    view = store.get('m', out.jobId);
-  }
-  for (let i = 0; i < 200 && view?.status === 'done' && view.result?.reply === undefined; i += 1) {
-    await new Promise((r) => setTimeout(r, 5));
-    view = store.get('m', out.jobId);
-  }
+  const settled = await waitFor(() => store.get('m', out.jobId), (v) => !v || v.status === 'done' || v.status === 'failed', 400);
+  const view = await waitFor(
+    () => store.get('m', out.jobId) ?? settled,
+    (v) => v?.status !== 'done' || v.result?.reply !== undefined,
+    200,
+  );
   assert.equal(view?.status, 'done', JSON.stringify(view?.error));
   const versions = view?.result?.versions ?? [];
   assert.equal(versions.length, 3);
@@ -136,42 +143,18 @@ test('lock: a seeded food term is caught; construction copy, reply and image req
     assert.ok(ver.cta.length > 0);
     assert.ok(ver.selling_points.length > 0);
   }
-  const copyText = JSON.stringify(versions);
-  assertNoFood(copyText, 'delivered copy');
-  const deliveredReply = view?.result?.reply;
-  assert.equal(typeof deliveredReply, 'string');
-  assert.deepEqual(
-    replyProblems(deliveredReply ?? '', {
-      locale: 'en',
-      memberSource: `${millRaw.brief}\n${millRaw.brand_text}`,
-      words: memberWords(millRaw.brief, PROFILE),
-      profile: PROFILE,
-      versionText: copyText,
-    }),
-    [],
-  );
-  assertNoFood(deliveredReply ?? '', 'delivered reply');
-  assertNoFood(JSON.stringify(view?.result?.hints ?? []), 'delivered hints');
-
   const v = versions[0];
   assert.ok(v);
-  const copy: CopyDraft = {
-    headline: v.headline,
-    sub: v.sub,
-    body: v.body,
-    selling_points: v.selling_points,
-    cta: v.cta,
-  };
+  const copy: CopyDraft = { headline: v.headline, sub: v.sub, body: v.body, selling_points: v.selling_points, cta: v.cta };
   const request = parseImageJobRequest({
     copy,
     approved_hash: approvedCopyHash(copy),
-    brief: millRaw.brief,
-    brand_text: millRaw.brand_text,
+    brief: raw.brief,
+    brand_text: raw.brand_text,
     provider: 'openai',
-    brand_profile: PROFILE,
+    brand_profile: profile,
   });
   assert.ok(request);
-
   const imageCalls: FakeImageCall[] = [];
   const imageStore = new ImageJobStore({
     logSink: () => undefined,
@@ -189,18 +172,138 @@ test('lock: a seeded food term is caught; construction copy, reply and image req
   const imgOut = imageStore.submit('m', request, OAI_KEY);
   assert.equal(imgOut.kind, 'accepted');
   if (imgOut.kind !== 'accepted') throw new Error('image not accepted');
-  let imgView = imageStore.get('m', imgOut.jobId);
-  for (let i = 0; i < 400 && imgView && imgView.status !== 'done' && imgView.status !== 'failed'; i += 1) {
-    await new Promise((r) => setTimeout(r, 5));
-    imgView = imageStore.get('m', imgOut.jobId);
-  }
+  const imgView = await waitFor(
+    () => imageStore.get('m', imgOut.jobId),
+    (x) => !x || x.status === 'done' || x.status === 'failed',
+    400,
+  );
   assert.equal(imgView?.status, 'done', JSON.stringify(imgView?.error));
   assert.equal(imageCalls.length, 1);
   const parsedBody = JSON.parse(imageCalls[0]?.body ?? '{}') as { prompt?: string };
   assert.equal(typeof parsedBody.prompt, 'string');
-  assertNoFood(parsedBody.prompt ?? '', 'captured provider image request');
-  assert.match(parsedBody.prompt ?? '', /Northspan Formwork|reusable steel wall frames|square/);
   assert.equal(imgView?.result?.mime_type, 'image/png');
   const pngBuf = Buffer.from(imgView?.result?.png ?? '', 'base64');
   assert.deepEqual(pngBuf.subarray(0, 8), PNG_MAGIC);
+  return {
+    copyText: JSON.stringify(versions),
+    reply: spec.seedReply === undefined ? view?.result?.reply : `${view?.result?.reply ?? ''} ${spec.seedReply}`,
+    hints: JSON.stringify(view?.result?.hints ?? []),
+    // Member-supplied text is never scanned: the prompt carries the brief and the brand text verbatim.
+    prompt: [raw.brief, raw.brand_text].reduce((text: string, member: string) => text.split(member).join(' '), parsedBody.prompt ?? ''),
+  };
+};
+
+type Surfaces = Awaited<ReturnType<typeof runIndustryJob>>;
+
+// The surfaces that hold food vocabulary, named.
+const foodSurfaces = (s: Surfaces): string[] =>
+  (
+    [
+      ['delivered copy', s.copyText],
+      ['delivered reply', s.reply ?? ''],
+      ['delivered hints', s.hints],
+      ['captured provider image request', s.prompt],
+    ] as const
+  )
+    .filter(([, text]) => foodHit(text) !== undefined)
+    .map(([name]) => name);
+
+const assertCleanSurfaces = (s: Surfaces): void => {
+  assert.equal(typeof s.reply, 'string');
+  assertNoFood(s.copyText, 'delivered copy');
+  assertNoFood(s.reply ?? '', 'delivered reply');
+  assertNoFood(s.hints, 'delivered hints');
+  assertNoFood(s.prompt, 'captured provider image request');
+};
+
+const CONSTRUCTION: JobSpec = { raw: millRaw, profile: PROFILE, parts: REPLY_PARTS };
+
+test('lock: a seeded food term is caught; construction copy, reply and image request stay clean', async () => {
+  assert.ok(foodHit('seeded hotpot line'), 'the copy seed must be caught');
+  assert.ok(foodHit('a tea shop line'), 'the reply seed must be caught');
+  assert.ok(foodHit('draw the food stall'), 'the image-request seed must be caught');
+  assert.equal(foodHit('reusable steel wall frames on a square pour'), undefined);
+
+  const s = await runIndustryJob(CONSTRUCTION);
+  assertCleanSurfaces(s);
+  const copyText = s.copyText;
+  assert.deepEqual(
+    replyProblems(s.reply ?? '', {
+      locale: 'en',
+      memberSource: `${millRaw.brief}\n${millRaw.brand_text}`,
+      words: memberWords(millRaw.brief, PROFILE),
+      profile: PROFILE,
+      versionText: copyText,
+    }),
+    [],
+  );
+  assert.match(s.prompt, /Northspan Formwork|reusable steel wall frames|square/);
+});
+
+test('lock: a seeded portion or 口感 in construction copy is caught', async () => {
+  for (const word of ['portion', '口感']) {
+    const s = await runIndustryJob({ ...CONSTRUCTION, seedCopy: word });
+    assert.ok(foodSurfaces(s).includes('delivered copy'), `${word}: ${foodSurfaces(s).join(', ')}`);
+  }
+});
+
+const MANUFACTURING: JobSpec = {
+  raw: JSON.parse(readFileSync(new URL('press.json', GOLDEN_DIR), 'utf8')),
+  profile: {
+    name: 'Kestrel Bracket Works',
+    industry: 'manufacturing',
+    products: [{ name: 'machined aluminium brackets', contents: ['flat faces', 'true holes'] }],
+    audience: [{ name: 'equipment makers who fit brackets' }],
+  },
+  parts: {
+    reflect: 'You asked for Kestrel Bracket Works machined aluminium brackets, and the 5-day ship window is the offer your brief names.',
+    insight: 'Equipment makers care about a bracket that fits the first time because a rework stops the whole line.',
+    action: 'I led the headline with the first fit and kept the 5-day ship window in the sub.',
+    next: 'Would you like a shorter headline, or should I keep the ship window in view?',
+  },
+};
+
+const INTERIOR: JobSpec = {
+  raw: JSON.parse(readFileSync(new URL('studio.json', GOLDEN_DIR), 'utf8')),
+  profile: {
+    name: 'Alder Lane Interiors',
+    industry: 'interior-design',
+    products: [{ name: 'home refit planning', contents: ['room survey', 'drawn layout'] }],
+    audience: [{ name: 'families planning a home refit' }],
+  },
+  parts: {
+    reflect: 'You asked for Alder Lane Interiors home refit planning, and the free room survey is the offer your brief names.',
+    insight: 'Families care about seeing the layout first because a wrong plan costs a month they cannot get back.',
+    action: 'I led the headline with the measured rooms and kept the free survey in the sub.',
+    next: 'Would you like a shorter headline, or should I keep the free survey in view?',
+  },
+};
+
+for (const [label, spec] of [
+  ['manufacturing', MANUFACTURING],
+  ['interior-design', INTERIOR],
+] as const) {
+  test(`lock(${label}-no-food-vocabulary): a seeded food term is caught; ${label} copy, reply, hints and image request stay clean`, async () => {
+    const clean = await runIndustryJob(spec);
+    assert.deepEqual(foodSurfaces(clean), []);
+    assertCleanSurfaces(clean);
+    assert.match(clean.prompt, new RegExp(spec.profile.name.split(' ')[0] ?? ''));
+
+    const copySeed = await runIndustryJob({ ...spec, seedCopy: 'hotpot' });
+    assert.ok(foodSurfaces(copySeed).includes('delivered copy'), `copy seed: ${foodSurfaces(copySeed).join(', ')}`);
+    const replySeed = await runIndustryJob({ ...spec, seedReply: 'hotpot' });
+    assert.ok(foodSurfaces(replySeed).includes('delivered reply'), `reply seed: ${foodSurfaces(replySeed).join(', ')}`);
+  });
+}
+
+test('lock scope: a table saw, table-stakes and a portion of the project in member text are not flagged', async () => {
+  assert.equal(foodHit('a table saw for the project'), undefined);
+  assert.equal(foodHit('table-stakes'), undefined);
+  assert.equal(foodHit('辦公桌 一部分'), undefined);
+  // The member brief holds "portion", a guarded word. The scan reads delivered surfaces only,
+  // so a job whose brief says it stays green while its delivered surfaces are clean.
+  const memberBrief = `${millRaw.brief} A table saw for a portion of the project.`;
+  assert.ok(foodHit(memberBrief), 'the brief holds a guarded word, so a scan of member text would be red');
+  const s = await runIndustryJob({ ...CONSTRUCTION, raw: { ...millRaw, brief: memberBrief } });
+  assert.deepEqual(foodSurfaces(s), []);
 });

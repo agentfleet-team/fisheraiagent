@@ -501,8 +501,8 @@ const ACTION_VERBS = new Set([
 ]);
 export const isAction = (cta: string): boolean => ACTION_VERBS.has((cta.trim().split(/\s+/)[0] ?? '').toLowerCase());
 
-test('golden: the suite has four briefs across four industries', () => {
-  assert.equal(GOLDEN.length, 4);
+test('golden: the suite has six briefs across six industries', () => {
+  assert.equal(GOLDEN.length, 6);
 });
 
 test('golden: the CTA test can fail', () => {
