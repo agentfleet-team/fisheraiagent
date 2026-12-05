@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { checkDraft, checkRevision, claimValues, numbers, parseDraft, parseRevision, sellingPointText, versionClaimText, type CheckPass, type CheckResult, type FrozenBrief, type InternalStrategy } from './check.js';
+import { checkDraft, checkRevision, claimValues, draftVocabularyProblems, numbers, parseDraft, parseRevision, sellingPointText, versionClaimText, type CheckPass, type CheckResult, type FrozenBrief, type InternalStrategy } from './check.js';
 import { judgeHeadlines } from './judge.js';
 import { draftFallbackVersion, reviseFallbackVersion } from './fallback.js';
 import { scoreVersions, type ScoreInput, type VersionScore } from './score.js';
@@ -543,10 +543,13 @@ function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogConte
       whenNoneLeft: 'fail',
       check: async (output, judge, score) => {
         const parsed = parseDraft(output);
+        // A draft that holds a blocked industry term is refused whatever the judge and the scorer
+        // say (rule 57): they are not called for it, so the repair does not double their calls.
+        const flagged = parsed !== undefined && draftVocabularyProblems(parsed, request.brand_profile?.industry, `${request.brief}\n${brandSourceText(request)}`).length > 0;
         // The headline judge and the scorer read the same draft and do not
         // depend on each other: one wait, not two.
         const [headlineDesires, scores] =
-          parsed === undefined
+          parsed === undefined || flagged
             ? [undefined, undefined]
             : await together(
                 () => judge(parsed.versions.map((v) => v.headline)),

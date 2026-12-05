@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "One row per industry id (#241, intent rule 57). Code reads the row for the brand profile's industry; an unknown or absent id reads the general row. aliases (#266) are the other words a stored tenant industry may hold (UI labels in English and zh, legacy words); each is lowercase and trimmed, and maps to this row before the profile parse. Food values are the former food constants, moved unchanged (must-keep, golden snapshot). cta_blocked lists the words a CTA of that industry never holds (the food-only verbs of guide section 2.9); the food row blocks none. subject, light, surface_words, hint_words, business_noun and size_term drive the picture and member wording (#242); food holds the legacy exact strings so its output is unchanged.",
+  "note": "One row per industry id (#241, intent rule 57). Code reads the row for the brand profile's industry; an unknown or absent id reads the general row. aliases (#266) are the other words a stored tenant industry may hold (UI labels in English and zh, legacy words); each is lowercase and trimmed, and maps to this row before the profile parse. Food values are the former food constants, moved unchanged (must-keep, golden snapshot). cta_blocked lists the words a CTA of that industry never holds (the food-only verbs of guide section 2.9); the food row blocks none. vocabulary_blocked (#275, rule 57) names the term sets (guides/data/vocabulary-sets.json) whose terms delivered copy and reply of that industry never hold unless the member wrote the same term; food, general, lodging and retail name none. subject, light, surface_words, hint_words, business_noun and size_term drive the picture and member wording (#242); food holds the legacy exact strings so its output is unchanged.",
   "rows": [
     {
       "id": "general",
@@ -13,6 +13,7 @@
         "brand": ["了解"]
       },
       "cta_blocked": ["點餐", "入座", "品嚐", "享用"],
+      "vocabulary_blocked": [],
       "menu_labels": {},
       "moods": ["MATERIAL_FOCUS", "SOCIAL_ENERGY", "SEASONAL"],
       "mood_overrides": {},
@@ -47,6 +48,7 @@
         "brand": ["了解"]
       },
       "cta_blocked": [],
+      "vocabulary_blocked": [],
       "menu_labels": {
         "conversion": { "zh": "促銷成交（讓人來買、來店或報名）", "en": "Sell or bring people in" },
         "map or profile": { "zh": "看地圖或店家頁面", "en": "Open the map or the shop page" },
@@ -100,6 +102,7 @@
         "brand": ["了解"]
       },
       "cta_blocked": ["點餐", "入座"],
+      "vocabulary_blocked": [],
       "menu_labels": {
         "walk in": { "zh": "直接到店", "en": "Come to the property" },
         "group booking": { "zh": "團體訂房", "en": "Book a group stay" }
@@ -139,6 +142,7 @@
         "brand": ["了解"]
       },
       "cta_blocked": ["點餐", "入座"],
+      "vocabulary_blocked": [],
       "menu_labels": {},
       "moods": ["MATERIAL_FOCUS", "SOCIAL_ENERGY", "SEASONAL"],
       "mood_overrides": {},
@@ -173,6 +177,7 @@
         "brand": ["了解"]
       },
       "cta_blocked": ["點餐", "入座", "品嚐", "享用"],
+      "vocabulary_blocked": ["dining"],
       "menu_labels": {
         "walk in": { "zh": "到現場參觀", "en": "Visit the site" },
         "group booking": { "zh": "團體洽談", "en": "Arrange a group visit" }
@@ -210,6 +215,7 @@
         "brand": ["了解"]
       },
       "cta_blocked": ["點餐", "入座", "品嚐", "享用"],
+      "vocabulary_blocked": ["dining"],
       "menu_labels": {
         "walk in": { "zh": "到現場參觀", "en": "Visit the site" },
         "group booking": { "zh": "團體洽談", "en": "Arrange a group visit" }
@@ -247,6 +253,7 @@
         "brand": ["了解"]
       },
       "cta_blocked": ["點餐", "入座", "品嚐", "享用"],
+      "vocabulary_blocked": ["dining"],
       "menu_labels": {
         "walk in": { "zh": "到現場參觀", "en": "Visit the site" },
         "group booking": { "zh": "團體洽談", "en": "Arrange a group visit" }
@@ -284,6 +291,7 @@
         "brand": ["了解"]
       },
       "cta_blocked": ["點餐", "入座", "品嚐", "享用"],
+      "vocabulary_blocked": ["dining"],
       "menu_labels": {},
       "moods": ["MATERIAL_FOCUS", "SOCIAL_ENERGY", "SEASONAL"],
       "mood_overrides": {},

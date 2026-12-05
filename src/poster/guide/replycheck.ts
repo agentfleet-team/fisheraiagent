@@ -10,11 +10,13 @@
 import { z } from 'zod';
 import type { BrandProfile } from '../contract.js';
 import { copyTextProblem, numbers } from '../check.js';
+import { industryRow } from '../industries.js';
+import { blockedTermIn } from '../industryvocab.js';
 import { sourceOwnsTerm } from '../vocabulary.js';
 import { cjkLength } from './expert.js';
 import { REPLY_BANDS, type ReplyLocale } from './replystyle.js';
 
-export type ReplyProblemId = 'code' | 'framework' | 'ai' | 'apology' | 'questions' | 'repeat' | 'number' | 'length' | 'reflect' | 'shape';
+export type ReplyProblemId = 'code' | 'framework' | 'ai' | 'apology' | 'questions' | 'repeat' | 'number' | 'length' | 'reflect' | 'shape' | 'industry';
 
 export interface ReplyProblem {
   id: ReplyProblemId;
@@ -130,6 +132,13 @@ function contentProblems(reply: string, input: ReplyCheckInput): ReplyProblem[] 
   const apologies = hits((s) => norm(s).match(APOLOGY) !== null);
   const apologyCount = parts.reduce((n, s) => n + (norm(s).match(APOLOGY)?.length ?? 0), 0);
   if (apologyCount > 1) out.push({ id: 'apology', text: 'the reply apologises more than once; keep at most one apology', at: apologies.slice(1) });
+
+  // Rule 57: a blocked word of the profile's industry never reaches the member, unless the member wrote it.
+  const row = industryRow(input.profile?.industry);
+  if (row.vocabulary_blocked.length > 0) {
+    const foreign = hits((s) => blockedTermIn(row, s, input.memberSource) !== undefined);
+    if (foreign.length > 0) out.push({ id: 'industry', text: "the reply holds a word that does not fit this brand's industry; say it in plain words that fit the brand", at: foreign });
+  }
 
   const questions = hits(isQuestion);
   const open = questions.filter((i) => !isYesNo(parts[i] ?? ''));
