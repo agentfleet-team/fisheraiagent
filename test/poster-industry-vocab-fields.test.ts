@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { draftSchema, type Assumptions, type BrandProfile, type CopyDraft, type CopyJobRequest, type Question, type ReviseRequest } from '../src/poster/contract.js';
+import { draftFallbackVersion } from '../src/poster/fallback.js';
 import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { fakeProviderFetch, pointsOf, type FakeCall } from './fakes-poster.js';
@@ -217,4 +218,23 @@ test('283-A10: a lunch menu board at the canteen is delivered unchanged', async 
   const v = await run(rig([seed({ platform, questions: [{ field: 'platform', text: 'Should this sit beside the canteen door?' }] })]), draftRequest('construction'));
   assert.equal(v.result?.assumptions.platform.value, platform.value);
   assert.equal(v.result?.questions[0]?.text, 'Should this sit beside the canteen door?');
+});
+
+test('283-A5 redraft fallback: a food and a no-industry redraft whose writer output fails twice deliver the fallback version byte-identical to main', async () => {
+  const pending: Question[] = [{ field: 'platform', text: 'Is the hotpot counter board the place?' }];
+  // Main's fallback reads the whole redraft brief: the brief and the answered question lines.
+  const echoed = `${mill.brief}\n\nThe member already answered:\n- ${pending[0]!.text}: the yard board`;
+  const expected = draftFallbackVersion({ brief: echoed, brand_profile: PROFILE(undefined) });
+  for (const industry of ['food', undefined] as const) {
+    const r = rig([{ not: 'a draft' }, { not: 'a draft' }]);
+    const v = await run(r, reviseRequest('1: the yard board', industry, { questions: pending }));
+    assert.equal(v.status, 'done', JSON.stringify(v.error));
+    assert.equal(r.calls.length, 2, String(industry));
+    assert.equal(v.result?.versions.length, 1, String(industry));
+    assert.deepEqual(v.result?.versions[0], { ...expected, adjust: [] }, String(industry));
+    assert.equal(v.result?.versions[0]?.body, expected.body, String(industry));
+    assert.equal(v.result?.versions[0]?.headline, expected.headline, String(industry));
+    assert.equal(v.result?.versions[0]?.sub, expected.sub, String(industry));
+    assert.match(v.result?.versions[0]?.body ?? '', /hotpot counter board/, String(industry));
+  }
 });

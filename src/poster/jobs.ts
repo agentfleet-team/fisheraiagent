@@ -4,6 +4,7 @@ import { judgeHeadlines } from './judge.js';
 import { draftFallbackVersion, reviseFallbackVersion } from './fallback.js';
 import { scoreVersions, type ScoreInput, type VersionScore } from './score.js';
 import { BLOCK_ORDER, FIELD_ORDER, NOTES_TITLE, SUGGESTIONS_TITLE, assumptionsHead, assumptionsLine, noteBlocks, normalizeQuestions, packFor, scopeLine } from './guide/checks.js';
+import { industryRow } from './industries.js';
 import { localizeLines } from './localize.js';
 import { isCjkBrief } from './guide/expert.js';
 import { REPLY_REPAIR_SYSTEM, buildReplyRepairPrompt, fallbackReply, finalReplyGate, joinReplyParts, parseReplyRepair, replyPartsProblems, replyProblems, trimReply, type RawReply, type ReplyCheckInput, type ReplyProblem } from './guide/replycheck.js';
@@ -533,7 +534,8 @@ function draftFallbackMade(request: CopyRequest): Made {
 
 // `memberText` is what the member wrote when the request's brief also holds model text (a
 // redraft echoes the pending questions into it); the industry vocabulary check and the fixed
-// fallback read it, so a model-written question never becomes member text (rule 57).
+// fallback of a row that blocks a set read it, so a model-written question never becomes member
+// text (rule 57). A row that blocks nothing keeps the base fallback over the whole brief.
 function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogContext, memberText: string = request.brief): Promise<Made> {
   const vocabularySource = `${memberText}\n${brandSourceText(request)}`;
   return runPipeline(
@@ -543,7 +545,7 @@ function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogConte
       system: SYSTEM_PROMPT,
       firstPrompt: buildDraftPrompt(request),
       repairPrompt: (output, problems) => buildRepairPrompt(request, output, problems),
-      fallback: () => draftFallbackMade({ ...request, brief: memberText }),
+      fallback: () => draftFallbackMade(industryRow(request.brand_profile?.industry).vocabulary_blocked.length === 0 ? request : { ...request, brief: memberText }),
       whenNoneLeft: 'fail',
       check: async (output, judge, score) => {
         const parsed = parseDraft(output);
