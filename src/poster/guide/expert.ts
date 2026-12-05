@@ -11,34 +11,22 @@
 //   2.33 owner Life Force 8 and nine learned wants (CP-22)
 // A section that loses a part this module reads fails at startup, not in a job.
 
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { z } from 'zod';
 import { PURPOSES, type Purpose } from '../contract.js';
 import { industryRow } from '../industries.js';
 import { LATIN_GUIDE } from './latin.js';
+import { checkedBody, loadIndexFiles } from './checkedbody.js';
+
+export { checkedBody };
 
 export const EXPERT_VERSION = 'expert-guide-v2';
 
 const DIR = fileURLToPath(new URL('../../../guides/expert/', import.meta.url));
 
-const indexSchema = z.object({ files: z.record(z.string(), z.object({ sha256: z.string() })) });
-const INDEX = indexSchema.parse(JSON.parse(readFileSync(`${DIR}index.json`, 'utf8')));
+const INDEX_FILES = loadIndexFiles(DIR);
 
-// The body after the front matter, as the extraction script defines it, and
-// proof that it is the body the index recorded.
-export function checkedBody(file: string, text: string, files: Record<string, { sha256: string }> = INDEX.files): string {
-  const body = text.startsWith('---\n') ? (text.split('\n---\n', 2)[1] ?? '') : text;
-  const want = files[file]?.sha256;
-  if (want === undefined) throw new Error(`guides/expert/index.json has no entry for ${file}`);
-  if (createHash('sha256').update(body, 'utf8').digest('hex') !== want) {
-    throw new Error(`guides/expert/${file} differs from its recorded sha256`);
-  }
-  return body;
-}
-
-export const expertSection = (file: string): string => checkedBody(file, readFileSync(`${DIR}${file}`, 'utf8'));
+export const expertSection = (file: string): string => checkedBody(file, readFileSync(`${DIR}${file}`, 'utf8'), INDEX_FILES);
 
 const need = <T>(value: T | undefined | null, what: string): T => {
   if (value === undefined || value === null || (Array.isArray(value) && value.length === 0)) {
