@@ -30,6 +30,9 @@ const rowSchema = z.object({
   lf_defaults: z.array(z.number().int().min(1).max(8)).max(3),
   cta_verbs: verbsSchema,
   cta_blocked: z.array(z.string().min(1)),
+  // Ids of the term sets in guides/data/vocabulary-sets.json whose terms this industry's
+  // delivered copy and reply never hold (#275, rule 57). Empty: no check.
+  vocabulary_blocked: z.array(z.string().regex(/^[a-z][a-z-]*$/)).max(8),
   menu_labels: z.record(z.string().min(1), labelSchema),
   // The picture and member wording variables (#242, intent rule 57). The base
   // subject and light are the row's template sentence; a legacy row may hold
@@ -58,7 +61,43 @@ const rowSchema = z.object({
 
 const fileSchema = z.object({ version: z.literal(1), note: z.string().optional(), rows: z.array(rowSchema).min(1) }).strict();
 
+const setsFileSchema = z.object({
+  version: z.literal(1),
+  note: z.string().optional(),
+  sets: z.array(z.object({ id: z.string().regex(/^[a-z][a-z-]*$/), terms: z.array(z.string().min(1)).min(1) }).strict()).min(1),
+}).strict();
+
 export type IndustryRow = z.infer<typeof rowSchema>;
+
+// A Latin edge needs a boundary (no letter or digit of any script beside it, so a standalone
+// café matches and a longer word does not); a CJK edge matches as written.
+const latinEdge = (ch: string | undefined): boolean => ch !== undefined && /[\p{Script=Latin}\p{N}]/u.test(ch);
+const escapeRe = (t: string): string => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function termPattern(term: string): RegExp {
+  const t = term.normalize('NFKC').trim();
+  const lead = latinEdge(t.at(0)) ? '(?<![\\p{L}\\p{N}])' : '';
+  const tail = latinEdge(t.at(-1)) ? '(?![\\p{L}\\p{N}])' : '';
+  return new RegExp(`${lead}${escapeRe(t)}${tail}`, 'iu');
+}
+
+export interface BlockedTerm {
+  term: string;
+  pattern: RegExp;
+}
+
+function loadSets(): ReadonlyMap<string, readonly BlockedTerm[]> {
+  const path = fileURLToPath(new URL('../../guides/data/vocabulary-sets.json', import.meta.url));
+  const file = setsFileSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
+  const sets = new Map<string, readonly BlockedTerm[]>();
+  for (const set of file.sets) {
+    if (sets.has(set.id)) throw new Error(`guides/data/vocabulary-sets.json: set ${set.id} is listed twice`);
+    sets.set(set.id, set.terms.map((term) => ({ term, pattern: termPattern(term) })));
+  }
+  return sets;
+}
+
+// The compiled term sets by id; the matching lives in industryvocab.ts.
+export const VOCABULARY_SETS = loadSets();
 
 function loadRows(): readonly IndustryRow[] {
   const path = fileURLToPath(new URL('../../guides/data/industries.json', import.meta.url));
@@ -91,6 +130,11 @@ function loadRows(): readonly IndustryRow[] {
     for (const id of r.compositions) if (!compositionIds.includes(id)) throw new Error(`guides/data/industries.json: ${r.id} lists composition ${id}, which the expert guide does not hold`);
     for (const [purpose, id] of Object.entries(r.mood_for_purpose)) {
       if (!r.moods.includes(id)) throw new Error(`guides/data/industries.json: ${r.id} sets mood ${id} for ${purpose}, which the row does not list`);
+    }
+  }
+  for (const r of file.rows) {
+    for (const id of r.vocabulary_blocked) {
+      if (!VOCABULARY_SETS.has(id)) throw new Error(`guides/data/industries.json: ${r.id} names the vocabulary set ${id}, which guides/data/vocabulary-sets.json does not hold`);
     }
   }
   return file.rows;

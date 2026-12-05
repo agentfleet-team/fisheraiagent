@@ -550,6 +550,20 @@
           "name": "lock(interior-design-no-food-vocabulary): a seeded food term is caught; interior-design copy, reply, hints and image request stay clean"
         }
       ]
+    },
+    {
+      "id": "industry-vocabulary-engine",
+      "source": "#275",
+      "tests": [
+        {
+          "file": "test/poster-industry-vocab.test.ts",
+          "name": "275-A1: a construction job whose writer holds hotpot in the headline on every call ships the fallback after 2 calls"
+        },
+        {
+          "file": "test/poster-industry-vocab.test.ts",
+          "name": "275-A5: a reply insight that holds hotpot never reaches a construction member"
+        }
+      ]
     }
   ]
 }

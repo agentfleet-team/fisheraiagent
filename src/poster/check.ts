@@ -17,6 +17,7 @@ import {
 import { z } from 'zod';
 import { FRAME_OF, type FrameId } from './copyprompt.js';
 import { industryRow } from './industries.js';
+import { industryVocabularyProblems } from './industryvocab.js';
 import { FAB_SOURCES, FIELD_RULES, HOOKS, MAX_FAB, NINE, VARIANT_FORMULAS, fieldRuleProblems, hasCjkChar, isCjkBrief, isFragmentOf, propositionProblems, type FieldLike } from './guide/expert.js';
 import { desireProblems } from './judge.js';
 import { MENU_FIELDS, type MemberLanguage } from './guide/menulabels.js';
@@ -369,6 +370,14 @@ function names(text: string): string[] {
 
 const draftFields = (d: CopyDraft): string[] => [d.headline, d.sub, d.body, ...d.selling_points, d.cta];
 const draftText = (d: CopyDraft): string => draftFields(d).join('\n');
+// The five copy fields by name, for the industry vocabulary check (rule 57).
+const industryCopyFields = (d: CopyDraft): [string, string][] => [
+  ['headline', d.headline],
+  ['sub', d.sub],
+  ['body', d.body],
+  ['selling_points', d.selling_points.join('\n')],
+  ['cta', d.cta],
+];
 
 // The fact scan covers every member-visible string the model wrote: the
 // five copy fields, the angle label and the feeling phrase. Questions and
@@ -654,6 +663,12 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
       versionFacts[i]?.push('the note is not a booking path, map link, URL or phone number the sources hold');
     }
     for (const x of ctaBlockedProblems(d, sources.industry)) problems.push(`version ${i + 1}: ${x}`);
+    // Rule 57: a blocked industry term in any model-written field is a bad output (repair, then the fixed fallback).
+    for (const x of industryVocabularyProblems(
+      [...industryCopyFields(d), ['note', d.note], ['angle', v.angle], ['feeling', v.feeling]],
+      sources.industry,
+      own,
+    )) problems.push(`version ${i + 1}: ${x}`);
     const q = quality[i];
     if (on('fields')) q?.push(...fieldRuleProblems(d, purpose, sources.brief, sources.industry));
     if (on('ctaVerb')) q?.push(...ctaVerbProblems(d, purpose, sources.brief, sources.industry));
@@ -910,6 +925,19 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   const replaced = new Set(Object.keys(sources.replacements));
   const written = new Set([...Object.keys(patchedText), ...(patchedPoints === undefined ? [] : ['selling_points'])].filter((f) => !replaced.has(f)));
   if (written.has('cta')) problems.push(...ctaBlockedProblems(draft, sources.industry));
+  // Rule 57 on the fields the model just wrote. The member's own text is the brief, the brand
+  // text, the comment and the literal replacements, never the previous model draft.
+  problems.push(
+    ...industryVocabularyProblems(
+      [
+        ...industryCopyFields(draft).filter(([f]) => written.has(f)),
+        ['angle', patch.angle],
+        ['feeling', patch.feeling],
+      ],
+      sources.industry,
+      [sources.brief, sources.brandText, sources.comment, ...Object.values(sources.replacements)].flat().join('\n'),
+    ),
+  );
   const quality = changedFieldProblems(
     [
       ...(on('fields') ? fieldRuleProblems(draft, purpose, sources.brief, sources.industry) : []),

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "note": "Term sets an industry row names in vocabulary_blocked (#275, intent rule 57). A set holds the words a member of an industry that never sells them must not read in delivered copy or reply. A Latin term matches as a whole word (a Unicode letter or digit on either side stops the match); a CJK term matches as written. A term counts only when the member's own text does not hold the same term. Left out on purpose, because each hits ordinary non-food copy: served, menu, portion, food, restaurant, cafe, tea, taste, dish, and the CJK 訂位, 上桌, 餐點, 用餐 (they hit 預訂位於, 線上桌面, 套餐點此, 適用餐飲).",
+  "sets": [
+    {
+      "id": "dining",
+      "terms": [
+        "hotpot", "hot pot", "火鍋", "火锅", "麻辣", "鍋物", "锅物", "口感", "美食",
+        "latte", "pizza", "burger", "bakery", "cuisine", "appetizing", "appetising", "appetizer", "café"
+      ]
+    }
+  ]
+}
