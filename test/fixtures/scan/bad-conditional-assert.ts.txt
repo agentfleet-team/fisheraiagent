@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+declare const reply: string | undefined;
+test('258: multi-line if', () => {
+  if (reply !== undefined) {
+    assert.deepEqual(reply, 'x');
+  }
+});
+test('275: one-line if, then after a return', () => {
+  const row = { cta_blocked: [1] };
+  if (row.cta_blocked.length > 0) assert.ok(row);
+  if (reply === undefined) return;
+  assert.equal(reply, 'x');
+});
+test('286: else branch and else-if', () => {
+  if (reply === 'a') assert.ok(true);
+  else if (reply === 'b') assert.ok(true);
+  else assert.ok(false);
+});
+test('ternary and logical', () => {
+  reply ? assert.ok(reply) : undefined;
+  reply && assert.ok(reply);
+  reply || assert.ok(!reply);
+  reply ?? assert.ok(!reply);
+});
+test('case, default and catch', () => {
+  switch (reply) {
+    case 'a':
+      assert.ok(true);
+      break;
+    default:
+      assert.ok(false);
+  }
+  try {
+    JSON.parse('{');
+  } catch {
+    assert.ok(true);
+  }
+});
+test('t.assert and helper names', (t) => {
+  if (reply) t.assert.ok(reply);
+  if (reply) assertShape(reply);
+});
+test('walk-through of an inline callback', () => {
+  if (reply) [1].forEach((n) => assert.ok(n));
+});
+test('early return inside an inline callback', () => {
+  [1].forEach((n) => {
+    if (!n) return;
+    assert.ok(n);
+  });
+});
+test('opt-outs', () => {
+  // lint-allow conditional-assert:
+  if (reply) assert.ok(reply);
+  // lint-allow conditional-assert: the guard narrows the type for the next line
+  if (reply) assert.ok(reply);
+});
+import { ok } from 'node:assert';
+import * as assertAll from 'node:assert/strict';
+import { strict as assert2 } from 'node:assert';
+const lazy = require('node:assert');
