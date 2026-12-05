@@ -112,7 +112,8 @@ test('#286 A2: the first writer call of five non-food industries holds no shopfr
         // The named exceptions stay: the desire-2 row, the "never holds" CTA line (a row that blocks verbs) and how to order.
         assert.ok(first.includes('enjoyment of food and beverages'), `${where}: the desire-2 row stays`);
         assert.ok(first.includes('how to order'), `${where}: how to order stays`);
-        if (industryRow(industry).cta_blocked.length > 0) assert.ok(first.includes('A call to action never holds'), `${where}: the CTA ban line stays`);
+        assert.ok(industryRow(industry).cta_blocked.length > 0, `${where}: the industry row blocks CTA verbs`);
+        assert.ok(first.includes('A call to action never holds'), `${where}: the CTA ban line stays`);
         // The neutral replacements.
         assert.ok(first.includes('a confirmed count or a confirmed deadline'), `${where}: B15`);
         assert.ok(first.includes('an easy first step'), `${where}: angle example`);
