@@ -17,7 +17,7 @@ import {
 import { z } from 'zod';
 import { FRAME_OF, type FrameId } from './copyprompt.js';
 import { industryRow } from './industries.js';
-import { industryVocabularyProblems } from './industryvocab.js';
+import { industryVocabularyProblems, ownedAssumption, questionsWithoutBlockedTerms } from './industryvocab.js';
 import { FAB_SOURCES, FIELD_RULES, HOOKS, MAX_FAB, NINE, VARIANT_FORMULAS, fieldRuleProblems, hasCjkChar, isCjkBrief, isFragmentOf, propositionProblems, type FieldLike } from './guide/expert.js';
 import { desireProblems } from './judge.js';
 import { MENU_FIELDS, type MemberLanguage } from './guide/menulabels.js';
@@ -461,6 +461,10 @@ export interface DraftSources {
   audience?: readonly string[] | undefined;
   // The brand profile's industry id: its row holds the CTA verbs and the menu labels (#241).
   industry?: string | undefined;
+  // What the member wrote, for the industry vocabulary check only (rule 57). Absent, the brief
+  // and the brand text. A redraft passes the original brief and the member's answers here:
+  // the pending question text it echoes into the brief is model text, not member text.
+  vocabularySource?: string | undefined;
 }
 
 // The vocabulary half of the label check: a label that holds internal
@@ -628,11 +632,12 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
       problems: ['the output is not the required JSON object (purpose, audience, platform, questions, versions)'],
     };
   }
+  const vocabularySource = sources.vocabularySource ?? `${sources.brief}\n${sources.brandText}`;
   const assumptions: Assumptions = {
     purpose:
       sources.givenPurpose === undefined ? parsed.purpose : { value: sources.givenPurpose, given: true },
-    audience: parsed.audience,
-    platform: parsed.platform,
+    audience: ownedAssumption(parsed.audience, sources.industry, vocabularySource),
+    platform: ownedAssumption(parsed.platform, sources.industry, vocabularySource),
   };
   const purpose = assumptions.purpose.value;
   // The copy-checklist rows of this purpose own the code checks that run.
@@ -642,7 +647,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
   const open = (parsed.open_questions ?? []).filter(
     (q) => !(q.field === 'offer' && parsed.brief.offer.given) && !(q.field === 'period' && parsed.brief.period.given) && !(q.field === 'proof' && parsed.brief.proof.given),
   );
-  const questions = normalizeQuestions([...parsed.questions, ...open], assumptions);
+  const questions = questionsWithoutBlockedTerms(normalizeQuestions([...parsed.questions, ...open], assumptions), sources.industry, vocabularySource);
   const problems: string[] = [];
   const advice: string[] = [];
   const own = `${sources.brief}\n${sources.brandText}`;
@@ -660,7 +665,7 @@ export function checkDraft(raw: string, sources: DraftSources): CheckResult {
     const bad = copyTextProblem(value, own);
     if (bad) problems.push(`the ${name} assumption ${bad}`);
   }
-  problems.push(...draftVocabularyProblems(parsed, sources.industry, own));
+  problems.push(...draftVocabularyProblems(parsed, sources.industry, vocabularySource));
   const drafts = parsed.versions.map((v) => ({ ...v, selling_points: v.selling_points.map(sellingPointText) }));
   const quality: string[][] = drafts.map(() => []);
   const facts: string[] = [];
@@ -898,7 +903,14 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
       : {}),
   };
   const base = sources.assumptions;
-  const patched = patch.assumptions ?? {};
+  // Rule 57 on the model-written patch fields: the member's own text is the brief, the brand
+  // text, the comment and the literal replacements, never the previous model draft. A blocked
+  // patched assumption keeps the prior value; blocked patched questions keep the prior ones.
+  const vocabularySource = [sources.brief, sources.brandText, sources.comment, ...Object.values(sources.replacements)].flat().join('\n');
+  const rawPatched = patch.assumptions ?? {};
+  const keepOwned = <T extends Assumptions['audience']>(a: T | undefined): T | undefined =>
+    a === undefined || ownedAssumption(a, sources.industry, vocabularySource) === a ? a : undefined;
+  const patched = { ...rawPatched, audience: keepOwned(rawPatched.audience), platform: keepOwned(rawPatched.platform) };
   const assumptions: Assumptions = {
     purpose:
       sources.givenPurpose !== undefined
@@ -912,8 +924,11 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
   const purpose = assumptions.purpose.value;
   const active = activeChecks(purpose);
   const on = (c: CodeCheck): boolean => active.has(c);
-  const questions = normalizeQuestions(patch.questions ?? sources.questions, assumptions);
-  const problems = [...labelVocabulary([version]), ...questionProblems(questions, patch.questions !== undefined)];
+  const patchedQuestions = patch.questions === undefined ? undefined : normalizeQuestions(patch.questions, assumptions);
+  const keptQuestions =
+    patchedQuestions !== undefined && questionsWithoutBlockedTerms(patchedQuestions, sources.industry, vocabularySource).length === patchedQuestions.length ? patch.questions : undefined;
+  const questions = normalizeQuestions(keptQuestions ?? sources.questions, assumptions);
+  const problems = [...labelVocabulary([version]), ...questionProblems(questions, keptQuestions !== undefined)];
   const own = [sources.brief, sources.brandText, sources.comment, draftText(sources.previous), ...Object.values(sources.replacements)]
     .flat()
     .join('\n');
@@ -943,7 +958,7 @@ export function checkRevision(raw: string, sources: ReviseSources): CheckResult 
         ['feeling', patch.feeling],
       ],
       sources.industry,
-      [sources.brief, sources.brandText, sources.comment, ...Object.values(sources.replacements)].flat().join('\n'),
+      vocabularySource,
     ),
   );
   const quality = changedFieldProblems(

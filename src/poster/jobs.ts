@@ -531,7 +531,11 @@ function draftFallbackMade(request: CopyRequest): Made {
   };
 }
 
-function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogContext): Promise<Made> {
+// `memberText` is what the member wrote when the request's brief also holds model text (a
+// redraft echoes the pending questions into it); the industry vocabulary check and the fixed
+// fallback read it, so a model-written question never becomes member text (rule 57).
+function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogContext, memberText: string = request.brief): Promise<Made> {
+  const vocabularySource = `${memberText}\n${brandSourceText(request)}`;
   return runPipeline(
     model,
     {
@@ -539,13 +543,13 @@ function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogConte
       system: SYSTEM_PROMPT,
       firstPrompt: buildDraftPrompt(request),
       repairPrompt: (output, problems) => buildRepairPrompt(request, output, problems),
-      fallback: () => draftFallbackMade(request),
+      fallback: () => draftFallbackMade({ ...request, brief: memberText }),
       whenNoneLeft: 'fail',
       check: async (output, judge, score) => {
         const parsed = parseDraft(output);
         // A draft that holds a blocked industry term is refused whatever the judge and the scorer
         // say (rule 57): they are not called for it, so the repair does not double their calls.
-        const flagged = parsed !== undefined && draftVocabularyProblems(parsed, request.brand_profile?.industry, `${request.brief}\n${brandSourceText(request)}`).length > 0;
+        const flagged = parsed !== undefined && draftVocabularyProblems(parsed, request.brand_profile?.industry, vocabularySource).length > 0;
         // The headline judge and the scorer read the same draft and do not
         // depend on each other: one wait, not two.
         const [headlineDesires, scores] =
@@ -574,6 +578,7 @@ function draftAndCheck(model: CopyModel, request: CopyRequest, ctx: NodeLogConte
           position: request.brand_profile?.position,
           audience: (request.brand_profile?.audience ?? []).map((a) => a.name),
           industry: request.brand_profile?.industry,
+          vocabularySource,
         });
       },
     },
@@ -602,10 +607,11 @@ const FALLBACK_ANGLE = 'updated draft';
 async function redraftAndCheck(model: CopyModel, request: ReviseRequest, parsed: ParsedComment, pending: readonly Question[], ctx: NodeLogContext): Promise<Made> {
   const prior = request.assumptions ?? defaultAssumptions(request.purpose);
   const resolved = applyAnswers(prior, parsed.answers);
-  const lines = pending.flatMap((q) => {
+  const answered = pending.flatMap((q) => {
     const said = isOpenField(q.field) ? parsed.openAnswers.get(q.field) : parsed.answers.get(q.field);
-    return said === undefined ? [] : [`- ${q.text}: ${said}`];
+    return said === undefined ? [] : [{ question: q.text, said }];
   });
+  const lines = answered.map((a) => `- ${a.question}: ${a.said}`);
   const effective: CopyRequest = {
     brief: `${request.brief}\n\nThe member already answered:\n${lines.join('\n')}`,
     brand_text: request.brand_text,
@@ -613,7 +619,7 @@ async function redraftAndCheck(model: CopyModel, request: ReviseRequest, parsed:
     ...(request.brand_profile === undefined ? {} : { brand_profile: request.brand_profile }),
     ...(resolved.purpose.given ? { purpose: resolved.purpose.value } : {}),
   };
-  const made = await draftAndCheck(model, effective, ctx);
+  const made = await draftAndCheck(model, effective, ctx, [request.brief, ...answered.map((a) => a.said)].join('\n'));
   made.redraft = true;
   made.assumptions = applyAnswers(made.assumptions, parsed.answers);
   made.questions = normalizeQuestions(
