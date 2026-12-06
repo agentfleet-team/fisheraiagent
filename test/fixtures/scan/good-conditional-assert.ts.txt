@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+declare const reply: string | undefined;
+declare const ok: boolean;
+declare function poll(): Promise<boolean>;
+function assertShape(value: string): void {
+  assert.ok(value);
+}
+async function waitFor(): Promise<void> {
+  for (let i = 0; i < 3; i += 1) {
+    if (await poll()) return;
+  }
+  assert.fail('poll never settled');
+}
+test('for-of table and forEach', () => {
+  const rows = [{ a: 1 }, { a: 2 }];
+  for (const row of rows) assert.ok(row.a > 0);
+  rows.forEach((row) => assert.ok(row.a > 0));
+  rows.forEach((row) => {
+    assert.ok(row.a > 0);
+  });
+});
+test('throws and rejects callbacks', async () => {
+  assert.throws(() => JSON.parse('{'), SyntaxError);
+  await assert.rejects(async () => {
+    throw new Error('x');
+  }, /x/);
+});
+test('if not ok then assert.fail; helper called unconditionally', async () => {
+  if (!ok) assert.fail('not ok');
+  if (reply === undefined) assert.fail('no reply');
+  assertShape(reply);
+  await waitFor();
+  assert.equal(reply, 'x');
+});
+test('opt-out with a reason', () => {
+  // lint-allow conditional-assert: fake route answers only for the seeded path
+  if (reply) assert.ok(reply);
+});
+test('a condition in the test body does not wrap the call', () => {
+  const picked = ok ? 'a' : 'b';
+  const joined = reply ?? 'none';
+  assert.equal(picked + joined.length > 0, true);
+});
+test('a branch that holds no assertion, then an assertion after it', () => {
+  let n = 0;
+  if (ok) n += 1;
+  assert.ok(n >= 0);
+});

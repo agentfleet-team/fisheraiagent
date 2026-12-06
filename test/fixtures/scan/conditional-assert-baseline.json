@@ -1,0 +1,712 @@
+[
+  {
+    "file": "test/caption-reader.test.ts",
+    "text": "if (reason) assert.equal((body as { reason?: string }).reason, reason);",
+    "kind": "if"
+  },
+  {
+    "file": "test/captions.test.ts",
+    "text": "assert.equal(read.language, language);",
+    "kind": "if"
+  },
+  {
+    "file": "test/captions.test.ts",
+    "text": "assert.equal(read.cues.length, cueCount);",
+    "kind": "if"
+  },
+  {
+    "file": "test/captions.test.ts",
+    "text": "assert.ok(read.durationSeconds > 0);",
+    "kind": "if"
+  },
+  {
+    "file": "test/captions.test.ts",
+    "text": "assert.equal(read.language, 'en');",
+    "kind": "if"
+  },
+  {
+    "file": "test/captions.test.ts",
+    "text": "assert.equal(read.cues.length, cueCount);",
+    "kind": "if"
+  },
+  {
+    "file": "test/captions.test.ts",
+    "text": "if (read.kind === 'unavailable') assert.equal(read.reason, reason);",
+    "kind": "if"
+  },
+  {
+    "file": "test/captions.test.ts",
+    "text": "if (blocked.kind === 'unavailable') assert.equal(blocked.reason, 'blocked');",
+    "kind": "if"
+  },
+  {
+    "file": "test/digest.test.ts",
+    "text": "assert.ok(!joined.includes(canary));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/digest.test.ts",
+    "text": "assert.match(joined, /slot 1 的 ref（時間 12）不在該來源的逐字稿時間內，因為 video_id 與該來源不符/);",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/digest.test.ts",
+    "text": "assert.ok(checked.problems.some((p) => p.includes('必須在 2400 到 2850 字之間')));",
+    "kind": "if"
+  },
+  {
+    "file": "test/digest.test.ts",
+    "text": "assert.ok(problem.includes('全部文字合計 2000 字'));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/digest.test.ts",
+    "text": "assert.ok(problem.includes('不足下限 400 字'));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/digest.test.ts",
+    "text": "assert.ok(problem.includes('請擴寫到合計約 2625 字'));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/digest.test.ts",
+    "text": "assert.ok(problem.includes('opening 目前'));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/digest.test.ts",
+    "text": "assert.ok(problem.includes('closing 目前'));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/digest.test.ts",
+    "text": "assert.ok(problem.includes('全部文字合計 0 字'));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/digest.test.ts",
+    "text": "assert.ok(problem.includes('不足下限 2400 字'));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/digest.test.ts",
+    "text": "assert.equal(targets.length, 5);",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/digest.test.ts",
+    "text": "assert.equal(",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/digest.test.ts",
+    "text": "assert.ok(problem.includes('全部文字合計 3100 字'));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/digest.test.ts",
+    "text": "assert.ok(problem.includes('超出上限 250 字'));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/digest.test.ts",
+    "text": "assert.ok(problem.includes(`opening 目前 ${openingLen} 字 → 約 ${Math.round(openingLen * scale)} 字`));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/digest.test.ts",
+    "text": "assert.deepEqual(sec.refs, original[i].refs);",
+    "kind": "if"
+  },
+  {
+    "file": "test/digest.test.ts",
+    "text": "assert.ok(original[i].text.startsWith(sec.text));",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.match(q, /appProperties has \\{key='videoId' and value='hWe-j78vNpc'\\}/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.match(q, /'folder-1' in parents/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.match(q, /trashed=false/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.equal(req.method, 'POST');",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.match(req.url, /uploadType=multipart/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.match(req.headers['content-type'], /^multipart\\/related; boundary=/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.match(req.body ?? '', /\"parents\":\\[\"folder-1\"\\]/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.match(req.body ?? '', /\"name\":\"clip_20261122\\.txt\"/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.match(req.body ?? '', /\"appProperties\":\\{\"videoId\":\"hWe-j78vNpc\"\\}/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.match(req.body ?? '', /file contents here/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.equal(req.headers.authorization, 'Bearer tok-1');",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.match(q, /appProperties has \\{key='videoId' and value='hWe-j78vNpc'\\}/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.match(q, /'folder-1' in parents/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.match(q, /trashed=false/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.equal(req.method, 'PATCH');",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.match(req.url, /uploadType=multipart/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.match(req.headers['content-type'], /^multipart\\/related; boundary=/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.match(req.body ?? '', /\"name\":\"clip_20261122\\.md\"/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.match(req.body ?? '', /\"mimeType\":\"text\\/markdown\"/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.match(req.body ?? '', /\\r\\n--fa_transcript_boundary\\r\\ncontent-type: text\\/markdown\\r\\n\\r\\n# new contents\\n/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.doesNotMatch(req.body ?? '', /\"parents\"/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.doesNotMatch(req.body ?? '', /\"appProperties\"/);",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.equal(params.get('grant_type'), 'refresh_token');",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.equal(params.get('client_id'), 'cid.invalid');",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.equal(params.get('client_secret'), 'csecret');",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.equal(params.get('refresh_token'), 'rtoken');",
+    "kind": "if"
+  },
+  {
+    "file": "test/drive.test.ts",
+    "text": "assert.equal(req.headers.authorization, 'Bearer tok-oauth');",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-compose.test.ts",
+    "text": "assert.ok(contrast(worst) >= 3, `contrast ${contrast(worst).toFixed(2)} below 3:1 (backing luminance ${worst.toFixed(3)})`);",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-compose.test.ts",
+    "text": "assert.ok(contrast(bare) < 3, 'the bright fixture is not bright enough to prove the check');",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-compose.test.ts",
+    "text": "assert.equal(zone, undefined, `${t.id} ${id} has a logo zone without a logo variable`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-compose.test.ts",
+    "text": "assert.ok(!drawn.includes(TEST_DRAFT.headline), 'model mode leaves approved copy to the model');",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-copy-checks.test.ts",
+    "text": "if (['Facebook', 'Instagram', 'LINE', 'Threads'].includes(r)) assert.equal(label, r, 'a platform name stays the name');",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-copy-checks.test.ts",
+    "text": "else assert.notEqual(label.toLowerCase(), r.toLowerCase(), `${language}: \"${r}\" is shown in plain words`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-copy-checks.test.ts",
+    "text": "assert.ok(choices.includes('Instagram'));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy-checks.test.ts",
+    "text": "assert.equal(choices.filter((choice) => /\\p{Script=Han}/u.test(choice)).length, 2, JSON.stringify(choices));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy-expert.test.ts",
+    "text": "assert.equal(r.versions[0]?.selling_points[0], sellingPointText(FAB_EN[0] as never));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy-expert.test.ts",
+    "text": "assert.equal(r.strategies[0]?.hook, 'question');",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy-expert.test.ts",
+    "text": "assert.equal(r.strategies[1]?.formula, 'BAB');",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy-expert.test.ts",
+    "text": "assert.equal(r.brief?.proof.items[0], 'Each tin holds 12 tea bags');",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy-expert.test.ts",
+    "text": "assert.equal('hook' in (r.versions[0] ?? {}), false, 'the hook stays internal');",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy-expert.test.ts",
+    "text": "if (good.ok) assert.deepEqual(good.versions[0]?.selling_points, ['12 tea bags: enough for the week']);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-copy-expert.test.ts",
+    "text": "assert.deepEqual(r.questions, [ask[1], ask[0]], 'the wire keeps field and text');",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy-expert.test.ts",
+    "text": "assert.equal(three.ok && three.questions.length, 3);",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy-expert.test.ts",
+    "text": "assert.deepEqual(three.ok && three.questions.map((q) => q.field), ['audience', 'platform', 'offer']);",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy-expert.test.ts",
+    "text": "assert.equal(checkDraft(out({ open_questions: [{ field: 'action', text: 'Where should people go?' }, { field: 'proof', text: 'Is there a review?' }] }), sourcesEn).ok, true, 'the action and the proof questions are on the list');",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy-expert.test.ts",
+    "text": "assert.equal(checkDraft(out({ open_questions: [{ field: 'colour', text: 'Which colour?' }] }), sourcesEn).ok, false, 'a field off the list is refused');",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy-expert.test.ts",
+    "text": "assert.equal(checkDraft(out({ open_questions: [{ field: 'price', text: 'x', extra: 1 }] }), sourcesEn).ok, false);",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy-expert.test.ts",
+    "text": "assert.match(problemsOf(out({ open_questions: [{ field: 'price', text: 'Use the AIDA price?' }] })), /internal vocabulary/);",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy-expert.test.ts",
+    "text": "assert.equal(skip.ok && skip.questions.length, 0, 'an offer the member gave needs no question');",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy-guide.test.ts",
+    "text": "assert.equal(lie.kind, 'advisory');",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-copy-guide.test.ts",
+    "text": "assert.equal(lie.candidate.ok, true, 'S20 is a hint: the candidate rides along');",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-copy-guide.test.ts",
+    "text": "if (!lie.ok) assert.equal(lie.kind, 'advisory');",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-copy.test.ts",
+    "text": "if (purpose !== undefined) assert.equal(typeof purpose, 'string');",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-copy.test.ts",
+    "text": "assert.equal(ok.versions.length, 3);",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy.test.ts",
+    "text": "assert.equal(new Set(angles.map((a) => a.toLowerCase())).size, 3);",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy.test.ts",
+    "text": "assert.equal(versionSchema.safeParse(v).success, true);",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy.test.ts",
+    "text": "assert.equal('life_forces' in v, false, 'the internal tag must not reach the member');",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy.test.ts",
+    "text": "assert.ok(!r.questions.some((q) => q.field === 'purpose'));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy.test.ts",
+    "text": "assert.deepEqual(r.candidate.unsupported, [0]);",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-copy.test.ts",
+    "text": "for (const fact of ['9000', 'kyoto', 'tidewater.example']) assert.ok(text.includes(fact), `not caught: ${fact}`);",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster-expert-guide.test.ts",
+    "text": "if (row.id !== 'food') for (const m of moodsFor(row)) assert.ok(!/food|dish|meal|cuisine|appetiz/i.test(fillInstruction(m.instruction, fills)), `${row.id}: ${m.id}`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-expert-guide.test.ts",
+    "text": "assert.ok(text.includes('the product is drawn generically, matching only the description'), `${provider} ${edit}: the disclosure, positive`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-expert-guide.test.ts",
+    "text": "assert.ok(!/no trustworthy product reference|do not imply exact fidelity/i.test(text), `${provider} ${edit}: no negative clause`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-expert-guide.test.ts",
+    "text": "assert.ok(text.includes('No trustworthy product reference exists'), `${provider} ${edit}: the disclosure, verbatim`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-expert-guide.test.ts",
+    "text": "assert.ok(text.includes('do not imply exact fidelity'), `${provider} ${edit}: the fidelity limit, verbatim`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-expert-guide.test.ts",
+    "text": "if (provider === 'xai') assert.ok(text.includes('keeping the hierarchy whole'), 'xAI keeps the positive form');",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-expert-guide.test.ts",
+    "text": "else assert.ok(text.includes('reformat by extending and rearranging'), `${provider}: the loaded rule`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-image.test.ts",
+    "text": "assert.deepEqual(",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-image.test.ts",
+    "text": "assert.equal(out.pixels[pi], 0x20, `transparent pixel ${x},${y} is not the picture`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-image.test.ts",
+    "text": "assert.ok(prompt.includes('editorial product photography, natural texture, no over-retouched stock-photo look'), where);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-image.test.ts",
+    "text": "assert.match(prompt, /No extra text, no watermark, no logo, no QR code/, where);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-image.test.ts",
+    "text": "if (provider !== 'gemini') assert.ok(prompt.startsWith('Change only this: make the light warmer'), provider);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-image.test.ts",
+    "text": "if (provider !== 'xai') assert.ok(fresh.prompt.includes(\"It is the only source of the product's shape, colour, portion and arrangement.\"));",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-image.test.ts",
+    "text": "else assert.ok(fresh.prompt.includes(\"the only source of the product, in its exact shape, colour, portion and count\"));",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-industries.test.ts",
+    "text": "if (!ownVerbs) assert.ok(!rest.includes('訂位, 預約, 預訂, 下單'), `${label}: the shared verb list`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-industries.test.ts",
+    "text": "if (row.cta_blocked.length > 0) assert.ok(text.includes(`A call to action never holds ${row.cta_blocked.join(', ')} for this brand.`), `${label}: the blocked words`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-industries.test.ts",
+    "text": "else assert.ok(!text.includes('A call to action never holds'), `${label}: no food-specific blocked list`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "if ((over.photoCount ?? 0) > 0) assert.ok(at('A real photograph of') < at('<IMAGE_0>') && at('<IMAGE_0>') < at('Photorealistic'), where);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "assert.ok(text.includes('Render exactly this text, character for character'), provider);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "assert.ok(text.includes('Headline: \"Chrysanthemum Tea\"') && text.includes('Sub: \"XJ9-Pro Edition\"') && text.includes('Action line: \"Order today\"'), provider);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "assert.ok(text.indexOf('Headline:') < text.indexOf('Sub:') && text.indexOf('Sub:') < text.indexOf('Action line:'), provider);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "assert.ok(text.includes('Spell \"Chrysanthemum\" letter by letter: C-h-r-y-s-a-n-t-h-e-m-u-m.'), provider);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "assert.ok(text.includes(PICTURE_GUIDE.text.model_mode) && text.includes(PICTURE_GUIDE.text.offer_hierarchy), provider);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "assert.ok(text.includes(PICTURE_GUIDE.text.inline_lead), provider);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "assert.ok(text.includes('headline \"Chrysanthemum Tea\"') && text.includes('sub \"XJ9-Pro Edition\"') && text.includes('action line \"Order today\"'), provider);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "assert.ok(text.indexOf('headline \"') < text.indexOf('sub \"') && text.indexOf('sub \"') < text.indexOf('action line \"'), provider);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "assert.ok(text.includes('spell \"Chrysanthemum\" as C-h-r-y-s-a-n-t-h-e-m-u-m'), provider);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "assert.ok(text.includes(PICTURE_GUIDE.text.compact_model), provider);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "assert.ok(model.includes(PICTURE_GUIDE.text.model_mode), provider);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "assert.ok(model.includes(PICTURE_GUIDE.text.offer_hierarchy), provider);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "assert.ok(model.includes(PICTURE_GUIDE.text.inline_lead) && model.includes(PICTURE_GUIDE.text.compact_model), provider);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "if (provider === 'gemini' && comment === undefined) assert.equal((text.match(/\\b\\d+\\s?mm\\b/g) ?? []).length, 1, `${template.id}`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "else assert.ok(!LENS.test(text), `${provider} ${template.id}: ${LENS.exec(text)?.[0]}`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "if (paired) for (const role of ROLES.slice(0, photoCount)) assert.ok(text.includes(`${role.product}, containing exactly 2 teal ceramic cups and 1 kraft box with a printed label`), where);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "if (textMode === 'model') assert.ok(at('4:5 frame:') < at('The type reads exactly'), where);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-picture-guide.test.ts",
+    "text": "if (!hasPrevious) assert.equal(COUNT(openai, 'no watermark'), 1, 'one exclusion for the watermark');",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-position.test.ts",
+    "text": "if (supported) assert.equal(checkRevision(JSON.stringify({ changes: { headline } }), { ...{ brief: GOLDEN.brief, brandText: `${GOLDEN.brand_text}\\n${proof}`, comment: 'shorter', previous: { headline: 'A warm cup', sub: 's', body: 'b', selling_points: [], cta: 'c' }, assumptions: { purpose: { value: 'conversion', given: true }, audience: { value: 'a', given: false }, platform: { value: 'p', given: false } }, questions: [], lockedFields: new Set(), replacements: {}, position: { proof: [proof] } } }).ok, false);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-revise-bounded.test.ts",
+    "text": "for (const m of marks) if (m !== marks[i]) assert.equal(p.includes(m), false, `earlier comment ${m} reached revision ${i + 1}`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster-templates.test.ts",
+    "text": "if (!treated) assert.equal(inkIn(poster.png, picture.box), 0, `${t.id} ${formatId}: ink on the product area`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster.test.ts",
+    "text": "assert.equal(r.kind, 'invented');",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster.test.ts",
+    "text": "assert.ok(text.toLowerCase().includes(invented), `not caught: ${invented}`);",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster.test.ts",
+    "text": "assert.ok(!text.includes('the number 350'));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster.test.ts",
+    "text": "assert.ok(version);",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster.test.ts",
+    "text": "assert.equal(version.headline, 'A mug thrown slowly');",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster.test.ts",
+    "text": "assert.equal(version.angle, PREV_ANGLE, 'the label carries over');",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster.test.ts",
+    "text": "assert.equal(JSON.stringify(rest(version)), JSON.stringify(rest(PREVIOUS)));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster.test.ts",
+    "text": "if (next.ok) assert.equal(next.versions[0]?.cta, 'Order now for 25% off');",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster.test.ts",
+    "text": "assert.ok(r.problems.join('\\n').includes('50'));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster.test.ts",
+    "text": "if (other !== provider) assertNoLeak(wire, [KEYS[other]], `${provider} request`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/poster.test.ts",
+    "text": "assertNoLeak(queuedState, [KEYS.gemini, 'SEED-BRAND-SENTENCE-zz91'], 'queued store');",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster.test.ts",
+    "text": "assert.equal(store.get('alice@example.com', outcome.jobId)?.status, 'done');",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster.test.ts",
+    "text": "assertNoLeak(inspect(store, { depth: 8, showHidden: true }), [KEYS.gemini, 'SEED-BRAND-SENTENCE-zz91'], 'finished store');",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster.test.ts",
+    "text": "assert.throws(() => assertNoLeak(inspect(leaky, { depth: 8, showHidden: true }), ['SEED-BRAND-SENTENCE-zz91'], 'leaky'));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/poster.test.ts",
+    "text": "assert.throws(() => assertNoLeak(inspect(leaky, { depth: 8, showHidden: true }), ['SEED-BRAND-SENTENCE-zz91'], 'leaky'));",
+    "kind": "after-return"
+  },
+  {
+    "file": "test/webdav.test.ts",
+    "text": "assert.equal(replies[0].link.path, `/transcripts/my-great-video_${VIDEO_B}_20261122.md`);",
+    "kind": "if"
+  },
+  {
+    "file": "test/webdav.test.ts",
+    "text": "assert.ok(err instanceof TranscriptError, `base ${bad}`);",
+    "kind": "catch"
+  },
+  {
+    "file": "test/webdav.test.ts",
+    "text": "assert.equal(legit.saved.path, '/transcripts/ok_name.txt');",
+    "kind": "if"
+  }
+]

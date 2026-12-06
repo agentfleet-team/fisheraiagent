@@ -508,7 +508,9 @@ test('job: structured four-part reply joins in order; reversed seed gets one rep
   assert.equal(draftRev.view?.status, 'done');
   assert.equal(draftRev.repairs.length, 1);
   assert.notEqual(draftRev.view?.result?.reply, reversed);
-  if (draftRev.view?.result?.reply !== undefined) assert.deepEqual(replyProblems(draftRev.view.result.reply, inputEn()), []);
+  const draftReply = draftRev.view?.result?.reply;
+  assert.ok(draftReply !== undefined);
+  assert.deepEqual(replyProblems(draftReply, inputEn()), []);
 
   const prev = { headline: GOLDEN.model_output.versions[0].headline, sub: GOLDEN.model_output.versions[0].sub, body: GOLDEN.model_output.versions[0].body, selling_points: [], cta: GOLDEN.model_output.versions[0].cta };
   const calls: FakeCall[] = [];
