@@ -332,10 +332,8 @@ test('S20 judged: self-consistent romance tags on the comfort headline fail; ali
   assert.equal(run({}, HONEST).ok, true, 'aligned control');
   const lie = run(COMFORT_ROMANCE, HONEST);
   assert.equal(lie.ok, false, 'the tags agree with each other; the judge reads comfort');
-  if (!lie.ok) {
-    assert.equal(lie.kind, 'advisory');
-    assert.equal(lie.candidate.ok, true, 'S20 is a hint: the candidate rides along');
-  }
+  assert.equal(lie.kind, 'advisory');
+  assert.equal(lie.candidate.ok, true, 'S20 is a hint: the candidate rides along');
   assert.equal(run({}, [0, 7, 1]).ok, false, 'a headline that fits none of the eight is not the chosen lead');
   assert.equal(run({}, [2, 7, 1]).ok, false, 'the judge reads the second desire');
   // The pure check without a judge answer does not claim to have run S20.
@@ -366,7 +364,7 @@ test('S20 judged: a revision that declares drivers supplies both claims and pass
   assert.equal(revise({ changes, life_forces: [5], considered: [5, 2, 7], headline_leads: 5 }, 5).ok, true);
   const lie = revise({ changes, life_forces: [4], considered: [4, 5, 7], headline_leads: 4 }, 5);
   assert.equal(lie.ok, false);
-  if (!lie.ok) assert.equal(lie.kind, 'advisory');
+  assert.equal(lie.kind, 'advisory');
 });
 
 test('judge reply: only the typed object for exactly these headlines parses', () => {

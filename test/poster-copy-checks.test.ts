@@ -331,7 +331,6 @@ test('menus: a Chinese brief that names platforms in English gets Chinese labels
     text: '要在哪裡使用？',
   });
   assert.equal(result.ok, true, JSON.stringify(result.ok ? [] : result.problems));
-  if (!result.ok) return;
   const choices = result.questions[0]?.options ?? [];
   assert.ok(choices.includes('Instagram'));
   assert.equal(choices.filter((choice) => /\p{Script=Han}/u.test(choice)).length, 2, JSON.stringify(choices));

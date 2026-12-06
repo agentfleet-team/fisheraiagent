@@ -220,11 +220,9 @@ test('a manual track in the spoken language reads as manual with its cues', asyn
   ] as const) {
     const read = await reader(videoId)(videoId);
     assert.equal(read.kind, 'manual', videoId);
-    if (read.kind === 'manual') {
-      assert.equal(read.language, language);
-      assert.equal(read.cues.length, cueCount);
-      assert.ok(read.durationSeconds > 0);
-    }
+    assert.equal(read.language, language);
+    assert.equal(read.cues.length, cueCount);
+    assert.ok(read.durationSeconds > 0);
   }
 });
 
@@ -235,11 +233,9 @@ test('asr only: the original asr track is picked by the default audio track, tra
   ] as const) {
     const read = await reader(videoId)(videoId);
     assert.equal(read.kind, 'auto', videoId);
-    if (read.kind === 'auto') {
-      // The en original: the ar and nl-NL control tracks hold 222 and 117 cues.
-      assert.equal(read.language, 'en');
-      assert.equal(read.cues.length, cueCount);
-    }
+    // The en original: the ar and nl-NL control tracks hold 222 and 117 cues.
+    assert.equal(read.language, 'en');
+    assert.equal(read.cues.length, cueCount);
   }
 });
 
@@ -284,14 +280,14 @@ test('every YouTube-side failure is unavailable with its reason, never a throw',
   for (const [name, fetchImpl, reason] of cases) {
     const read = await createCaptionReader({ fetchImpl })('dQw4w9WgXcQ');
     assert.equal(read.kind, 'unavailable', name);
-    if (read.kind === 'unavailable') assert.equal(read.reason, reason);
+    assert.equal(read.reason, reason);
   }
   const blocked = await reader(
     'dQw4w9WgXcQ',
     JSON.stringify({ playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'Sign in to confirm you’re not a bot' } }),
   )('dQw4w9WgXcQ');
   assert.equal(blocked.kind, 'unavailable');
-  if (blocked.kind === 'unavailable') assert.equal(blocked.reason, 'blocked');
+  assert.equal(blocked.reason, 'blocked');
 });
 
 // --- Entry point: N2 -> N3 -> N4a/N4b chained through transcribeYouTube ---

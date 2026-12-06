@@ -286,7 +286,6 @@ test('C3: a problem about an invalid ref never contains the model-supplied video
   out.sections[1].refs = [{ video_id: canary, start: 12 }];
   const result = checkModelOutput(request, profileFor('podcast-zh-tw-10min')!, JSON.stringify(out));
   assert.equal(result.ok, false);
-  if (result.ok) return;
   const joined = result.problems.join('\n');
   assert.ok(!joined.includes(canary));
   assert.match(joined, /slot 1 的 ref（時間 12）不在該來源的逐字稿時間內，因為 video_id 與該來源不符/);
@@ -630,9 +629,7 @@ test('L3: the fixed lines count toward the length band', () => {
       lines,
     );
     assert.equal(checked.ok, false, `${total} fails`);
-    if (!checked.ok) {
-      assert.ok(checked.problems.some((p) => p.includes('必須在 2400 到 2850 字之間')));
-    }
+    assert.ok(checked.problems.some((p) => p.includes('必須在 2400 到 2850 字之間')));
   }
 });
 
@@ -755,7 +752,6 @@ test('N2: an underlong draft names the exact shortfall and a per-section add tow
   const request = parseEpisodeRequest(requestBody)!;
   const checked = checkModelOutput(request, profileFor('podcast-zh-tw-10min')!, withCharCount(2000));
   assert.equal(checked.ok, false);
-  if (checked.ok) return;
   const problem = checked.problems.find((p) => p.includes('必須在'))!;
   assert.ok(problem.includes('全部文字合計 2000 字'));
   assert.ok(problem.includes('不足下限 400 字'));
@@ -770,7 +766,6 @@ test('N2: a draft with no countable text gets per-section targets that sum to th
   for (const sec of blank.sections) sec.text = ' \n ';
   const checked = checkModelOutput(request, profileFor('podcast-zh-tw-10min')!, JSON.stringify(blank));
   assert.equal(checked.ok, false);
-  if (checked.ok) return;
   const problem = checked.problems.find((p) => p.includes('必須在'))!;
   assert.ok(problem.includes('全部文字合計 0 字'));
   assert.ok(problem.includes('不足下限 2400 字'));
@@ -793,7 +788,6 @@ test('N2: fixed lines are excluded from the per-section suggestions', () => {
     lines,
   );
   assert.equal(checked.ok, false);
-  if (checked.ok) return;
   const problem = checked.problems.find((p) => p.includes('必須在'))!;
   assert.ok(problem.includes('全部文字合計 3100 字'));
   assert.ok(problem.includes('超出上限 250 字'));
