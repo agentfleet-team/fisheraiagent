@@ -236,6 +236,25 @@ export const bearerCopyRequestSchema = z
   });
 export type BearerCopyRequest = z.infer<typeof bearerCopyRequestSchema>;
 
+// A tenant-bot image request: it names a finished copy job and the server
+// reads the version, computes the approved hash and takes the brand text,
+// logo, photos and join link from the tenant profile. The body never carries
+// the copy or any brand field (strict: a stray field is a 400).
+export const bearerImageRequestSchema = z
+  .strictObject({
+    copy_job_id: z.uuid(),
+    version: z.number().int().min(1).optional(),
+    template: z.string().min(1).max(60).refine(isActiveTemplateId, { error: 'unknown template' }).optional(),
+    format: z.string().min(1).max(40).refine(isFormatId, { error: 'unknown format' }).optional(),
+    deliver_to: z.string().trim().regex(/^\d{17,20}$/).optional(),
+  });
+export type BearerImageRequest = z.infer<typeof bearerImageRequestSchema>;
+
+export function parseBearerImageRequest(body: unknown): BearerImageRequest | undefined {
+  const parsed = bearerImageRequestSchema.safeParse(body);
+  return parsed.success ? parsed.data : undefined;
+}
+
 export function parseBearerCopyRequest(body: unknown): BearerCopyRequest | undefined {
   const parsed = bearerCopyRequestSchema.safeParse(body);
   return parsed.success ? parsed.data : undefined;

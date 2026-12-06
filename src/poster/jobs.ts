@@ -31,6 +31,8 @@ export type PosterDeliveryStatus = 'sent' | 'refused' | 'failed' | 'none';
 export interface PosterDeliveryView {
   status: PosterDeliveryStatus;
   message_id?: string;
+  // A fixed failure code; set by the image job only.
+  code?: 'delivery_failed' | 'invalid_config' | 'attachment_too_large';
 }
 
 export const COPY_WORKING_LINE = 'Working on the copy.';
@@ -91,6 +93,12 @@ interface JobRecord {
   delivery?: PosterDeliveryView;
 }
 
+export type CopyJobForImage =
+  | { kind: 'missing' }
+  | { kind: 'not_ready' }
+  | { kind: 'failed' }
+  | { kind: 'done'; versions: CopyVersion[] };
+
 export type SubmitOutcome = { kind: 'accepted'; jobId: string } | { kind: 'too_many_jobs' };
 
 export class CopyJobStore {
@@ -138,6 +146,18 @@ export class CopyJobStore {
     if (record.error !== undefined) view.error = record.error;
     if (record.delivery !== undefined) view.delivery = record.delivery;
     return view;
+  }
+
+  // What a bearer image job needs from a copy job: the versions of a done
+  // job inside its 1 h life. A missing, expired or foreign job is one answer
+  // ('missing'), so the caller cannot tell them apart.
+  forImage(owner: string, id: string): CopyJobForImage {
+    const record = this.records.get(id);
+    if (!record || record.owner !== owner) return { kind: 'missing' };
+    if (record.finishedAt !== undefined && this.now() - record.finishedAt > RESULT_TTL_MS) return { kind: 'missing' };
+    if (record.status === 'failed') return { kind: 'failed' };
+    if (record.status !== 'done' || record.result === undefined) return { kind: 'not_ready' };
+    return { kind: 'done', versions: record.result.versions };
   }
 
   private async run(id: string, request: CopyJobRequest, apiKey: string, delivery?: CopyDeliveryOpts): Promise<void> {

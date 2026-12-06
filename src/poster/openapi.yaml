@@ -113,6 +113,19 @@ paths:
     post:
       summary: Submit an image job for the approved copy (202, then poll).
       description: |
+        A tenant bot sends `Authorization: Bearer` and the `BearerImageRequest`
+        body (`copy_job_id` of its own finished copy job; see the schema). The
+        service reads the version, computes `approved_hash` and takes the brand
+        text, logo, photos and join link from the tenant `poster` block; the
+        model key is the tenant `gemini_key_env`. Order of refusals: `400
+        invalid_request` (body, or any provider key header), `403
+        tenant_forbidden`, `400 missing_key`, `404 not_found` (unknown, expired
+        after 1 h, or another tenant's copy job: one body), `409 copy_not_ready`
+        or `copy_failed`, `400 invalid_request` (version above the count),
+        `400 join_link_required`, `429 too_many_jobs` (two per tenant). With
+        `deliver_to` the service posts a working line, then `poster.png`.
+        The cookie request below is unchanged.
+
         The picture node draws the poster art with the image model
         (Gemini `interactions` — `image/jpeg` output only, OpenAI or xAI
         `images/generations` or `images/edits` when reference images are
@@ -136,7 +149,10 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ImageJobRequest' }
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/ImageJobRequest'
+                - $ref: '#/components/schemas/BearerImageRequest'
       responses:
         '202':
           description: Accepted.
@@ -145,11 +161,13 @@ paths:
               schema: { type: object, required: [job_id], properties: { job_id: { type: string } } }
         '400': { description: 'invalid_request (bad body, undecodable or mime-mismatched asset bytes, or a key header of another provider), unapproved_copy (the copy does not hash to approved_hash) or missing_key', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
         '401': { description: unauthorized, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
-        '403': { description: not_invited, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
-        '429': { description: 'too_many_jobs: two jobs of this member are already running', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '403': { description: 'not_invited (cookie) or tenant_forbidden (bearer)', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '404': { description: 'not_found (bearer): unknown, expired or another tenant copy job', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '409': { description: 'copy_not_ready or copy_failed (bearer)', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '429': { description: 'too_many_jobs: two jobs of this member or tenant are already running', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
   /v1/image-jobs/{job_id}:
     get:
-      summary: Poll an image job. Visible only to the member who submitted it.
+      summary: Poll an image job. Visible only to the member or tenant bearer who submitted it. A bearer view has no result.picture.
       parameters:
         - { name: job_id, in: path, required: true, schema: { type: string } }
       responses:
@@ -159,7 +177,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ImageJobView' }
         '401': { description: unauthorized, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
-        '403': { description: not_invited, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
+        '403': { description: 'not_invited (cookie) or tenant_forbidden (bearer)', content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
         '404': { description: not_found, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorBody' } } } }
 components:
   schemas:
@@ -305,6 +323,29 @@ components:
         brand_profile_version: { type: integer, minimum: 1, description: 'The brand-profile version the job carried, when it named one.' }
         result: { $ref: '#/components/schemas/ImageJobResult' }
         error: { $ref: '#/components/schemas/Error' }
+        delivery:
+          type: object
+          additionalProperties: false
+          required: [status]
+          description: Discord delivery of a bearer job. Absent on cookie jobs. A failure never fails the image job.
+          properties:
+            status: { type: string, enum: [sent, refused, failed, none] }
+            message_id: { type: string }
+            code: { type: string, enum: [delivery_failed, invalid_config, attachment_too_large], description: 'Fixed code of a failed delivery (a 413 or a PNG above 10 MiB is attachment_too_large).' }
+    BearerImageRequest:
+      type: object
+      additionalProperties: false
+      required: [copy_job_id]
+      description: |
+        Tenant-bot image request. The body never carries `copy`,
+        `approved_hash`, `brand_text`, `logo`, `photos`, `join_link` or
+        `brand_profile` (400). The version is picked by code from the copy job.
+      properties:
+        copy_job_id: { type: string, format: uuid }
+        version: { type: integer, minimum: 1, description: 'Default 1; above the number of versions is 400.' }
+        template: { type: string, description: 'An active template id.' }
+        format: { type: string, description: 'A format id.' }
+        deliver_to: { type: string, pattern: '^[0-9]{17,20}$' }
     BrandProfile:
       type: object
       additionalProperties: false
@@ -670,6 +711,9 @@ components:
             - bad_model_output
             - invented_fact
             - too_many_jobs
+            - copy_not_ready
+            - copy_failed
+            - join_link_required
             - unauthorized
             - not_invited
             - tenant_forbidden
