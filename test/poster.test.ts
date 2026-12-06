@@ -170,7 +170,6 @@ test('check: the good draft built from the fixture brand passes', () => {
 test('check: invented numbers, links, addresses and names are caught (golden)', () => {
   const r = checkDraft(INVENTED, { brief: BRIEF, brandText: BRAND });
   assert.equal(r.ok, false);
-  if (r.ok) return;
   assert.equal(r.kind, 'invented');
   const text = r.problems.join('\n');
   for (const invented of ['50', '1998', 'mossback.example', 'hello@mossback.example', 'kyoto', 'guild']) {
@@ -246,7 +245,6 @@ const patch = (changes: unknown) => JSON.stringify({ changes });
 test('revision check: a headline-only patch keeps every other field byte-identical (golden)', () => {
   const r = checkRevision(patch({ headline: 'A mug thrown slowly' }), REV_SOURCES);
   assert.equal(r.ok, true);
-  if (!r.ok) return;
   const version = r.versions[0];
   assert.ok(version);
   assert.equal(version.headline, 'A mug thrown slowly');
@@ -271,13 +269,13 @@ test('revision check: the comment and the previous draft are fact sources', () =
     previous: v2,
   });
   assert.equal(next.ok, true);
-  if (next.ok) assert.equal(next.versions[0]?.cta, 'Order now for 25% off');
+  assert.equal(next.versions[0]?.cta, 'Order now for 25% off');
 });
 
 test('revision check: invented facts in changed fields are caught', () => {
   const r = checkRevision(patch({ headline: 'Award-winning mugs, 50% off' }), REV_SOURCES);
-  assert.equal(r.ok === false && r.kind, 'invented');
-  if (r.ok) return;
+  assert.equal(r.ok, false);
+  assert.equal(r.kind, 'invented');
   assert.ok(r.problems.join('\n').includes('50'));
 });
 
@@ -1087,7 +1085,6 @@ test('job store keeps no request text: its state holds the outcome only', async 
   });
   const outcome = store.submit('alice@example.com', { brief: BRIEF, brand_text: `${SEED_BRAND}\n${BRAND}`, provider: 'gemini' }, KEYS.gemini);
   assert.equal(outcome.kind, 'accepted');
-  if (outcome.kind !== 'accepted') return;
   // Still queued: the closure holds the request, the record must not.
   const queuedState = inspect(store, { depth: 8, showHidden: true });
   assertNoLeak(queuedState, [KEYS.gemini, 'SEED-BRAND-SENTENCE-zz91'], 'queued store');

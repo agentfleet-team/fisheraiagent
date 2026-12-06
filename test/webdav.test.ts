@@ -317,9 +317,7 @@ test(
       const replies = await botReplyFor(svc, `https://youtu.be/${VIDEO_B}`);
       assert.equal(replies.length, 1);
       assert.equal(replies[0].link?.type, 'webdav');
-      if (replies[0].link?.type === 'webdav') {
-        assert.equal(replies[0].link.path, `/transcripts/my-great-video_${VIDEO_B}_20261122.md`);
-      }
+      assert.equal(replies[0].link.path, `/transcripts/my-great-video_${VIDEO_B}_20261122.md`);
       assert.ok(nas.files.has(`/transcripts/my-great-video_${VIDEO_B}_20261122.md`));
       assert.ok(!replies[0].content.includes(NAS_PASSWORD));
     } finally {
@@ -862,9 +860,7 @@ test('the API client renders a webdav saved link only from folder + name, never 
     path: '/transcripts/ok_name.txt',
   }).transcribe('url', 'key');
   assert.equal(legit.saved?.type, 'webdav');
-  if (legit.saved?.type === 'webdav') {
-    assert.equal(legit.saved.path, '/transcripts/ok_name.txt');
-  }
+  assert.equal(legit.saved.path, '/transcripts/ok_name.txt');
 
   // A ready-made wire `path` is never trusted: without a valid folder + name
   // structure the whole saved value is dropped, marker text and all.

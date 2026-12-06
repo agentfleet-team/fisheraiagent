@@ -205,7 +205,6 @@ test('member terms: the member-facing result holds none of them', async () => {
 test('versions: three versions with distinct plain angle labels are required', () => {
   const ok = checkDraft(FIRST.output, sources);
   assert.equal(ok.ok, true);
-  if (!ok.ok) return;
   assert.equal(ok.versions.length, 3);
   const angles = ok.versions.map((v) => v.angle);
   assert.equal(new Set(angles.map((a) => a.toLowerCase())).size, 3);
@@ -283,7 +282,6 @@ test('questions: only for fields still assumed, canonical order, at most three',
   );
   const r = checkDraft(goldenOutput({ questions: all }), { ...sources, givenPurpose: 'conversion' });
   assert.equal(r.ok, true);
-  if (!r.ok) return;
   // A purpose question is dropped when the request already gave the purpose.
   assert.ok(!r.questions.some((q) => q.field === 'purpose'));
 });
@@ -322,8 +320,8 @@ test('facts rule: a life-force claim cannot add a fact to the copy', () => {
     }),
     sources,
   );
-  assert.equal(r.ok === false && r.kind, 'unsupported');
-  if (r.ok || r.kind !== 'unsupported') return;
+  assert.equal(r.ok, false);
+  assert.equal(r.kind, 'unsupported');
   assert.deepEqual(r.candidate.unsupported, [0]);
   const text = r.problems.join('\n').toLowerCase();
   for (const fact of ['9000', 'kyoto', 'tidewater.example']) assert.ok(text.includes(fact), `not caught: ${fact}`);

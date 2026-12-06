@@ -173,7 +173,6 @@ const problemsOf = (raw: string, sources: Parameters<typeof checkDraft>[1] = sou
 test('expert check: the base draft passes, so each refusal below is its own', () => {
   const r = checkDraft(out(), sourcesEn);
   assert.equal(r.ok, true, problemsOf(out()));
-  if (!r.ok) return;
   assert.equal(r.versions[0]?.selling_points[0], sellingPointText(FAB_EN[0] as never));
   assert.equal(r.strategies[0]?.hook, 'question');
   assert.equal(r.strategies[1]?.formula, 'BAB');
@@ -264,7 +263,7 @@ test('expert check: a revision holds only the fields it wrote to the field rules
   assert.equal(body.ok === false && body.problems.join().includes('more than 2 sentences'), true);
   const good = revise({ selling_points: [FAB_EN[1]] });
   assert.equal(good.ok, true);
-  if (good.ok) assert.deepEqual(good.versions[0]?.selling_points, ['12 tea bags: enough for the week']);
+  assert.deepEqual(good.versions[0]?.selling_points, ['12 tea bags: enough for the week']);
   const bad = revise({ selling_points: [{ ...FAB_EN[1], quote: 'every tin is free' }] });
   assert.equal(bad.ok === false && bad.problems.join().includes('quote is not a verbatim fragment of the brief'), true);
   assert.equal(revise({ selling_points: ['a string'] }).ok, false);
@@ -341,7 +340,6 @@ test('expert check: an open question for action, offer, price, period or proof r
   ];
   const r = checkDraft(out({ open_questions: ask }), sourcesEn);
   assert.equal(r.ok, true, problemsOf(out({ open_questions: ask })));
-  if (!r.ok) return;
   // The reply rules order the questions (period before the unlisted price); the wire keeps field and text.
   assert.deepEqual(r.questions, [ask[1], ask[0]], 'the wire keeps field and text');
   // The cap of three covers both lists; the assumed fields come first.
