@@ -1,4 +1,4 @@
-// Brand profile versions (agentfleet-team/fisheraiagentissue 160): the member adds
+// Brand profile versions (agentfleet-team/fisheraiagent issue 160): the member adds
 // to the brand any day, and every save is a new numbered version. History is
 // append-only; a job names the version it used; the "what we know" view and
 // its one next-addition hint come from this data, chosen by code.

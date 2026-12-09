@@ -1,4 +1,4 @@
-// Setup guide logic (agentfleet-team/fisheraiagentissue 177): progress against the
+// Setup guide logic (agentfleet-team/fisheraiagent issue 177): progress against the
 // setup checklist and the one next step, both chosen by code from the saved
 // brand profile and the recent job log. Nothing here blocks a job: a member
 // with an empty profile still makes a poster (P6).
