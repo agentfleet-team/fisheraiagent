@@ -1,0 +1,53 @@
+/* Generated from tokens.json. Run node scripts/brand-tokens.mjs build. */
+
+:root, [data-af-mode="web"] {
+  --af-web-bg: #070a09;
+  --af-web-panel: #0e1512;
+  --af-web-line: #1e2b25;
+  --af-web-text: #eef2ef;
+  --af-web-text-muted: #93a199;
+  --af-web-brand-solid: #14573c;
+  --af-web-on-brand-solid: #ffffff;
+  --af-web-brand-text: #6cc79c;
+  --af-web-glow-1: #1b7a55;
+  --af-web-glow-2: #0f766e;
+  --af-web-glow-3: #b8862b;
+  --af-web-bg-subtle: #0e1512;
+  --af-web-brand-container: #0e1512;
+  --af-web-on-brand-container: #eef2ef;
+  --af-web-border-strong: #93a199;
+  --af-web-focus-ring: #6cc79c;
+}
+
+:root, [data-af-mode="comm"] {
+  --af-comm-bg: #ffffff;
+  --af-comm-bg-subtle: #f2f5f3;
+  --af-comm-text: #0c1210;
+  --af-comm-text-muted: #4f5953;
+  --af-comm-line: #d5ddd8;
+  --af-comm-brand: #0f4d36;
+  --af-comm-on-brand: #ffffff;
+  --af-comm-brand-container: #e1ede7;
+  --af-comm-accent: #b8862b;
+  --af-comm-series-1: #1f7a57;
+  --af-comm-series-2: #2f6fb3;
+  --af-comm-series-3: #c98a0b;
+  --af-comm-series-4: #7a5bb5;
+  --af-comm-series-5: #c8553d;
+  --af-comm-series-6: #0891b2;
+  --af-comm-brand-solid: #0f4d36;
+  --af-comm-brand-text: #0f4d36;
+  --af-comm-on-brand-solid: #ffffff;
+  --af-comm-on-brand-container: #0f4d36;
+  --af-comm-border-strong: #4f5953;
+  --af-comm-focus-ring: #0f4d36;
+}
+
+:root {
+  --af-comm-dark-series-1: #2aa874;
+  --af-comm-dark-series-2: #4a8de0;
+  --af-comm-dark-series-3: #c4922a;
+  --af-comm-dark-series-4: #9579e0;
+  --af-comm-dark-series-5: #d96a52;
+  --af-comm-dark-series-6: #2a9fb8;
+}

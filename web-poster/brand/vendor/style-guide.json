@@ -1,0 +1,17 @@
+{
+  "repo": "wwplus/agentfleet",
+  "commit": "8c33147bba87387eac31d7dc3964c94e768dd925",
+  "release": "2026.12.09.2",
+  "files": [
+    {
+      "path": "style-guide/tokens.css",
+      "file": "tokens.css",
+      "sha256": "3a616b8dd8672912385abf61ee80195582ce16134f9dc8a1f5fc9bb8c484e7fb"
+    },
+    {
+      "path": "style-guide/logo/v2/agentfleet-mark-on-dark.svg",
+      "file": "agentfleet-mark-on-dark.svg",
+      "sha256": "eeeb19f26ef0a00796db0a1dd5dc31fcc8ceb18af92a9e720d292e29060532f5"
+    }
+  ]
+}

@@ -7,6 +7,10 @@ git tags on `main`.
 
 ## [Unreleased]
 
+### Changed
+
+- Poster site uses AgentFleet Deep Forest web tokens and the on-dark mark; member poster colors stay unchanged (agentfleet-team/fisheraiagent#306).
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

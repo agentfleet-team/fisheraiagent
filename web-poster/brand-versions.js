@@ -1,12 +1,12 @@
-// Brand profile versions (agentfleet-team/fisheraiagent#160): the member adds
+// Brand profile versions (agentfleet-team/fisheraiagentissue 160): the member adds
 // to the brand any day, and every save is a new numbered version. History is
 // append-only; a job names the version it used; the "what we know" view and
 // its one next-addition hint come from this data, chosen by code.
 //
-// The store is the shape the server store will keep later (#124, #126):
+// The store is the shape the server store will keep later (issue 124, issue 126):
 //   { schema: 1, next_asset: n, assets: { a1: {mime_type, data} },
 //     versions: [ { version, saved_at, profile } ] }
-// A version's profile is the #157 brand profile with every image replaced by
+// A version's profile is the issue 157 brand profile with every image replaced by
 // an asset id, so two versions that share a photo hold its bytes once.
 //
 // A classic script (the page loads it before app.js) with no DOM access, so

@@ -1,4 +1,4 @@
-// The setup checklist (agentfleet-team/fisheraiagent#177): what a member
+// The setup checklist (agentfleet-team/fisheraiagentissue 177): what a member
 // prepares so posters come out good, in plain words. One versioned data file,
 // shared by every member; it holds no tenant data. A change to any wording or
 // to the item list gets a new version id, so a note about "what the guide

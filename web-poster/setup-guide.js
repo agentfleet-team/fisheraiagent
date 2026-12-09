@@ -1,4 +1,4 @@
-// Setup guide logic (agentfleet-team/fisheraiagent#177): progress against the
+// Setup guide logic (agentfleet-team/fisheraiagentissue 177): progress against the
 // setup checklist and the one next step, both chosen by code from the saved
 // brand profile and the recent job log. Nothing here blocks a job: a member
 // with an empty profile still makes a poster (P6).
@@ -71,7 +71,7 @@
   }
 
   // The next step. First, a product the member named in a recent brief that
-  // has no photo (the #160 hint). Otherwise the missing item that improves
+  // has no photo (the issue 160 hint). Otherwise the missing item that improves
   // the most of the last ten jobs: each job counts for an item when the item
   // affects that kind of job. Ties go to the checklist order.
   function nextStep(checklist, items, store, log) {
