@@ -210,9 +210,12 @@ export function wrapText(text: string, size: number, maxWidth: number): string[]
 
 // Typographic ratios stay in code; every position, size and limit comes from
 // the template's zones.
-const BACKING = '#0b1d35';
-const TEXT_FILL = '#f5efe3';
-const CTA_FILL = '#ee886f';
+// The paint a poster uses when the member names no colour: achromatic, so no
+// AgentFleet hue reaches a member poster. Tests read these exports.
+export const BACKING = '#1c1c1c';
+export const TEXT_FILL = '#ffffff';
+export const CTA_FILL = '#ffffff';
+export const CTA_INK = BACKING;
 const CTA_PAD_X = 0.75;
 const CTA_PAD_Y = 0.4;
 const CTA_RADIUS = 0.33;
@@ -221,11 +224,12 @@ const ELLIPSIS = '…';
 // The poster's paint (IM-13): one member colour leads per poster — the
 // template names which colour slot; its dark tint is the backing, and the
 // accent — the remaining member colour, else the complementary hue — is
-// spent on the CTA chip only. No colours: the fixed fallbacks stay.
+// spent on the CTA chip only. No colours: the neutral fallbacks apply (grey
+// backing and panel, white text, white chip with dark ink).
 interface Paint {
   backing: string;
   // The brand-colour panel: the lead colour, darkened only as far as the
-  // light text needs for 4.5:1 contrast (the dark tint when no colour).
+  // light text needs for 4.5:1 contrast (the neutral backing when no colour).
   panel: string;
   text: string;
   // The CTA chip's fill and ink (chipPaint).
@@ -268,8 +272,8 @@ function hslToHex({ h, s, l }: { h: number; s: number; l: number }): string {
   return `#${to(r1)}${to(g1)}${to(b1)}`;
 }
 
-function paintOf(input: ComposeInput): Paint {
-  const fallback: Paint = { backing: BACKING, panel: BACKING, text: TEXT_FILL, ...chipPaint(CTA_FILL, BACKING) };
+export function paintOf(input: ComposeInput): Paint {
+  const fallback: Paint = { backing: BACKING, panel: BACKING, text: TEXT_FILL, chip: CTA_FILL, chipText: CTA_INK };
   const picked = selectLeadColours(input.colours ?? [], input.template.picture.dominant);
   const lead = picked === undefined ? undefined : hexToHsl(picked.lead);
   if (picked === undefined || lead === undefined) return fallback;
@@ -295,11 +299,12 @@ export const contrastRatio = (a: string, b: string): number => {
 };
 
 // The CTA chip's paint by contrast (WCAG AA 4.5:1): the accent colour keeps
-// the chip when the dark backing ink or the light text reads on it; when
-// neither does, the chip falls back to the neutral dark backing with light
-// ink rather than sit under text nobody can read.
+// the chip with a neutral dark ink or the neutral light text, whichever reads
+// on it; the ink is never member-tinted (#307). When neither does, the chip
+// takes the member's own dark backing with the neutral light text rather than
+// sit under text nobody can read.
 function chipPaint(accent: string, backing: string): { chip: string; chipText: string } {
-  if (contrastRatio(accent, backing) >= 4.5) return { chip: accent, chipText: backing };
+  if (contrastRatio(accent, CTA_INK) >= 4.5) return { chip: accent, chipText: CTA_INK };
   if (contrastRatio(accent, TEXT_FILL) >= 4.5) return { chip: accent, chipText: TEXT_FILL };
   return { chip: backing, chipText: TEXT_FILL };
 }

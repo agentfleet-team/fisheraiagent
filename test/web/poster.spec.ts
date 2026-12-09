@@ -377,7 +377,7 @@ test('the drawer edits the brand profile; jobs carry it and a photo links to its
   assert.equal(body.brand_profile.story, BRAND.trim());
   assert.deepEqual(body.brand_profile.products, [{ name: '招牌麻辣鍋', contents: ['牛油', '花椒'] }]);
   assert.deepEqual(body.brand_profile.audience, [{ name: '上班族', cares: '快速方便', pain: '怕踩雷' }]);
-  assert.deepEqual(body.brand_profile.colours, ['#0b2d50']);
+  assert.deepEqual(body.brand_profile.colours, [await page.evaluate<string>('MEMBER_PALETTE.defaultColour')]);
   assert.deepEqual(body.brand_profile.position, {
     category: '火鍋店',
     compared: '超市火鍋料',

@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { test } from 'node:test';
+import { BACKING, CTA_FILL, TEXT_FILL } from '../src/poster/compose.js';
+import { isAchromatic, isMemberSafe } from './af-colours.js';
 
 const root = join(import.meta.dirname, '..');
 const web = join(root, 'web-poster');
@@ -51,10 +53,25 @@ test('site sources contain no unowned colors or comm tokens', () => {
   assert.deepEqual(failures, [], failures.join('\n'));
 });
 
-test('member palette owns exactly five unchanged member-brand literals', () => {
-  const colors = [...read('member-palette.js').matchAll(literal)].map(hit => hit[0]);
+test('member palette owns exactly five member-brand literals, none an AgentFleet colour', () => {
+  const colors = [...read('member-palette.js').matchAll(literal)].map(hit => hit[0].toLowerCase());
   assert.equal(colors.length, 5, 'web-poster/member-palette.js: expected exactly 5 member color literals');
-  assert.deepEqual(colors.sort(), ['#0b1d35', '#0b2d50', '#e8c07a', '#ee886f', '#f5efe3'].sort());
+  for (const color of colors) assert.ok(isMemberSafe(color), `web-poster/member-palette.js: ${color} is an AgentFleet colour`);
+  const defaultColour = /defaultColour:\s*"(#[\da-f]{6})"/i.exec(read('member-palette.js'));
+  assert.ok(defaultColour, 'web-poster/member-palette.js: defaultColour literal');
+  assert.notEqual(defaultColour[1]!.toLowerCase(), '#0b2d50');
+  assert.ok(!isAchromatic(defaultColour[1]!), 'the default member colour is a colour, not a grey');
+});
+
+test('member palette preview fills match the compose neutrals', () => {
+  const source = read('member-palette.js');
+  assert.match(source, new RegExp(`backing:\\s*"${BACKING}"`));
+  assert.match(source, new RegExp(`text:\\s*"${TEXT_FILL}"`));
+  assert.match(source, new RegExp(`accent:\\s*"${CTA_FILL}"`));
+});
+
+test('the AgentFleet check rejects seeded old literals', () => {
+  for (const seed of ['#0b2d50', '#0b1d35', '#f5efe3', '#ee886f', '#e8c07a']) assert.equal(isMemberSafe(seed), false, seed);
 });
 
 test('theme-color equals the vendored web background token', () => {
