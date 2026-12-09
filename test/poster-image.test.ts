@@ -174,7 +174,7 @@ test('compose: the bundled fonts draw real CJK glyphs', () => {
     template: TPL,
   });
   const out = decodeRaster(poster.png, 'image/png');
-  // Text is drawn near-white (#f5efe3) on the navy picture: count light
+  // Text is drawn white on the navy picture: count light
   // pixels in the lower half — glyphs from the bundled font must exist.
   let light = 0;
   for (let y = Math.floor(out.height * 0.5); y < out.height; y++) {

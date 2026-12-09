@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Resvg } from '@resvg/resvg-js';
 import QRCode from 'qrcode';
-import { contrastRatio, decodeRaster, renderPoster } from '../src/poster/compose.js';
+import { contrastRatio, decodeRaster, renderPoster, TEXT_FILL } from '../src/poster/compose.js';
 import { approvedCopyHash, parseImageJobRequest } from '../src/poster/contract.js';
 import { PosterError } from '../src/poster/errors.js';
 import { FORMATS } from '../src/poster/formats.js';
@@ -82,7 +82,7 @@ const zone = (formatId: string, id: string): Zone => {
 type Px = Uint8Array;
 const near = (px: Px, i: number, r: number, g: number, b: number, tol: number): boolean =>
   Math.abs((px[i] ?? 0) - r) <= tol && Math.abs((px[i + 1] ?? 0) - g) <= tol && Math.abs((px[i + 2] ?? 0) - b) <= tol;
-const isTextPixel = (px: Px, i: number): boolean => near(px, i, 0xf5, 0xef, 0xe3, 40);
+const isTextPixel = (px: Px, i: number): boolean => near(px, i, parseInt(TEXT_FILL.slice(1, 3), 16), parseInt(TEXT_FILL.slice(3, 5), 16), parseInt(TEXT_FILL.slice(5, 7), 16), 40);
 const isWhite = (px: Px, i: number): boolean => near(px, i, 255, 255, 255, 3);
 const isDark = (px: Px, i: number): boolean => (px[i] ?? 255) < 90 && (px[i + 1] ?? 255) < 90 && (px[i + 2] ?? 255) < 90;
 const isLogoPixel = (px: Px, i: number): boolean =>
@@ -206,7 +206,7 @@ const luminance = (hex: string): number => {
   const c = (v: number): number => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
   return 0.2126 * c(parseInt(hex.slice(1, 3), 16)) + 0.7152 * c(parseInt(hex.slice(3, 5), 16)) + 0.0722 * c(parseInt(hex.slice(5, 7), 16));
 };
-const TEXT_HEX = '#f5efe3';
+const TEXT_HEX = TEXT_FILL;
 function worstBackground(png: Buffer, box: Box): number {
   const out = decodeRaster(png, 'image/png');
   let worst = 0;

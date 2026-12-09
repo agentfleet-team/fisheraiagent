@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Resvg } from '@resvg/resvg-js';
-import { decodeRaster, renderPoster } from '../src/poster/compose.js';
+import { decodeRaster, renderPoster, TEXT_FILL } from '../src/poster/compose.js';
 import { FORMATS } from '../src/poster/formats.js';
 import { defaultTemplateFor, pickerView, TEMPLATES, type Box, type TextZone } from '../src/poster/templates.js';
 import { TEST_DRAFT, TEST_LOGO } from './poster-image-helpers.js';
@@ -39,7 +39,8 @@ const channel = (c: number): number => {
   return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
 };
 const luminance = (r: number, g: number, b: number): number => 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
-const TEXT_LUM = luminance(0xf5, 0xef, 0xe3);
+const TEXT_RGB = [1, 3, 5].map((k) => parseInt(TEXT_FILL.slice(k, k + 2), 16)) as [number, number, number];
+const TEXT_LUM = luminance(...TEXT_RGB);
 const contrast = (bg: number): number => (TEXT_LUM + 0.05) / (bg + 0.05);
 
 const render = (formatId: string, over: Record<string, unknown> = {}) => {
@@ -58,7 +59,7 @@ const render = (formatId: string, over: Record<string, unknown> = {}) => {
 
 const near = (px: Uint8Array, i: number, r: number, g: number, b: number, tol: number): boolean =>
   Math.abs((px[i] ?? 0) - r) <= tol && Math.abs((px[i + 1] ?? 0) - g) <= tol && Math.abs((px[i + 2] ?? 0) - b) <= tol;
-const isTextPixel = (px: Uint8Array, i: number): boolean => near(px, i, 0xf5, 0xef, 0xe3, 40);
+const isTextPixel = (px: Uint8Array, i: number): boolean => near(px, i, ...TEXT_RGB, 40);
 // The fixture logo's opaque coral: a saturated red-minus-green gap the warm
 // photo tones (r - g <= 32) never reach.
 const isLogoPixel = (px: Uint8Array, i: number): boolean =>

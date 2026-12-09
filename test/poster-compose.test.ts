@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Resvg } from '@resvg/resvg-js';
 import { writeSection } from './expert-fixture-helpers.js';
 import { EXPERT_GUIDE, loadExpertGuide } from '../src/poster/expertguide.js';
-import { decodeRaster, posterSvg, renderPoster, wrapText } from '../src/poster/compose.js';
+import { BACKING, decodeRaster, posterSvg, renderPoster, TEXT_FILL, wrapText } from '../src/poster/compose.js';
 import { getFormat, type PosterFormat } from '../src/poster/formats.js';
 import { activeTemplates, LEGACY_TEMPLATE_ID, parseTemplate, TEMPLATES, type Template } from '../src/poster/templates.js';
 import { TEST_DRAFT, TEST_LOGO } from './poster-image-helpers.js';
@@ -41,7 +41,7 @@ const channel = (c: number): number => {
   return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
 };
 const luminance = (r: number, g: number, b: number): number => 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
-const TEXT_LUM = luminance(0xf5, 0xef, 0xe3);
+const TEXT_LUM = luminance(parseInt(TEXT_FILL.slice(1, 3), 16), parseInt(TEXT_FILL.slice(3, 5), 16), parseInt(TEXT_FILL.slice(5, 7), 16));
 const contrast = (bg: number): number => (TEXT_LUM + 0.05) / (bg + 0.05);
 
 // Worst (brightest) backing pixel in a column of the band's left margin, where
@@ -103,7 +103,7 @@ test('backing: a bottom band fades in above its flat layer and the flat layer st
   const band = LEGACY.formats['ig-4x5']?.backings.band;
   assert.ok(band);
   const fade = /<rect x="0" y="([\d.]+)" width="\d+" height="([\d.]+)" fill="url\(#scrim-band\)"/.exec(svg);
-  const flat = /<rect x="0" y="([\d.]+)" width="\d+" height="[\d.]+" fill="#0b1d35" fill-opacity="([\d.]+)"/.exec(svg);
+  const flat = new RegExp(`<rect x="0" y="([\\d.]+)" width="\\d+" height="[\\d.]+" fill="${BACKING}" fill-opacity="([\\d.]+)"`).exec(svg);
   const firstText = /<text x="[\d.]+" y="([\d.]+)"/.exec(svg);
   assert.ok(fade && flat && firstText);
   assert.ok(Number(fade[1]) + Number(fade[2]) <= Number(flat[1]) + 0.001);
