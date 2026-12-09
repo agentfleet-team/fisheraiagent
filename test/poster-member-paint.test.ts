@@ -112,3 +112,24 @@ for (const template of templates) {
     });
   }
 }
+
+// Every text ink is achromatic, including the CTA chip text. The red/white
+// fixture must reach a CTA-bearing template, so the check cannot pass vacuously.
+const CTA_TEXT = /<text\b[^>]*\sfill="(#[\da-f]{6})"[^>]*>([^<]*)<\/text>/gi;
+const ctaInks = (svg: string): string[] => [...svg.matchAll(CTA_TEXT)].filter(hit => hit[2] === TEST_DRAFT.cta).map(hit => hit[1]!.toLowerCase());
+
+test('CTA text uses achromatic ink with readable contrast for each active template', () => {
+  const everyColours = { ...CHROMATIC, ...GREY, ...NONE };
+  for (const template of templates) {
+    for (const [name, colours] of Object.entries(everyColours)) {
+      const svg = svgFor(template, colours);
+      for (const hex of textFills(svg)) {
+        assert.ok(isAchromatic(hex), `${template.id} / ${name}: text fill ${hex} is not achromatic`);
+      }
+    }
+    const redWhite = ctaInks(svgFor(template, CHROMATIC['red and white']));
+    for (const hex of redWhite) assert.ok(isAchromatic(hex), `${template.id} / red and white: CTA ink ${hex} is not achromatic`);
+  }
+  const ctaTemplates = templates.filter(template => ctaInks(svgFor(template, CHROMATIC['red and white'])).length > 0);
+  assert.ok(ctaTemplates.length > 0, 'a CTA-bearing template emits CTA text for the red and white fixture');
+});

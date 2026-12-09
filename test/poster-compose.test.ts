@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Resvg } from '@resvg/resvg-js';
 import { writeSection } from './expert-fixture-helpers.js';
 import { EXPERT_GUIDE, loadExpertGuide } from '../src/poster/expertguide.js';
-import { BACKING, decodeRaster, posterSvg, renderPoster, TEXT_FILL, wrapText } from '../src/poster/compose.js';
+import { BACKING, CTA_INK, decodeRaster, posterSvg, renderPoster, TEXT_FILL, wrapText } from '../src/poster/compose.js';
 import { getFormat, type PosterFormat } from '../src/poster/formats.js';
 import { activeTemplates, LEGACY_TEMPLATE_ID, parseTemplate, TEMPLATES, type Template } from '../src/poster/templates.js';
 import { TEST_DRAFT, TEST_LOGO } from './poster-image-helpers.js';
@@ -280,13 +280,13 @@ test('IM-13: a three-colour brand yields the selected dominant tint and exactly 
   // The third colour is never spent: swapping it changes nothing.
   assert.equal(svg, posterSvg({ ...input, colours: ['#336699', '#cc9944', '#ff0000'] }), 'the one-accent limit');
   // A template naming brand.secondary moves the dominant and the accent slot.
-  // The next colour (#336699, lightened to #538cc6) reads at neither 4.5:1
-  // against the dark backing nor the light text, so the chip is not spent on
-  // it: it falls back to the neutral pair — the backing fill with light ink.
+  // The next colour (#336699, lightened to #538cc6) reads 4.82:1 against the
+  // neutral dark ink (#307: the CTA ink is achromatic, never member-tinted),
+  // so the chip is spent on it with that ink.
   const svg2 = posterSvg({ ...input, template: parseTemplate(withDominant(LEGACY, 'brand.secondary')) });
   assert.ok(svg2.includes('#362c1c'), 'the secondary-derived backing');
-  assert.ok(/rx="[\d.]+" fill="#362c1c"/.test(svg2), 'the unreadable accent falls back to the neutral chip');
-  assert.ok(!svg2.includes('fill="#538cc6"'), 'an accent the chip cannot read is not spent');
+  assert.ok(/rx="[\d.]+" fill="#538cc6"/.test(svg2), 'the readable accent is spent on the chip');
+  assert.ok(svg2.includes(`fill="${CTA_INK}">${TEST_DRAFT.cta}`), 'the chip text uses the neutral ink');
 });
 
 // --- IM-09: the layout teardown's accent rule is the one the template check reads

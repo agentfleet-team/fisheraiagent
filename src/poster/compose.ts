@@ -299,11 +299,12 @@ export const contrastRatio = (a: string, b: string): number => {
 };
 
 // The CTA chip's paint by contrast (WCAG AA 4.5:1): the accent colour keeps
-// the chip when the dark backing ink or the light text reads on it; when
-// neither does, the chip takes the member's own dark backing with light ink
-// rather than sit under text nobody can read.
+// the chip with a neutral dark ink or the neutral light text, whichever reads
+// on it; the ink is never member-tinted (#307). When neither does, the chip
+// takes the member's own dark backing with the neutral light text rather than
+// sit under text nobody can read.
 function chipPaint(accent: string, backing: string): { chip: string; chipText: string } {
-  if (contrastRatio(accent, backing) >= 4.5) return { chip: accent, chipText: backing };
+  if (contrastRatio(accent, CTA_INK) >= 4.5) return { chip: accent, chipText: CTA_INK };
   if (contrastRatio(accent, TEXT_FILL) >= 4.5) return { chip: accent, chipText: TEXT_FILL };
   return { chip: backing, chipText: TEXT_FILL };
 }
