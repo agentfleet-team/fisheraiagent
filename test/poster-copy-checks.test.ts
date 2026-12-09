@@ -773,8 +773,7 @@ test('job: identical drafts get the pack check and the law note only when the br
   const lawNote = (items: string[] | undefined): string | undefined => items?.find((l) => l.includes('廣告不能寫療效'));
   assert.match(lawNote(clean.view?.result?.reminders?.items) ?? '', /食安法 §28.*公平法 §21/);
   assert.equal(lawNote(noPack.view?.result?.reminders?.items), undefined);
-  // The profile's industry word fills the note's industry slot.
-  assert.equal(lawNote(clean.view?.result?.reminders?.items)?.startsWith('food 廣告'), true);
+  assert.equal(lawNote(clean.view?.result?.reminders?.items)?.startsWith('餐飲 廣告'), true);
 });
 
 test('job: a term the member wrote that the law still refuses becomes a plain hint, not a failure', async () => {

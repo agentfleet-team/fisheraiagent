@@ -237,3 +237,58 @@ test('A5: a phone note passes for food and for any other industry, and a note wi
     assert.equal(noteResult('02-2345-6789', industry, TEA.brief), false, 'a phone the sources lack');
   }
 });
+
+const LAWS = ['食安法 §28', '公平法 §21'];
+const CONVERSION = { purpose: 'conversion', proof_supplied: true, channel_named: true, date_named: true, audience_named: true, laws: LAWS };
+const notesOf = (industry: string): string[] => noteBlocks({ ...CONVERSION, industry }, true).notes;
+const FOOD_CONVERSION_NOTE = '行動要對應一個去處（預約、查看地圖或到店），海報上的 QR 會在出圖後另外合成';
+
+test('295-A1: the food conversion note is the pinned line', () => {
+  assert.equal(notesOf('food')[0], FOOD_CONVERSION_NOTE);
+});
+
+test('295-A2: every row: the conversion note holds its own destinations and the pack note opens with its label, never the raw id', () => {
+  const expected: Record<string, [string, string]> = {
+    general: ['一般', '預約或私訊'],
+    food: ['餐飲', '預約、查看地圖或到店'],
+    lodging: ['住宿', '預約或查看地圖'],
+    retail: ['零售', '查看地圖或到店'],
+    construction: ['營造工程', '洽詢或預約估價'],
+    manufacturing: ['製造', '洽詢或索取型錄'],
+    'interior-design': ['室內設計', '預約丈量或參觀作品'],
+    'professional-services': ['專業服務', '預約諮詢'],
+  };
+  assert.deepEqual(INDUSTRY_ROWS.map((r) => r.id), Object.keys(expected));
+  for (const row of INDUSTRY_ROWS) {
+    const [label, destinations] = expected[row.id] ?? ['', ''];
+    const notes = notesOf(row.id);
+    assert.equal(notes.length, 2, row.id);
+    assert.equal(notes[0], `行動要對應一個去處（${destinations}），海報上的 QR 會在出圖後另外合成`, row.id);
+    assert.equal(notes[1], `${label} 廣告不能寫療效、第一／唯一／100%、虛構限量或價格（食安法 §28、公平法 §21）`, row.id);
+    assert.ok(!notes.join('\n').includes(row.id), `${row.id}: raw id`);
+    assert.ok(!notes.join('\n').includes('訊息、地圖、預約電話'), `${row.id}: fixed destinations`);
+  }
+});
+
+test('295-A3: construction and manufacturing conversion notes hold no map, booking phone or shop visit', () => {
+  for (const industry of ['construction', 'manufacturing']) {
+    const note = notesOf(industry)[0] ?? '';
+    assert.ok(note.startsWith('行動要對應一個去處'), industry);
+    for (const word of ['地圖', '預約電話', '到店', '訊息']) assert.ok(!note.includes(word), `${industry}: ${word}`);
+  }
+});
+
+test('295-A4: every row label equals the web-poster industryValues, zh and en', () => {
+  const app = readFileSync(new URL('../web-poster/app.js', import.meta.url), 'utf8');
+  const blocks = [...app.matchAll(/industryValues: \{([^}]*)\}/g)].map((b) => Object.fromEntries([...(b[1] ?? '').matchAll(/'?([a-z-]+)'?: '([^']+)'/g)].map((m) => [m[1], m[2]])));
+  assert.equal(blocks.length, 2);
+  const [en, zh] = blocks;
+  assert.deepEqual(Object.fromEntries(INDUSTRY_ROWS.map((r) => [r.id, r.label.en])), en);
+  assert.deepEqual(Object.fromEntries(INDUSTRY_ROWS.map((r) => [r.id, r.label.zh])), zh);
+});
+
+test('295-A5: an absent industry leaves the law note without a label', () => {
+  const notes = noteBlocks(CONVERSION, true).notes;
+  assert.equal(notes[0], '行動要對應一個去處（預約或私訊），海報上的 QR 會在出圖後另外合成');
+  assert.equal(notes[1], '廣告不能寫療效、第一／唯一／100%、虛構限量或價格（食安法 §28、公平法 §21）');
+});

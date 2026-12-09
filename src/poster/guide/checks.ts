@@ -227,7 +227,7 @@ export interface NoteFacts {
 function fillSlots(text: string, f: NoteFacts): string {
   const slots: Record<string, string | undefined> = {
     法規: f.laws.length === 0 ? undefined : f.laws.join('、'),
-    行業: f.industry,
+    行業: industryRowOf(f.industry)?.label.zh,
     去處: industryRow(f.industry).cta_destinations,
   };
   return text
