@@ -103,7 +103,8 @@ test('render regression: every template and format keeps its text off the produc
       // changed on purpose; its own test pins the treatment and the clear bands.
       const treated = zones.treatment !== undefined;
       // The product area holds no text, backing or fade.
-      if (!treated) assert.equal(inkIn(poster.png, picture.box), 0, `${t.id} ${formatId}: ink on the product area`);
+      // A treated picture is dimmed, so its product area differs from the grey fixture.
+      assert.equal(inkIn(poster.png, picture.box) === 0, !treated, `${t.id} ${formatId}: ink on the product area (treated ${treated})`);
       // Geometry: each text zone is outside the picture box or on its backing.
       for (const z of zones.zones) {
         if (z.kind !== 'text') continue;

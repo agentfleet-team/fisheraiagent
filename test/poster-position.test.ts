@@ -183,7 +183,7 @@ test('claims judge: a proof item of another rank, category or place is judged un
     });
     assert.equal(r.ok === false && r.kind === 'unsupported', !supported, pair);
     // Seeded control: with no verdict at all the same claim is refused as invented.
-    if (supported) assert.equal(checkRevision(JSON.stringify({ changes: { headline } }), { ...{ brief: GOLDEN.brief, brandText: `${GOLDEN.brand_text}\n${proof}`, comment: 'shorter', previous: { headline: 'A warm cup', sub: 's', body: 'b', selling_points: [], cta: 'c' }, assumptions: { purpose: { value: 'conversion', given: true }, audience: { value: 'a', given: false }, platform: { value: 'p', given: false } }, questions: [], lockedFields: new Set(), replacements: {}, position: { proof: [proof] } } }).ok, false);
+    assert.equal(checkRevision(JSON.stringify({ changes: { headline } }), { ...{ brief: GOLDEN.brief, brandText: `${GOLDEN.brand_text}\n${proof}`, comment: 'shorter', previous: { headline: 'A warm cup', sub: 's', body: 'b', selling_points: [], cta: 'c' }, assumptions: { purpose: { value: 'conversion', given: true }, audience: { value: 'a', given: false }, platform: { value: 'p', given: false } }, questions: [], lockedFields: new Set(), replacements: {}, position: { proof: [proof] } } }).ok, false);
   }
 });
 

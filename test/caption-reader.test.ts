@@ -116,7 +116,7 @@ test('a valid token returns the reader output: manual, auto, none and unavailabl
       assert.match(res.headers.get('content-type') ?? '', /^application\/json/);
       const body = (await res.json()) as CaptionRead;
       assert.equal(body.kind, kind);
-      if (reason) assert.equal((body as { reason?: string }).reason, reason);
+      assert.equal((body as { reason?: string }).reason, reason);
       assert.deepEqual(body, await expectedRead(videoId));
       assert.ok(h.calls.length > 0);
     } finally {

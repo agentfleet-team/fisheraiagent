@@ -136,16 +136,17 @@ test('compose: the placed logo is pixel-identical to the upload (s = 1)', () => 
       const li = (y * box.side + x) * 4;
       const pi = ((box.y + y) * out.width + (box.x + x)) * 4;
       const la = want.pixels[li + 3] ?? 0;
-      if (la === 255) {
-        assert.deepEqual(
-          [out.pixels[pi], out.pixels[pi + 1], out.pixels[pi + 2], out.pixels[pi + 3]],
-          [want.pixels[li], want.pixels[li + 1], want.pixels[li + 2], 255],
-          `pixel ${x},${y} differs`,
-        );
-      } else if (la === 0) {
-        // Fully transparent logo pixels leave the navy picture behind.
-        assert.equal(out.pixels[pi], 0x20, `transparent pixel ${x},${y} is not the picture`);
-      }
+      // Source-over of the premultiplied logo pixel on the navy picture
+      // (#204060): an opaque pixel is the logo, a transparent one the picture,
+      // an edge pixel the blend of both.
+      // Opaque and transparent pixels are exact; an edge pixel may differ by 1 per channel (rounding).
+      const tolerance = la > 0 && la < 255 ? 1 : 0;
+      [0x20, 0x40, 0x60].forEach((bg, c) => {
+        const expected = Math.round((want.pixels[li + c] ?? 0) + (bg * (255 - la)) / 255);
+        const got = out.pixels[pi + c] ?? -1;
+        assert.ok(Math.abs(got - expected) <= tolerance, `pixel ${x},${y} differs: channel ${c} is ${got}, expected ${expected} (logo alpha ${la})`);
+      });
+      assert.equal(out.pixels[pi + 3], 255, `pixel ${x},${y} is opaque`);
     }
   }
 });
@@ -639,10 +640,9 @@ test('picture prompts: no style word asks for an illustration, over every provid
           assert.ok(!BANNED.test(prompt), `${where}: ${BANNED.exec(prompt)?.[0]}`);
           assert.ok(/real photograph/i.test(prompt), `${where}: real photograph cue`);
           assert.ok(/editorial product photography/.test(prompt), where);
-          if (provider === 'openai') {
-            assert.ok(prompt.includes('editorial product photography, natural texture, no over-retouched stock-photo look'), where);
-            assert.match(prompt, /No extra text, no watermark, no logo, no QR code/, where);
-          }
+          // Only the OpenAI prompt carries the long style line and the exclusion sentence.
+          assert.equal(prompt.includes('editorial product photography, natural texture, no over-retouched stock-photo look'), provider === 'openai', where);
+          assert.equal(/No extra text, no watermark, no logo, no QR code/.test(prompt), provider === 'openai', where);
         }
       }
     }
@@ -673,7 +673,7 @@ test('picture prompts: a revision names one change and keeps the rest', () => {
     assert.ok(prompt.includes('Keep'), provider);
     assert.ok(prompt.includes(`${refLabel(provider, 1)} is the previous picture`), provider);
     assert.ok(prompt.includes(`${refLabel(provider, 2)} is product photo 1 of 1`), provider);
-    if (provider !== 'gemini') assert.ok(prompt.startsWith('Change only this: make the light warmer'), provider);
+    assert.equal(prompt.startsWith('Change only this: make the light warmer'), provider !== 'gemini', provider);
   }
 });
 
@@ -735,8 +735,8 @@ for (const provider of PROVIDERS) {
       assert.ok(fresh.prompt.includes(`${refLabel(provider, 1)} is product photo 1 of 2`));
       assert.ok(fresh.prompt.includes(`${refLabel(provider, 2)} is product photo 2 of 2`));
       // OpenAI and Gemini give each photo its own role sentences; xAI shares one.
-      if (provider !== 'xai') assert.ok(fresh.prompt.includes("It is the only source of the product's shape, colour, portion and arrangement."));
-      else assert.ok(fresh.prompt.includes("the only source of the product, in its exact shape, colour, portion and count"));
+      assert.equal(fresh.prompt.includes("It is the only source of the product's shape, colour, portion and arrangement."), provider !== 'xai', `${provider}: own role sentences`);
+      assert.equal(fresh.prompt.includes('the only source of the product, in its exact shape, colour, portion and count'), provider === 'xai', `${provider}: one shared sentence`);
 
       const rev = await postImage(h, jobBody({ provider, photos, previous: previousOf(job1.result), comment: 'warmer light' }), provider);
       await pollImage(h, rev.body.job_id);

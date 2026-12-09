@@ -64,13 +64,19 @@ function worstBacking(png: Buffer, t: Template, f: PosterFormat, skipTop: number
   return worst;
 }
 
+const BACKING_NAME = (t: Template, id: string) => `backing (${t.id} ${id}): pixels behind the text keep WCAG AA large-text contrast on a bright busy picture`;
 for (const t of activeTemplates()) {
-  for (const id of Object.keys(t.formats)) {
-    test(`backing (${t.id} ${id}): pixels behind the text keep WCAG AA large-text contrast on a bright busy picture`, () => {
+  // A treated format (blurred, dimmed picture, no backing) has its own
+  // contrast test in the template's file; here it only pins that it draws no backing.
+  for (const id of Object.keys(t.formats).filter((k) => t.formats[k]?.treatment !== undefined)) {
+    test(BACKING_NAME(t, id), () => {
+      assert.notEqual(t.formats[id]?.treatment, undefined);
+      assert.deepEqual(Object.keys(t.formats[id]?.backings ?? {}), [], `${t.id} ${id}: a treated format draws no backing`);
+    });
+  }
+  for (const id of Object.keys(t.formats).filter((k) => t.formats[k]?.treatment === undefined)) {
+    test(BACKING_NAME(t, id), () => {
       const f = fmt(id);
-      // A treated format (blurred, dimmed picture, no backing) has its own
-      // contrast test in the template's file.
-      if (t.formats[id]?.treatment !== undefined) return;
       const input = { picture: { data: BRIGHT, mime_type: 'image/png' as const }, copy: TEST_DRAFT, text_mode: 'compose' as const, format: f, template: t };
       // Skip the logo corner and the logo-free margin has no glyphs; the band's own left margin is pure backing.
       const worst = worstBacking(renderPoster(input).png, t, f, 0);
@@ -139,14 +145,19 @@ test('wrap: an overlong Latin word splits by character instead of overflowing', 
 });
 
 test('logo: for every template that declares a logo, the placed box equals the zone data, the logo has no frame and stays out of the product area', () => {
+  const declaresLogo = (t: Template): boolean => t.variables.some((v) => v.name === 'logo');
+  // A format has a logo zone exactly when its template declares a logo.
   for (const t of activeTemplates()) {
+    for (const id of Object.keys(t.formats)) {
+      assert.equal(t.formats[id]?.zones.some((z) => z.kind === 'logo'), declaresLogo(t), `${t.id} ${id}: a logo zone exactly when the template declares a logo`);
+    }
+  }
+  const withLogo = activeTemplates().filter(declaresLogo);
+  assert.ok(withLogo.length > 0, 'at least one active template declares a logo');
+  for (const t of withLogo) {
     for (const id of Object.keys(t.formats)) {
       const f = fmt(id);
       const zone = t.formats[id]?.zones.find((z) => z.kind === 'logo');
-      if (!t.variables.some((v) => v.name === 'logo')) {
-        assert.equal(zone, undefined, `${t.id} ${id} has a logo zone without a logo variable`);
-        continue;
-      }
       assert.ok(zone, `${t.id} ${id}`);
       const svg = posterSvg({ picture: { data: BRIGHT, mime_type: 'image/png' }, copy: TEST_DRAFT, logo: { data: TEST_LOGO, mime_type: 'image/png' }, text_mode: 'compose', format: f, template: t });
       const logo = /<image href="data:image\/png;base64,[^"]+" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" preserveAspectRatio="xMidYMid meet"/.exec(svg);
@@ -243,11 +254,8 @@ test('IM-07: tenant-source zones are drawn by code in model mode too, and never 
     // The reserved QR image zone is a gap in both modes, never left to the model.
     const { gaps } = renderPoster({ ...input, text_mode: mode });
     assert.ok(gaps.includes('qr'), `${mode}: the QR zone stays a named gap`);
-    if (mode === 'model') {
-      // None of the approved copy lines is drawn by code in model mode.
-      const drawn = texts(svg);
-      assert.ok(!drawn.includes(TEST_DRAFT.headline), 'model mode leaves approved copy to the model');
-    }
+    // Compose mode draws the approved headline by code; model mode leaves it to the model.
+    assert.equal(texts(svg).includes(TEST_DRAFT.headline), mode === 'compose', `${mode}: the approved headline in the code layer`);
   }
 });
 

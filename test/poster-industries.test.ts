@@ -48,13 +48,13 @@ function writerMessages(industry: string): { draft: string; revise: string } {
 }
 // What no non-food writer message may hold: the food Life Force line, the shared CJK verb list,
 // and the food-only verbs (the one "never holds" line names them to bar them).
-function assertNoFoodDefaults(text: string, label: string, ownVerbs = false): void {
+function assertNoFoodDefaults(text: string, label: string): void {
   assert.doesNotMatch(text, /usually \(2\)/, `${label}: the shared Life Force default`);
   assert.doesNotMatch(text, /Generic zh-TW CTA verbs/, `${label}: the shared CTA verb line`);
   assert.doesNotMatch(text, /usual desires for its category/, `${label}: the food Life Force shortlist`);
   const rest = text.split('\n').filter((l) => !l.startsWith('A call to action never holds')).join('\n');
   for (const verb of FOOD_ONLY_VERBS) assert.ok(!rest.includes(verb), `${label}: ${verb}`);
-  if (!ownVerbs) assert.ok(!rest.includes('訂位, 預約, 預訂, 下單'), `${label}: the shared verb list`);
+  assert.ok(!rest.includes('訂位, 預約, 預訂, 下單'), `${label}: the shared verb list`);
 }
 
 // The food snapshot: the same outputs, computed by the same calls, as the golden file.
@@ -120,8 +120,10 @@ test('A2: the writer input (system and user message, draft and revise) renders t
     for (const [label, text] of [[`${industry} draft`, m.draft], [`${industry} revise`, m.revise]] as const) {
       assertNoFoodDefaults(text, label);
       assert.ok(text.includes(`conversion ${row.cta_verbs.conversion.join(', ')}`), `${label}: the row's own conversion verbs`);
-      if (row.cta_blocked.length > 0) assert.ok(text.includes(`A call to action never holds ${row.cta_blocked.join(', ')} for this brand.`), `${label}: the blocked words`);
-      else assert.ok(!text.includes('A call to action never holds'), `${label}: no food-specific blocked list`);
+      // A row with blocked words states them all; a row without states no list.
+      const blocks = row.cta_blocked.length > 0;
+      assert.equal(text.includes(`A call to action never holds ${row.cta_blocked.join(', ')} for this brand.`), blocks, `${label}: the blocked words`);
+      assert.equal(text.includes('A call to action never holds'), blocks, `${label}: no food-specific blocked list`);
     }
   }
   // The construction writer is told its own verbs even when the source text names none.

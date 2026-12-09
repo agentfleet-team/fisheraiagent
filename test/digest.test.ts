@@ -1084,10 +1084,9 @@ test('F1: a draft still overlong after both repairs is cut to at most 2,850 with
     assert.equal(script.sections[script.sections.length - 1].text, original[original.length - 1].text);
     script.sections.forEach((sec, i) => {
       assert.ok(sec.text.trim() !== '');
-      if (sec.kind === 'segment') {
-        assert.deepEqual(sec.refs, original[i].refs);
-        assert.ok(original[i].text.startsWith(sec.text));
-      }
+      assert.equal(sec.kind, original[i].kind);
+      assert.deepEqual((sec as { refs?: unknown }).refs, original[i].refs);
+      assert.ok(original[i].text.startsWith(sec.text));
     });
     const fit = lines.filter((l) => l.startsWith('fit removed='));
     assert.equal(fit.length, 1);
