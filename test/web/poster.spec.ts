@@ -1137,7 +1137,14 @@ async function checkStages(page: Page, tag: string) {
   assert.deepEqual(await visualOrder(page), ['h1', 'p', 'poster', 'job-form', 'result', 'final']);
   assert.equal(
     await page.evaluate(() => getComputedStyle(document.getElementById('poster')!).borderColor),
-    'rgb(238, 136, 111)',
+    await page.evaluate(() => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--af-web-brand-text)';
+      document.body.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    }),
   );
   await noHorizScroll(page, 'adopted');
   await shot('adopted');

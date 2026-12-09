@@ -666,7 +666,7 @@
     }
   };
   const isAsset = (a) => a && IMAGE_MIMES.includes(a.mime_type) && typeof a.data === 'string';
-  // The saved brand profile history (#160) holds each image's bytes once;
+  // The saved brand profile history (issue 160) holds each image's bytes once;
   // the working logo and photos below point into it, so a photo kept across
   // versions costs the browser quota one copy.
   const BV = globalThis.BrandVersions;
@@ -988,7 +988,7 @@
   const renderProfile = () => { renderBasics(); renderProducts(); renderAudience(); renderPosition(); renderColours(); };
   $('product-add').addEventListener('click', () => { products.push({ name: '', contents: [] }); renderProducts(); });
   $('audience-add').addEventListener('click', () => { audience.push({ name: '' }); renderAudience(); });
-  $('colour-add').addEventListener('click', () => { colours.push('#0b2d50'); persistProfile(); renderColours(); });
+  $('colour-add').addEventListener('click', () => { colours.push(MEMBER_PALETTE.defaultColour); persistProfile(); renderColours(); });
   // The wire object. Assets ride only on image jobs (a photo's product link
   // lives on the photo); copy jobs carry the text fields. Top-level logo and
   // photos stay unset — the profile is the carrier and wins nothing a job
@@ -1736,7 +1736,7 @@
   textModeSelect.addEventListener('change', () => localStorage.setItem(LS_TEXT_MODE, textModeSelect.value));
   formatSelect.addEventListener('change', () => localStorage.setItem(LS_FORMAT, formatSelect.value));
 
-  // Template picker (#136): templates come from /v1/config; the member
+  // Template picker (issue 136): templates come from /v1/config; the member
   // filters by purpose and category and picks one thumbnail. Choosing a
   // purpose preselects the default template for it. Render only: the
   // thumbnail is a schematic of the template's zones, drawn from its data.
@@ -1771,11 +1771,11 @@
       if (opacity !== undefined) r.setAttribute('fill-opacity', opacity);
       svg.append(r);
     };
-    for (const b of th?.backings ?? []) rect(b.box, '#0b1d35', b.opacity);
+    for (const b of th?.backings ?? []) rect(b.box, MEMBER_PALETTE.backing, b.opacity);
     for (const z of th?.zones ?? []) {
-      if (z.kind === 'picture') rect(z.box, '#e8c07a', 0.55);
-      else if (z.kind === 'text') rect([z.box[0], z.box[1] + z.box[3] * 0.25, z.box[2] * 0.7, z.box[3] * 0.4], '#f5efe3', 0.85);
-      else rect(z.box, '#ee886f', 0.9);
+      if (z.kind === 'picture') rect(z.box, MEMBER_PALETTE.picture, 0.55);
+      else if (z.kind === 'text') rect([z.box[0], z.box[1] + z.box[3] * 0.25, z.box[2] * 0.7, z.box[3] * 0.4], MEMBER_PALETTE.text, 0.85);
+      else rect(z.box, MEMBER_PALETTE.accent, 0.9);
     }
     return svg;
   }
