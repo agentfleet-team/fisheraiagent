@@ -4,6 +4,7 @@
   "rows": [
     {
       "id": "general",
+      "label": { "zh": "一般", "en": "General" },
       "aliases": ["一般"],
       "reply_shift": { "formal": 0, "enthusiastic": 0 },
       "lf_defaults": [],
@@ -40,6 +41,7 @@
     },
     {
       "id": "food",
+      "label": { "zh": "餐飲", "en": "Food and beverage" },
       "aliases": ["food and beverage", "food-and-beverage", "beverage", "餐飲", "火鍋店", "火鍋", "餐廳", "餐飲業", "restaurant", "food & beverage"],
       "reply_shift": { "formal": 1, "enthusiastic": 1 },
       "lf_defaults": [2, 7, 8],
@@ -95,6 +97,7 @@
     },
     {
       "id": "lodging",
+      "label": { "zh": "住宿", "en": "Lodging" },
       "aliases": ["住宿"],
       "reply_shift": { "formal": 1, "enthusiastic": 1 },
       "lf_defaults": [],
@@ -136,6 +139,7 @@
     },
     {
       "id": "retail",
+      "label": { "zh": "零售", "en": "Retail" },
       "aliases": ["零售"],
       "reply_shift": { "formal": 0, "enthusiastic": 0 },
       "lf_defaults": [],
@@ -172,6 +176,7 @@
     },
     {
       "id": "construction",
+      "label": { "zh": "營造工程", "en": "Construction" },
       "aliases": ["營造工程", "營建", "營造", "營造業", "建築", "contractor"],
       "reply_shift": { "formal": 0, "enthusiastic": -1 },
       "lf_defaults": [],
@@ -211,6 +216,7 @@
     },
     {
       "id": "manufacturing",
+      "label": { "zh": "製造", "en": "Manufacturing" },
       "aliases": ["製造", "工廠", "製造業", "manufacturer"],
       "reply_shift": { "formal": 0, "enthusiastic": -1 },
       "lf_defaults": [],
@@ -250,6 +256,7 @@
     },
     {
       "id": "interior-design",
+      "label": { "zh": "室內設計", "en": "Interior design" },
       "aliases": ["interior design", "interior_design", "室內設計", "裝修", "室內裝修", "裝潢", "室內裝潢"],
       "reply_shift": { "formal": 0, "enthusiastic": -1 },
       "lf_defaults": [],
@@ -289,6 +296,7 @@
     },
     {
       "id": "professional-services",
+      "label": { "zh": "專業服務", "en": "Professional services" },
       "aliases": ["professional services", "software", "專業服務"],
       "reply_shift": { "formal": 0, "enthusiastic": 0 },
       "lf_defaults": [],

@@ -23,6 +23,7 @@ const promptLine = z.string().min(1).max(300);
 
 const rowSchema = z.object({
   id: z.string().regex(/^[a-z][a-z-]*$/),
+  label: labelSchema,
   // The other words a stored tenant industry may hold (#266): UI labels in
   // English and zh, and legacy words. Lowercase and trimmed, like industryRowOf.
   aliases: z.array(z.string().min(1)).max(20),
