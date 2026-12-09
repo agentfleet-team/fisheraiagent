@@ -518,9 +518,7 @@ test('copy job: 202 then poll; each provider gets only its own key; stage is cop
       for (const call of seen) {
         assert.equal(call.provider, provider);
         const wire = JSON.stringify(call);
-        for (const other of PROVIDERS) {
-          if (other !== provider) assertNoLeak(wire, [KEYS[other]], `${provider} request`);
-        }
+        assertNoLeak(wire, PROVIDERS.filter((other) => other !== provider).map((other) => KEYS[other]), `${provider} request`);
       }
     }
   } finally {

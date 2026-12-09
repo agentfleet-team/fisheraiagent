@@ -534,7 +534,7 @@ test('xAI: four to six short sentences in fixed order, with the colour sentence 
     assert.ok(sentences.length >= 4 && sentences.length <= 6, `${where}: ${sentences.length}\n${sentences.join('\n')}`);
     const at = (needle: string): number => text.indexOf(needle);
     assert.ok(at('A real photograph of') === 0, where);
-    if ((over.photoCount ?? 0) > 0) assert.ok(at('A real photograph of') < at('<IMAGE_0>') && at('<IMAGE_0>') < at('Photorealistic'), where);
+    assert.equal(at('A real photograph of') < at('<IMAGE_0>') && at('<IMAGE_0>') < at('Photorealistic'), (over.photoCount ?? 0) > 0, where);
     assert.ok(at('Photorealistic') < at('Lit by') && at('Lit by') < at('lean on the main colour') && at('lean on the main colour') < at('4:5 frame:'), where);
     // Tokens match the photos sent, from zero.
     const count = over.photoCount ?? 0;
@@ -604,20 +604,21 @@ const ENGLISH_COPY = { ...TEST_DRAFT, headline: 'Chrysanthemum Tea', sub: 'XJ9-P
 test('model mode quotes the exact words in reading order and spells an unusual word letter by letter', () => {
   for (const provider of PROVIDERS) {
     const text = prompt(provider, { textMode: 'model' }, { copy: ENGLISH_COPY });
-    if (provider === 'openai') {
-      assert.ok(text.includes('Render exactly this text, character for character'), provider);
-      assert.ok(text.includes('Headline: "Chrysanthemum Tea"') && text.includes('Sub: "XJ9-Pro Edition"') && text.includes('Action line: "Order today"'), provider);
-      assert.ok(text.indexOf('Headline:') < text.indexOf('Sub:') && text.indexOf('Sub:') < text.indexOf('Action line:'), provider);
-      assert.ok(text.includes('Spell "Chrysanthemum" letter by letter: C-h-r-y-s-a-n-t-h-e-m-u-m.'), provider);
-      assert.ok(text.includes(PICTURE_GUIDE.text.model_mode) && text.includes(PICTURE_GUIDE.text.offer_hierarchy), provider);
-    } else {
-      // Gemini and xAI carry the slots inside their own prose, strings verbatim.
-      assert.ok(text.includes(PICTURE_GUIDE.text.inline_lead), provider);
-      assert.ok(text.includes('headline "Chrysanthemum Tea"') && text.includes('sub "XJ9-Pro Edition"') && text.includes('action line "Order today"'), provider);
-      assert.ok(text.indexOf('headline "') < text.indexOf('sub "') && text.indexOf('sub "') < text.indexOf('action line "'), provider);
-      assert.ok(text.includes('spell "Chrysanthemum" as C-h-r-y-s-a-n-t-h-e-m-u-m'), provider);
-      assert.ok(text.includes(PICTURE_GUIDE.text.compact_model), provider);
-    }
+    // OpenAI quotes the slots as a block; Gemini and xAI carry them inside
+    // their own prose, strings verbatim. Each form is present on its
+    // providers and absent on the others.
+    const block = provider === 'openai';
+    assert.equal(text.includes('Render exactly this text, character for character'), block, provider);
+    assert.equal(text.includes('Headline: "Chrysanthemum Tea"') && text.includes('Sub: "XJ9-Pro Edition"') && text.includes('Action line: "Order today"'), block, provider);
+    assert.equal(text.indexOf('Headline:') < text.indexOf('Sub:') && text.indexOf('Sub:') < text.indexOf('Action line:') && text.indexOf('Headline:') >= 0, block, provider);
+    assert.equal(text.includes('Spell "Chrysanthemum" letter by letter: C-h-r-y-s-a-n-t-h-e-m-u-m.'), block, provider);
+    assert.equal(text.includes(PICTURE_GUIDE.text.model_mode), block, provider);
+    assert.equal(text.includes(PICTURE_GUIDE.text.offer_hierarchy), block, provider);
+    assert.equal(text.includes(PICTURE_GUIDE.text.inline_lead), !block, provider);
+    assert.equal(text.includes('headline "Chrysanthemum Tea"') && text.includes('sub "XJ9-Pro Edition"') && text.includes('action line "Order today"'), !block, provider);
+    assert.equal(text.indexOf('headline "') < text.indexOf('sub "') && text.indexOf('sub "') < text.indexOf('action line "') && text.indexOf('headline "') >= 0, !block, provider);
+    assert.equal(text.includes('spell "Chrysanthemum" as C-h-r-y-s-a-n-t-h-e-m-u-m'), !block, provider);
+    assert.equal(text.includes(PICTURE_GUIDE.text.compact_model), !block, provider);
     assert.ok(text.includes('percent of the frame'), `${provider}: placement`);
     // Compose mode only shows the words as context, unquoted.
     const compose = prompt(provider, {}, { copy: ENGLISH_COPY });
@@ -700,12 +701,10 @@ test('a placeholder in member text never reaches a provider; genuine xAI tokens 
 test('model text mode carries the text rules and the offer hierarchy; compose mode does not', () => {
   for (const provider of PROVIDERS) {
     const model = prompt(provider, { textMode: 'model' });
-    if (provider === 'openai') {
-      assert.ok(model.includes(PICTURE_GUIDE.text.model_mode), provider);
-      assert.ok(model.includes(PICTURE_GUIDE.text.offer_hierarchy), provider);
-    } else {
-      assert.ok(model.includes(PICTURE_GUIDE.text.inline_lead) && model.includes(PICTURE_GUIDE.text.compact_model), provider);
-    }
+    const block = provider === 'openai';
+    assert.equal(model.includes(PICTURE_GUIDE.text.model_mode), block, provider);
+    assert.equal(model.includes(PICTURE_GUIDE.text.offer_hierarchy), block, provider);
+    assert.equal(model.includes(PICTURE_GUIDE.text.inline_lead) && model.includes(PICTURE_GUIDE.text.compact_model), !block, provider);
     const compose = prompt(provider);
     assert.ok(!compose.includes(PICTURE_GUIDE.text.offer_hierarchy) && !compose.includes(PICTURE_GUIDE.text.compact_model), provider);
     assert.ok(!compose.includes('Render exactly'), provider);
@@ -759,8 +758,10 @@ test('no prompt leaves a placeholder; only Gemini names a lens, once, as an appe
   for (const provider of PROVIDERS) for (const template of activeTemplates()) for (const textMode of ['compose', 'model'] as const) {
     for (const comment of [undefined, 'warmer']) {
       const text = prompt(provider, { template, textMode, photoCount: 2, hasPrevious: comment !== undefined, ...(comment === undefined ? {} : { comment }) });
-      if (provider === 'gemini' && comment === undefined) assert.equal((text.match(/\b\d+\s?mm\b/g) ?? []).length, 1, `${template.id}`);
-      else assert.ok(!LENS.test(text), `${provider} ${template.id}: ${LENS.exec(text)?.[0]}`);
+      // Only a fresh Gemini prompt names a lens, with exactly one focal length.
+      const lens = provider === 'gemini' && comment === undefined;
+      assert.equal((text.match(/\b\d+\s?mm\b/g) ?? []).length, lens ? 1 : 0, `${provider} ${template.id}: focal lengths`);
+      assert.equal(LENS.test(text), lens, `${provider} ${template.id}: ${LENS.exec(text)?.[0]}`);
       assert.ok(!PLACEHOLDER.test(text), `${provider} ${template.id}: ${PLACEHOLDER.exec(text)?.[0]}`);
     }
   }
@@ -788,14 +789,14 @@ test('xAI: the whole prompt stays within four to six sentences, every photo keep
         for (let i = 0; i < photoCount; i += 1) assert.ok(text.includes(`<IMAGE_${i}>`), where);
         assert.ok(!text.includes(`<IMAGE_${photoCount}>`), where);
         assert.ok((text.match(/add nothing else/g) ?? []).length <= (paired ? 1 : 0), where);
-        if (paired) for (const role of ROLES.slice(0, photoCount)) assert.ok(text.includes(`${role.product}, containing exactly 2 teal ceramic cups and 1 kraft box with a printed label`), where);
+        for (const role of ROLES.slice(0, photoCount)) assert.equal(text.includes(`${role.product}, containing exactly 2 teal ceramic cups and 1 kraft box with a printed label`), paired, where);
         assert.equal((text.match(/grain/g) ?? []).length, 1, where);
         // Material, count and colour from the photo description reach the prompt.
         assert.ok(paired ? text.includes('oak table') : true, where);
         // Order: subject, sources, details, light, colour, composition, then the type.
         const at = (needle: string): number => text.indexOf(needle);
         assert.ok(at('A real photograph of') === 0 && at('Photorealistic') < at('Lit by') && at('Lit by') < at('4:5 frame:'), where);
-        if (textMode === 'model') assert.ok(at('4:5 frame:') < at('The type reads exactly'), where);
+        assert.equal(at('4:5 frame:') < at('The type reads exactly'), textMode === 'model', where);
       }
     }
   }
@@ -1189,7 +1190,7 @@ test('IM-08: no always-on "ignore" clause; xAI stays positive and OpenAI exclude
       assert.ok(xai.toLowerCase().includes(PICTURE_GUIDE.marks.positive_surfaces.toLowerCase()), 'xAI states the surface instruction positively');
       const openai = prompt('openai', over);
       assert.ok(!/ignore all text, brand and watermark/i.test(openai), `openai ${textMode} ${hasPrevious}`);
-      if (!hasPrevious) assert.equal(COUNT(openai, 'no watermark'), 1, 'one exclusion for the watermark');
+      assert.equal(COUNT(openai, 'no watermark'), 1, 'one exclusion for the watermark');
     }
   }
   // Applicable case: a guide whose list leaves text, brand and watermark

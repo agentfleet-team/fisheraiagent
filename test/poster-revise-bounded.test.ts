@@ -112,7 +112,7 @@ test('bounded: a 30-version session keeps the revise prompt the same size and se
   // The comment a revision carries is its own; no earlier comment travels.
   prompts.forEach((p, i) => {
     assert.ok(p.includes(marks[i]!), `revision ${i + 1} lost its comment`);
-    for (const m of marks) if (m !== marks[i]) assert.equal(p.includes(m), false, `earlier comment ${m} reached revision ${i + 1}`);
+    for (const m of marks) assert.equal(p.includes(m), m === marks[i], `comment ${m} in revision ${i + 1}: only its own comment travels`);
   });
   // The prompt does not grow with the session: from revision 2 on the base
   // version is the patched draft, so every later prompt is the same size;

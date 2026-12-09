@@ -679,15 +679,15 @@ test('G6: an http:// base URL is refused at config load with a fixed message', (
         ],
       }),
     );
-    let message = '';
-    try {
-      loadTenantsFile(file);
-    } catch (err) {
-      assert.ok(err instanceof TranscriptError, `base ${bad}`);
-      message = err.message;
-    }
-    assert.match(message, /https:\/\/ base_url/, `base ${bad}`);
-    assert.ok(!message.includes(bad), 'the refused URL is not echoed');
+    assert.throws(
+      () => loadTenantsFile(file),
+      (err: unknown) => {
+        assert.ok(err instanceof TranscriptError, `base ${bad}`);
+        assert.match(err.message, /https:\/\/ base_url/, `base ${bad}`);
+        assert.ok(!err.message.includes(bad), 'the refused URL is not echoed');
+        return true;
+      },
+    );
   }
 });
 

@@ -243,8 +243,10 @@ test('menus: every option of the four question menus has a plain label in both l
     assert.equal(new Set(labels).size, new Set(raws).size, `${language}: one label per option`);
     for (const r of raws) {
       const label = menuLabel(r, language);
-      if (['Facebook', 'Instagram', 'LINE', 'Threads'].includes(r)) assert.equal(label, r, 'a platform name stays the name');
-      else assert.notEqual(label.toLowerCase(), r.toLowerCase(), `${language}: "${r}" is shown in plain words`);
+      // A platform name stays the name; every other option is shown in plain words.
+      const platform = ['Facebook', 'Instagram', 'LINE', 'Threads'].includes(r);
+      assert.equal(label === r, platform, `${language}: "${r}" -> "${label}": a platform name stays the name`);
+      assert.equal(label.toLowerCase() === r.toLowerCase(), platform, `${language}: "${r}" is shown in plain words`);
       assert.equal(optionLabelProblem(label), undefined, `${language}: "${label}" is not a raw code`);
       assert.equal(rawMenuOption(label), r, `${language}: "${label}" resolves back to "${r}"`);
     }

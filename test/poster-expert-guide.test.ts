@@ -74,7 +74,7 @@ test('IM-04: the purpose picks the default mood; industry-neutral words only', (
   // offers only the presets it names, and every row's offer is free of food words.
   const fills = { product: 'the product', category: 'product' };
   for (const row of INDUSTRY_ROWS) {
-    if (row.id !== 'food') for (const m of moodsFor(row)) assert.ok(!/food|dish|meal|cuisine|appetiz/i.test(fillInstruction(m.instruction, fills)), `${row.id}: ${m.id}`);
+    for (const m of moodsFor(row)) assert.ok(!/food|dish|meal|cuisine|appetiz/i.test(fillInstruction(m.instruction, fills)), `${row.id}: ${m.id}`);
   }
 });
 
@@ -272,15 +272,14 @@ test('IM-05: a style-only set keeps its limited role, states the disclosure, and
       assert.ok(text.includes('style reference'), `${provider} ${edit}: style role`);
       assert.ok(/may influence lighting, framing, texture, and mood/.test(text), `${provider} ${edit}: the loaded style grant, verbatim`);
       assert.ok(!/only source of the product/.test(text), `${provider} ${edit}: no product-source claim`);
-      if (provider === 'xai') {
-        // The positive-only renderer states the missing-product fact
-        // positively: the section's negative wording never reaches it (#192).
-        assert.ok(text.includes('the product is drawn generically, matching only the description'), `${provider} ${edit}: the disclosure, positive`);
-        assert.ok(!/no trustworthy product reference|do not imply exact fidelity/i.test(text), `${provider} ${edit}: no negative clause`);
-      } else {
-        assert.ok(text.includes('No trustworthy product reference exists'), `${provider} ${edit}: the disclosure, verbatim`);
-        assert.ok(text.includes('do not imply exact fidelity'), `${provider} ${edit}: the fidelity limit, verbatim`);
-      }
+      // The positive-only renderer (xAI) states the missing-product fact
+      // positively: the section's negative wording never reaches it (#192).
+      // OpenAI and Gemini carry the section verbatim.
+      const positive = provider === 'xai';
+      assert.equal(text.includes('the product is drawn generically, matching only the description'), positive, `${provider} ${edit}: the disclosure, positive`);
+      assert.equal(/no trustworthy product reference|do not imply exact fidelity/i.test(text), !positive, `${provider} ${edit}: no negative clause`);
+      assert.equal(text.includes('No trustworthy product reference exists'), !positive, `${provider} ${edit}: the disclosure, verbatim`);
+      assert.equal(text.includes('do not imply exact fidelity'), !positive, `${provider} ${edit}: the fidelity limit, verbatim`);
       assert.ok(text.includes('PRIMARY_PRODUCT > BRAND_IDENTITY > STYLE > CAMPAIGN_DECORATION'), `${provider} ${edit}: priority stays`);
       // A style photo is never labelled a product photo.
       assert.ok(!/is product photo 1 of 1/.test(text), `${provider} ${edit}: no product-photo label`);
@@ -364,8 +363,10 @@ test('IM-09: a reformat edit uses the generated rule in each provider form', () 
       photoCount: 0,
       comment: over.comment,
     });
-    if (provider === 'xai') assert.ok(text.includes('keeping the hierarchy whole'), 'xAI keeps the positive form');
-    else assert.ok(text.includes('reformat by extending and rearranging'), `${provider}: the loaded rule`);
+    // Every provider carries the loaded rule; xAI words its tail positively.
+    assert.ok(text.includes('reformat by extending and rearranging'), `${provider}: the loaded rule`);
+    assert.equal(text.includes('keeping the hierarchy whole'), provider === 'xai', `${provider}: xAI keeps the positive form`);
+    assert.equal(text.includes('not by cropping the hierarchy away'), provider !== 'xai', `${provider}: only xAI drops the negative tail`);
   }
   const dir = fixtureGuide((d) => rewrite(d, '2-25', (b) => b.replace('extending and rearranging', 'extending and repositioning')));
   const guide = loadExpertGuide(dir);

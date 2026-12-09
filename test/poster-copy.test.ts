@@ -42,7 +42,7 @@ function goldenShape(raw: unknown): { brief: string; brandText: string; purpose?
   const purpose = o.get('purpose');
   assert.equal(typeof brief, 'string');
   assert.equal(typeof brandText, 'string');
-  if (purpose !== undefined) assert.equal(typeof purpose, 'string');
+  assert.ok(['undefined', 'string'].includes(typeof purpose));
   return {
     brief: String(brief),
     brandText: String(brandText),
