@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { checkDraft } from '../src/poster/check.js';
 import { CopyJobStore, type CopyJobView } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
-import { noteBlocks } from '../src/poster/guide/checks.js';
+import { industryMenuLines, noteBlocks } from '../src/poster/guide/checks.js';
 import { INDUSTRY_ROWS, industryRow } from '../src/poster/industries.js';
 import { SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE, buildDraftPrompt, buildRevisePrompt } from '../src/poster/prompt.js';
 import type { Assumptions, ReviseRequest } from '../src/poster/contract.js';
@@ -180,6 +180,57 @@ test('A6: the proof row keeps its decision cell and the closing sentence as the 
   assert.ok(row.includes(`"Decide '4 none' only when they already said none."`));
   assert.ok(row.includes('"Never invent a star, a quote, or a crossed-out price."'));
   assert.ok(row.includes('A real customer review, pasted in'));
+});
+
+// --- #296: menu 7 in the request prompt ----------------------------------------------------------------
+
+const CHANNEL_REMARK = '(size UNVERIFIED for Threads, print, FB Stories/Reels)';
+const optionsCell = (row: string): string => row.split('|')[4] ?? '';
+
+test('#296: the channel row of the draft and revise request is in the industry wording', () => {
+  for (const build of [draftPrompt, revisePrompt]) {
+    assert.equal(optionsCell(menuRow(build('food'), '| 7 Channel |')).trim(), 'Facebook; Instagram; LINE; Google business page; Printed material in the shop; Threads');
+    for (const industry of ['construction', 'manufacturing', 'interior-design', 'professional-services', 'general', 'lodging', 'retail']) {
+      const text = build(industry);
+      assert.equal(optionsCell(menuRow(text, '| 7 Channel |')).trim(), 'Facebook; Instagram; LINE; Google business page; Printed material; Threads', industry);
+      assert.ok(!text.includes('in-store print'), `${industry}: no raw option key`);
+    }
+  }
+});
+
+test('#296: the channel remark stays in the request, outside the options cell', () => {
+  for (const build of [draftPrompt, revisePrompt]) {
+    for (const industry of ['food', 'construction']) {
+      const text = build(industry);
+      assert.equal(text.split(CHANNEL_REMARK).length, 2, `${industry}: the remark once`);
+      assert.ok(!optionsCell(menuRow(text, '| 7 Channel |')).includes('UNVERIFIED'), `${industry}: not in the options cell`);
+    }
+  }
+});
+
+test('#296: the shared system prompt holds no channel row and no in-store print', () => {
+  for (const system of [SYSTEM_PROMPT, SYSTEM_PROMPT_REVISE]) {
+    assert.ok(!system.includes('7 Channel'));
+    assert.ok(!system.includes('in-store print'));
+  }
+});
+
+test('#296: the first construction writer call holds no in-store print; the food call holds its label', async () => {
+  for (const kind of ['draft', 'revise'] as const) {
+    const construction = (await writerBodies('construction', 'en', kind))[0] ?? '';
+    assert.ok(!construction.includes('in-store print'), kind);
+    assert.ok(construction.includes('Printed material; Threads'), kind);
+    const food = (await writerBodies('food', 'en', kind))[0] ?? '';
+    assert.ok(food.includes('Printed material in the shop'), kind);
+    assert.ok(food.includes(CHANNEL_REMARK) && construction.includes(CHANNEL_REMARK), kind);
+  }
+});
+
+test('#296: rows 5 and 8 of the request are byte-identical to main for food and construction', () => {
+  // The baseline is the rows of industryMenuLines on main (cc7fd4e); the channel remark is not in these rows.
+  const rowsOf = (industry: string): string[] => industryMenuLines(industry).filter((l) => l.startsWith('| 5 ') || l.startsWith('| 8 '));
+  assert.deepEqual(rowsOf('food'), ["| 5 CTA destination | conversion: ask (destination changes the QR); social: ask (\"the metric follows the verb\"); brand: ask | the sentence names the destination | conversion: Send a message; Open the map or the shop page; Come to the shop; Book as a group; social: Save the post, Tag a friend, Leave a comment; brand: A soft invitation; No call to action. \"A booking verb on a social or brand poster means go back to menu 1.\" |", "| 8 Proof | \"before any conversion copy, unless the colleague already said there is no proof\" | \"Decide '4 none' only when they already said none.\" | A photo of the product as served; A real customer review, pasted in; Real offer facts: item, price, dates; Nothing to show yet. \"Never invent a star, a quote, or a crossed-out price.\" |"]);
+  assert.deepEqual(rowsOf('construction'), ["| 5 CTA destination | conversion: ask (destination changes the QR); social: ask (\"the metric follows the verb\"); brand: ask | the sentence names the destination | conversion: Send a message; Open the map or the brand page; Visit the site; Arrange a group visit; social: Save the post, Tag a friend, Leave a comment; brand: A soft invitation; No call to action. \"A booking verb on a social or brand poster means go back to menu 1.\" |", "| 8 Proof | \"before any conversion copy, unless the colleague already said there is no proof\" | \"Decide '4 none' only when they already said none.\" | A photo of the real product or finished work; A real customer review, pasted in; Real offer facts: item, price, dates; Nothing to show yet. \"Never invent a star, a quote, or a crossed-out price.\" |"]);
 });
 
 // --- A4: the destinations of the 2.12 suggestion (#271) ---------------------------------------------
