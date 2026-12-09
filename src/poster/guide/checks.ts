@@ -480,12 +480,13 @@ const labelled = (label: string, body: string): string => `${label}\n${body.trim
 // the scorer (score.ts), the pack rows to the claim check (check.ts), the
 // notes, the reply lines and the template order to the result (jobs.ts).
 //
-// Two menus are not in the shared block: the CTA destination menu (5) and the
-// proof menu (8). Their options name a visit or a product photo, and the
-// member's own word for each depends on the industry. The request prompt
-// carries those two rows (industryMenuLines), so a construction brand never
-// reads a food or shopfront word in them (#276, #286, intent rule 57).
-const INDUSTRY_MENUS = [menuNamed('CTA destination'), menuNamed('Proof')];
+// Three menus are not in the shared block: the CTA destination menu (5), the
+// channel menu (7) and the proof menu (8). Their options name a visit, a print
+// run or a product photo, and the member's own word for each depends on the
+// industry. The request prompt carries those three rows (industryMenuLines), so
+// a construction brand never reads a food or shopfront word in them (#276, #286,
+// #296, intent rule 57).
+const INDUSTRY_MENUS = [menuNamed('CTA destination'), menuNamed('Channel'), menuNamed('Proof')];
 const industryRows = INDUSTRY_MENUS.map((m) => lineWith(S27, `| ${m.n} ${m.name} |`));
 const S27_SHARED = S27.split('\n').filter((l) => !industryRows.includes(l)).join('\n');
 
@@ -495,8 +496,10 @@ export const CHECKS_PROMPT_LINES: readonly string[] = [
 
 // One menu row with each option in the options cell written as the member's
 // label for the brand's industry. The other cells are copied as they are.
-function labelledRow(row: string, what: string, industry: string | undefined): string {
-  const optionsCell = need(cells(row)[3], what);
+function labelledRow(row: string, what: string, industry: string | undefined): string[] {
+  // A remark in parentheses that closes the whole cell is a note on the menu,
+  // not on its last option: it stays, on its own line after the row.
+  const [, optionsCell = '', remark] = /^(.*?)(?:\s+(\([^()]*\)))?$/s.exec(need(cells(row)[3], what)) ?? [];
   const labelledCell = optionsCell
     .split(';')
     .map((token) => {
@@ -510,14 +513,15 @@ function labelledRow(row: string, what: string, industry: string | undefined): s
     })
     .join(';');
   const [heading, ask, decide] = cells(row);
-  return `| ${heading} | ${ask} | ${decide} | ${labelledCell} |`;
+  return [`| ${heading} | ${ask} | ${decide} | ${labelledCell} |`, ...(remark === undefined ? [] : [`Menu ${heading} remark: ${remark}`])];
 }
 
-// The CTA destination row and the proof row, each option in the industry's words.
+// The CTA destination row (5), the channel row (7) and the proof row (8), each
+// option in the industry's words. A remark that closes a cell leaves the cell.
 export function industryMenuLines(industry: string | undefined): string[] {
   return [
     'Decision menus with the member\'s wording of each option for this brand:',
-    ...industryRows.map((row, i) => labelledRow(row, `the options of menu ${INDUSTRY_MENUS[i]?.n}`, industry)),
+    ...industryRows.flatMap((row, i) => labelledRow(row, `the options of menu ${INDUSTRY_MENUS[i]?.n}`, industry)),
   ];
 }
 
