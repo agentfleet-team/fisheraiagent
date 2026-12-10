@@ -4,51 +4,15 @@
 // poster block and stored brand profile the way the poster service loads them.
 // Exit 0 and `check-tenants: ok` when clean; exit 1 and one stderr line when
 // not; exit 2 on extra arguments. Output holds a parser message (index and
-// field only) or tenant indexes and field paths, never a document value.
+// field only) or the index of the tenant whose poster profile fails.
 
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TranscriptError } from '../src/errors.js';
-import { brandProfileSchema } from '../src/poster/contract.js';
 import { parseTenantsJson } from '../src/tenants.js';
 import { posterFailurePaths } from './industry-report.js';
 
 const FAILED = 'check-tenants: ERROR could not check the tenants document';
-const UNKNOWN_KEY = '<unknown-key>';
-
-// Every field name the brand profile schema declares, at any depth. A path
-// segment outside this set (or a numeric index) came from the document, so it
-// is never printed: an unrecognized key may hold a secret.
-function schemaFieldNames(): Set<string> {
-  const names = new Set<string>(['poster']);
-  const seen = new Set<unknown>();
-  const walk = (node: unknown): void => {
-    if (typeof node !== 'object' || node === null || seen.has(node)) return;
-    seen.add(node);
-    const def = (node as { _zod?: { def?: Record<string, unknown> } })._zod?.def;
-    if (def === undefined) return;
-    if (typeof def.shape === 'object' && def.shape !== null) {
-      for (const [key, child] of Object.entries(def.shape)) {
-        names.add(key);
-        walk(child);
-      }
-    }
-    const options = Array.isArray(def.options) ? def.options : [];
-    const items = Array.isArray(def.items) ? def.items : [];
-    for (const child of [def.innerType, def.element, def.in, def.out, def.left, def.right, ...options, ...items]) walk(child);
-  };
-  walk(brandProfileSchema);
-  return names;
-}
-
-const FIELD_NAMES = schemaFieldNames();
-
-function safePath(path: string): string {
-  return path
-    .split('.')
-    .map((segment) => (/^\d+$/.test(segment) || FIELD_NAMES.has(segment) || segment === '(root)' ? segment : UNKNOWN_KEY))
-    .join('.');
-}
 
 // Returns the one-line failure message, or undefined when the document is clean.
 export function checkTenants(text: string): string | undefined {
@@ -56,8 +20,9 @@ export function checkTenants(text: string): string | undefined {
     const tenants = parseTenantsJson(text, 'TENANTS_JSON');
     for (const [i, tenant] of tenants.entries()) {
       if (tenant.poster === undefined) continue;
-      const paths = posterFailurePaths(tenant.poster);
-      if (paths.length > 0) return `check-tenants: poster profile fails at tenants[${i}]: ${[...new Set(paths.map(safePath))].join(',')}`;
+      if (posterFailurePaths(tenant.poster).length > 0) {
+        return `check-tenants: poster profile fails at tenants[${i}]`;
+      }
     }
     return undefined;
   } catch (error) {

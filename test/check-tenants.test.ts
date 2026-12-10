@@ -49,13 +49,13 @@ test('a bad captions value fails and names the tenant index and field', () => {
 test('a poster block the parser marked invalid fails', () => {
   const r = run(doc({ id: 'a', poster: { provider: 'openai', brand_profile: {} } }));
   assert.equal(r.status, 1);
-  assert.equal(r.stderr, 'check-tenants: poster profile fails at tenants[0]: poster\n');
+  assert.equal(r.stderr, 'check-tenants: poster profile fails at tenants[0]\n');
 });
 
-test('a brand profile that does not load fails and names only the path', () => {
+test('a brand profile that does not load fails and names the tenant index', () => {
   const r = run(doc({ id: 'a', poster: poster({ colours: [SEED] }) }));
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /^check-tenants: poster profile fails at tenants\[0\]: colours\.0\n$/);
+  assert.match(r.stderr, /^check-tenants: poster profile fails at tenants\[0\]\n$/);
   assert.ok(!seen(r).includes(SEED));
 });
 
@@ -69,8 +69,16 @@ test('a secret-like unknown poster key is not echoed', () => {
   assert.equal(r.stdout, '');
   const lines = r.stderr.split('\n').filter((l) => l !== '');
   assert.equal(lines.length, 1);
-  assert.match(lines[0], /^check-tenants: poster profile fails at tenants\[0\]: <unknown-key>$/);
+  assert.match(lines[0], /^check-tenants: poster profile fails at tenants\[0\]$/);
   assert.ok(!seen(r).includes(SEED));
+});
+
+test('an all-digit unknown poster key is not echoed', () => {
+  const digits = '1234567890';
+  const r = run(doc({ id: 'a', caller: { token_env: digits }, poster: poster({ [digits]: true }) }));
+  assert.equal(r.status, 1);
+  assert.ok(!seen(r).includes(digits));
+  assert.equal(r.stderr, 'check-tenants: poster profile fails at tenants[0]\n');
 });
 
 test('no document value reaches the output on any failure', () => {
