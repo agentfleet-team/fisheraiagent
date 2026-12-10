@@ -8,7 +8,7 @@
 
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseTenantsJson } from '../src/tenants.js';
+import { parseTenantsJson, type Tenant } from '../src/tenants.js';
 import { escapedRaw, loadStoredProfile } from '../src/poster/storedprofile.js';
 
 export const COLUMNS = ['tenant', 'raw_industry', 'mapped_id', 'loads', 'failing_paths', 'error'] as const;
@@ -28,6 +28,15 @@ function documentError(error: unknown): string {
   if (message.endsWith(': not valid JSON')) return 'not_valid_json';
   const at = /tenants\[(\d{1,6})\]/.exec(message);
   return at === null ? 'invalid_document' : `invalid_document at tenants[${at[1]}]`;
+}
+
+// Failing field paths of one poster block: ['poster'] for a block the parser
+// marked invalid, the stored-profile paths when the profile does not load,
+// empty when the block is usable. Shared with tools/check-tenants.ts.
+export function posterFailurePaths(block: NonNullable<Tenant['poster']>): string[] {
+  if ('invalid' in block) return ['poster'];
+  const loaded = loadStoredProfile(block.brand_profile);
+  return loaded.ok ? [] : loaded.paths;
 }
 
 export function industryReport(text: string): Report {
