@@ -59,6 +59,20 @@ test('a brand profile that does not load fails and names only the path', () => {
   assert.ok(!seen(r).includes(SEED));
 });
 
+test('a secret-like unknown poster key is not echoed', () => {
+  const r = run(
+    JSON.stringify({
+      tenants: [{ id: 'a', caller: { token_env: SEED }, poster: poster({ [SEED]: true }) }],
+    }),
+  );
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, '');
+  const lines = r.stderr.split('\n').filter((l) => l !== '');
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /^check-tenants: poster profile fails at tenants\[0\]: <unknown-key>$/);
+  assert.ok(!seen(r).includes(SEED));
+});
+
 test('no document value reaches the output on any failure', () => {
   const docs = [
     doc({ id: 'a', captions: SEED }),
