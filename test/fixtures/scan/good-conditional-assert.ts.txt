@@ -47,3 +47,11 @@ test('a branch that holds no assertion, then an assertion after it', () => {
   if (ok) n += 1;
   assert.ok(n >= 0);
 });
+test('arg-guard shapes that are not guards', () => {
+  assert.ok(reply === 'x' || reply === 'y');
+  assert.ok(reply !== undefined || ok);
+  assert.equal(reply ?? false, true);
+  assert.equal(reply?.length, ok ? 1 : 0);
+  assert.notEqual(!ok && reply, 'x');
+  assert.ok((reply !== 'x') || ok);
+});

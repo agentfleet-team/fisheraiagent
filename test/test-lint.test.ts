@@ -17,7 +17,7 @@ const TEST_DIR = import.meta.dirname;
 const FIXTURES = join(TEST_DIR, 'fixtures', 'scan');
 const BASELINE_FILE = join(FIXTURES, 'conditional-assert-baseline.json');
 
-export type HitKind = 'if' | 'ternary' | 'logical' | 'case' | 'catch' | 'after-return' | 'import' | 'opt-out-reason';
+export type HitKind = 'if' | 'ternary' | 'logical' | 'case' | 'catch' | 'after-return' | 'import' | 'opt-out-reason' | 'arg-guard';
 
 export interface Hit {
   file: string;
@@ -137,6 +137,47 @@ function whySkippable(call: ts.CallExpression): HitKind | undefined {
   return undefined;
 }
 
+// A guard inside an assert argument (#303): the assert checks nothing on the
+// branch the guard skips, and no skip reason above sees it. The shapes are
+// narrow on purpose (#303 F3): a blanket OR-in-argument hit gives 16 false
+// positives on alternative wordings such as `a.includes(x) || a.includes(y)`.
+function isLiteralBool(node: ts.Node): boolean {
+  return node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword;
+}
+
+function isUnguardedLeft(left: ts.Expression): boolean {
+  if (ts.isPrefixUnaryExpression(left)) return left.operator === ts.SyntaxKind.ExclamationToken;
+  if (ts.isBinaryExpression(left)) {
+    const op = left.operatorToken.kind;
+    const notEqual = op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
+    return notEqual && (ts.isStringLiteral(left.right) || ts.isNumericLiteral(left.right));
+  }
+  return false;
+}
+
+function isArgumentGuard(node: ts.Node): boolean {
+  if (ts.isConditionalExpression(node)) return isLiteralBool(node.whenTrue) || isLiteralBool(node.whenFalse);
+  if (!ts.isBinaryExpression(node)) return false;
+  const op = node.operatorToken.kind;
+  if (op === ts.SyntaxKind.QuestionQuestionToken) return node.right.kind === ts.SyntaxKind.TrueKeyword;
+  return op === ts.SyntaxKind.BarBarToken && isUnguardedLeft(node.left);
+}
+
+// The first guard node in the arguments, in source order. A function is not
+// entered: its body runs on its own call, and the assert does not depend on it.
+function argumentGuard(call: ts.CallExpression): ts.Node | undefined {
+  const find = (node: ts.Node): ts.Node | undefined => {
+    if (ts.isFunctionLike(node)) return undefined;
+    if (isArgumentGuard(node)) return node;
+    return ts.forEachChild(node, find);
+  };
+  for (const arg of call.arguments) {
+    const guard = find(arg);
+    if (guard) return guard;
+  }
+  return undefined;
+}
+
 // Allowed: `import assert from 'node:assert/strict'` (or 'node:assert') and
 // nothing else, so every assertion call is spelled `assert.*`.
 function badAssertImport(node: ts.Node): boolean {
@@ -208,6 +249,9 @@ export function scanSource(fileName: string, text: string): ScanResult {
     return undefined;
   };
   for (const call of calls) {
+    // An arg-guard hit ignores the opt-out (#303 F7): the opt-out is for a branch.
+    const guard = argumentGuard(call);
+    if (guard) hit(guard.getStart(sf), 'arg-guard');
     const kind = whySkippable(call);
     if (!kind) continue;
     const start = call.getStart(sf);
@@ -306,6 +350,12 @@ test('conditional-assert lint: the seed fixture yields the exact file:line list'
     '60:import',
     '61:import',
     '62:import',
+    '63:arg-guard',
+    '64:arg-guard',
+    '65:arg-guard',
+    '66:arg-guard',
+    '67:arg-guard',
+    '68:arg-guard',
   ]);
   assert.ok(hits.every((h) => h.file === name));
   assert.deepEqual(optOuts.map((o) => `${o.line}:${o.reason}`), ['57:the guard narrows the type for the next line']);
