@@ -9,7 +9,7 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TranscriptError } from '../src/errors.js';
-import { parseTenantsJson } from '../src/tenants.js';
+import { parseTenantsJson } from '../src/poster/tenants.js';
 import { posterFailurePaths } from './industry-report.js';
 
 const FAILED = 'check-tenants: ERROR could not check the tenants document';
