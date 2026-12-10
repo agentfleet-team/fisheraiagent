@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { copyTextProblem } from '../src/poster/check.js';
 import type { BrandProfile } from '../src/poster/contract.js';
 import { loadStoredProfile } from '../src/poster/storedprofile.js';
+import { readQrIn } from '../src/poster/qrcheck.js';
+import { TEMPLATES } from '../src/poster/templates.js';
 import { brandSourceText } from '../src/poster/prompt.js';
 import { finalReplyGate, type ReplyCheckInput } from '../src/poster/guide/replycheck.js';
 import { memberWords, replyLocale } from '../src/poster/guide/replystyle.js';
@@ -40,6 +42,7 @@ interface Args {
   knownGood?: string;
   pollMs: number;
   timeoutMs: number;
+  imageTimeoutMs: number;
 }
 
 interface KnownGood {
@@ -56,6 +59,31 @@ interface CheckRow {
   limit_seconds?: number;
 }
 
+interface ImageCase {
+  template: string;
+  format: string;
+}
+
+// Run one after the other, never concurrent: a tenant holds at most two
+// running jobs and shares that cap with live members (#254 F9).
+export const IMAGE_CASES: readonly ImageCase[] = [
+  { template: 'full-bleed-mood-gradient', format: 'ig-4x5' },
+  { template: 'split-panel-join-qr', format: 'ig-4x5' },
+];
+
+// The copy run whose finished job the image cases render from.
+const IMAGE_COPY_BRIEF_ID = 'en-software-workflows';
+
+export interface ImageRun {
+  template: string;
+  format: string;
+  seconds: number;
+  view?: unknown;
+  transport?: string;
+  // The `error.code` of a refused POST; only the fixed join_link_required code reaches a row.
+  errorCode?: string;
+}
+
 interface JobRun {
   brief: FixedBrief;
   jobId?: string;
@@ -67,7 +95,7 @@ interface JobRun {
 const SHA = /^[0-9a-f]{40}$/;
 function usage(message?: string): never {
   if (message !== undefined) console.error(`canary: ERROR ${message}`);
-  console.error('usage: tsx tools/canary.ts --url <base-url> --receipt <path> --commit <40-hex-sha> --profile <path> [--known-good <path>] [--poll-ms <ms>] [--timeout-ms <ms>]');
+  console.error('usage: tsx tools/canary.ts --url <base-url> --receipt <path> --commit <40-hex-sha> --profile <path> [--known-good <path>] [--poll-ms <ms>] [--timeout-ms <ms>] [--image-timeout-ms <ms>]');
   process.exit(2);
 }
 
@@ -84,7 +112,7 @@ function positiveInt(raw: string, name: string, min: number, max: number): numbe
 }
 
 export function parseArgs(argv: readonly string[], env: NodeJS.Dict<string> = process.env): Args {
-  const out: Partial<Args> = { pollMs: 2000, timeoutMs: 240000 };
+  const out: Partial<Args> = { pollMs: 2000, timeoutMs: 240000, imageTimeoutMs: 300000 };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--url') out.url = valueOf(argv, i++, arg);
@@ -94,6 +122,7 @@ export function parseArgs(argv: readonly string[], env: NodeJS.Dict<string> = pr
     else if (arg === '--known-good') out.knownGood = valueOf(argv, i++, arg);
     else if (arg === '--poll-ms') out.pollMs = positiveInt(valueOf(argv, i++, arg), arg, 1, 60000);
     else if (arg === '--timeout-ms') out.timeoutMs = positiveInt(valueOf(argv, i++, arg), arg, 1000, 600000);
+    else if (arg === '--image-timeout-ms') out.imageTimeoutMs = positiveInt(valueOf(argv, i++, arg), arg, 241000, 600000);
     else if (arg === '--help') usage();
     else usage(`unknown option ${arg ?? ''}`);
   }
@@ -157,6 +186,31 @@ export async function readKnownGood(path: string): Promise<KnownGood> {
   return { commit, seconds };
 }
 
+const IMAGE_KEY = /^[a-z0-9][a-z0-9-]*@[a-z0-9][a-z0-9-]*$/;
+
+// Image seconds live at the top level of known-good as
+// {"<template>@<format>": seconds}; never in live_checks (cookie-path seconds).
+export async function readImageSeconds(path: string): Promise<Readonly<Record<string, number>> | undefined> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await readFile(path, 'utf8'));
+  } catch {
+    throw new Error('known-good file is missing or is not valid JSON');
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('known-good file must be a JSON object');
+  const raw = (parsed as Record<string, unknown>).image_seconds;
+  if (raw === undefined) return undefined;
+  const bad = 'known-good image_seconds must map "<template>@<format>" to positive seconds';
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error(bad);
+  const out: Record<string, number> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const seconds = secondsOf(value);
+    if (!IMAGE_KEY.test(key) || seconds === undefined) throw new Error(bad);
+    out[key] = seconds;
+  }
+  return out;
+}
+
 async function readResponseJson(response: Response): Promise<unknown> {
   try {
     return await response.json();
@@ -209,6 +263,47 @@ async function runBrief(base: string, token: string, brief: FixedBrief, pollMs: 
     }
   } catch {
     return { brief, seconds: elapsed(), transport: 'request_failed' };
+  }
+}
+
+export async function runImageJob(
+  base: string,
+  token: string,
+  copyJobId: string,
+  template: string,
+  format: string,
+  pollMs: number,
+  imageTimeoutMs: number,
+): Promise<ImageRun> {
+  const started = Date.now();
+  const elapsed = (): number => Math.round((Date.now() - started) / 10) / 100;
+  try {
+    // The bearer route is strict: exactly these three keys, one POST, no retry.
+    const posted = await fetchJson(
+      `${base}/v1/image-jobs`,
+      { method: 'POST', headers: bearerHeaders(token), body: JSON.stringify({ copy_job_id: copyJobId, template, format }) },
+      15000,
+    );
+    const body = typeof posted.body === 'object' && posted.body !== null ? (posted.body as Record<string, unknown>) : {};
+    const id = body.job_id;
+    if (posted.status !== 202 || typeof id !== 'string' || id === '') {
+      const error = typeof body.error === 'object' && body.error !== null ? (body.error as Record<string, unknown>).code : undefined;
+      return { template, format, seconds: elapsed(), transport: `post_status_${posted.status}`, ...(typeof error === 'string' ? { errorCode: error } : {}) };
+    }
+    const deadline = Date.now() + imageTimeoutMs;
+    for (;;) {
+      if (Date.now() >= deadline) return { template, format, seconds: elapsed(), transport: 'job_timeout' };
+      const got = await fetchJson(`${base}/v1/image-jobs/${encodeURIComponent(id)}`, { headers: bearerHeaders(token) }, 15000);
+      if (got.status !== 200) return { template, format, seconds: elapsed(), transport: `poll_status_${got.status}` };
+      const view = got.body as Record<string, unknown> | undefined;
+      const status = view?.status;
+      if (status === 'done') return { template, format, seconds: elapsed(), view };
+      if (status === 'failed') return { template, format, seconds: elapsed(), transport: 'job_failed', view };
+      if (status !== 'queued' && status !== 'running') return { template, format, seconds: elapsed(), transport: 'job_status_unknown', view };
+      await new Promise((resolveSleep) => setTimeout(resolveSleep, pollMs));
+    }
+  } catch {
+    return { template, format, seconds: elapsed(), transport: 'request_failed' };
   }
 }
 
@@ -320,6 +415,76 @@ export function evaluateRuns(runs: readonly JobRun[], knownGood: KnownGood | und
   return rows;
 }
 
+const PNG_MAGIC = '89504e470d0a1a0a';
+
+function imageResult(run: ImageRun): Record<string, unknown> | undefined {
+  const view = run.view as Record<string, unknown> | undefined;
+  return typeof view?.result === 'object' && view.result !== null ? (view.result as Record<string, unknown>) : undefined;
+}
+
+// The PNG bytes of a done job, or undefined when the field is not base64 text.
+function pngOf(result: Record<string, unknown> | undefined): Buffer | undefined {
+  return typeof result?.png === 'string' && result.png !== '' ? Buffer.from(result.png, 'base64') : undefined;
+}
+
+const isPng = (png: Buffer | undefined): png is Buffer => png !== undefined && png.subarray(0, 8).toString('hex') === PNG_MAGIC;
+
+export async function evaluateImageRuns(runs: readonly ImageRun[], imageSeconds: Readonly<Record<string, number>> | undefined, expectedLink: string | undefined): Promise<CheckRow[]> {
+  const rows: CheckRow[] = [];
+  const row = (id: string, brief: string, problem: string | undefined, extra: Partial<CheckRow> = {}): void => {
+    rows.push({ id, brief, pass: problem === undefined, ...(problem === undefined ? {} : { detail: problem }), ...extra });
+  };
+  for (const run of runs) {
+    const brief = `${run.template}@${run.format}`;
+    const view = run.view as Record<string, unknown> | undefined;
+    const complete = run.transport === undefined && view?.status === 'done';
+    const result = imageResult(run);
+    const png = pngOf(result);
+    row('image_job_completed', brief, complete ? undefined : (run.transport ?? 'job_not_done'), { seconds: run.seconds });
+
+    if (run.template === IMAGE_CASES[0]?.template) {
+      let problem: string | undefined;
+      if (!complete) problem = 'not_run';
+      else if (result?.template !== run.template) problem = 'template_mismatch';
+      else if (result?.format !== run.format) problem = 'format_mismatch';
+      else if (!isPng(png)) problem = 'not_png';
+      row('template_1_3_rendered', brief, problem);
+    }
+
+    if (run.template === IMAGE_CASES[1]?.template) {
+      let present: string | undefined;
+      if (run.errorCode === 'join_link_required') present = 'join_link_required';
+      else if (!complete) present = 'not_run';
+      else if (!Array.isArray(result?.gaps)) present = 'gaps_absent';
+      else if (result.gaps.includes('join_link')) present = 'join_link_gap';
+      row('qr_present', brief, present);
+
+      let decodes: string | undefined;
+      const box = TEMPLATES[run.template]?.formats[run.format]?.zones.find((zone) => zone.kind === 'qr')?.box;
+      if (!complete) decodes = 'not_run';
+      else if (expectedLink === undefined) decodes = 'no_expected_link';
+      else if (!isPng(png)) decodes = 'not_png';
+      else if (box === undefined) decodes = 'qr_zone_missing';
+      else {
+        try {
+          decodes = (await readQrIn(png, box)).includes(expectedLink) ? undefined : 'link_mismatch';
+        } catch {
+          decodes = 'qr_unreadable';
+        }
+      }
+      row('qr_decodes_to_link', brief, decodes);
+    }
+
+    const known = imageSeconds?.[brief];
+    if (known !== undefined) {
+      const limit = Math.round(known * 1.2 * 1000) / 1000;
+      const pass = complete && run.seconds <= limit;
+      row('image_latency_within_known_good', brief, pass ? undefined : complete ? 'latency_over_limit' : 'not_run', { seconds: run.seconds, limit_seconds: limit });
+    }
+  }
+  return rows;
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const token = process.env.FISHERAIAGENT_TOKEN?.trim() ?? '';
@@ -342,9 +507,30 @@ async function main(): Promise<void> {
     }
   }
 
+  let imageSeconds: Readonly<Record<string, number>> | undefined;
+  if (args.knownGood !== undefined) {
+    try {
+      imageSeconds = await readImageSeconds(args.knownGood);
+    } catch (error) {
+      console.error(`canary: ERROR ${error instanceof Error ? error.message : 'known-good file is invalid'}`);
+      process.exit(2);
+    }
+    if (imageSeconds === undefined) console.log('CANARY NOTE image latency check skipped: no image_seconds in known-good');
+  }
+
   const started = Date.now();
   const runs = await Promise.all(FIXED_BRIEFS.map((brief) => runBrief(args.url, token, brief, args.pollMs, args.timeoutMs)));
-  const checks = evaluateRuns(runs, knownGood, profile);
+  const copyRun = runs.find((run) => run.brief.id === IMAGE_COPY_BRIEF_ID);
+  const copyJobId = copyRun?.transport === undefined && (copyRun?.view as Record<string, unknown> | undefined)?.status === 'done' ? copyRun?.jobId : undefined;
+  const imageRuns: ImageRun[] = [];
+  for (const imageCase of IMAGE_CASES) {
+    imageRuns.push(
+      copyJobId === undefined
+        ? { ...imageCase, seconds: 0, transport: 'not_run' }
+        : await runImageJob(args.url, token, copyJobId, imageCase.template, imageCase.format, args.pollMs, args.imageTimeoutMs),
+    );
+  }
+  const checks = [...evaluateRuns(runs, knownGood, profile), ...(await evaluateImageRuns(imageRuns, imageSeconds, profile.join_link))];
   const failed = checks.filter((row) => !row.pass);
   const finished = Date.now();
   const receipt = {
