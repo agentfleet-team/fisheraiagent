@@ -459,9 +459,13 @@ export async function evaluateImageRuns(runs: readonly ImageRun[], imageSeconds:
       else if (result.gaps.includes('join_link')) present = 'join_link_gap';
       row('qr_present', brief, present);
 
+      // The QR box comes from the template and format the service reports, and only a match with the requested pair may pass.
+      const shownTemplate = typeof result?.template === 'string' ? result.template : '';
+      const shownFormat = typeof result?.format === 'string' ? result.format : '';
+      const box = TEMPLATES[shownTemplate]?.formats[shownFormat]?.zones.find((zone) => zone.kind === 'qr')?.box;
       let decodes: string | undefined;
-      const box = TEMPLATES[run.template]?.formats[run.format]?.zones.find((zone) => zone.kind === 'qr')?.box;
       if (!complete) decodes = 'not_run';
+      else if (shownTemplate !== run.template || shownFormat !== run.format) decodes = 'template_mismatch';
       else if (expectedLink === undefined) decodes = 'no_expected_link';
       else if (!isPng(png)) decodes = 'not_png';
       else if (box === undefined) decodes = 'qr_zone_missing';

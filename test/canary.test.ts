@@ -157,6 +157,8 @@ interface ImageFake {
   refuseQrTemplate?: string;
   // What the split-panel-join-qr PNG holds.
   qr?: QrFixture;
+  // Metadata the split-panel-join-qr result reports in place of the requested template or format.
+  qrResultMeta?: { template?: string; format?: string };
   gaps?: string[];
   // Image jobs the tenant may run at once; live #test members share the real cap of 2.
   maxRunning?: number;
@@ -314,6 +316,7 @@ async function startFake(
         }
         job.polled = true;
         const png = job.template === 'split-panel-join-qr' ? qrPng(image.qr ?? 'good') : PNG_PLAIN;
+        const meta = job.template === 'split-panel-join-qr' ? (image.qrResultMeta ?? {}) : {};
         send(200, {
           job_id: id,
           status: 'done',
@@ -322,9 +325,9 @@ async function startFake(
           result: {
             mime_type: 'image/png',
             png: png.toString('base64'),
-            format: job.format,
-            layout: job.template,
-            template: job.template,
+            format: meta.format ?? job.format,
+            layout: meta.template ?? job.template,
+            template: meta.template ?? job.template,
             template_version: 1,
             width: 1080,
             height: 1350,
@@ -701,6 +704,32 @@ test('A1 A10 A11: a healthy image route passes every row, posts exactly three ke
   }
 });
 
+test('A1 a healthy canary with one image baseline emits six passing image rows', async () => {
+  const fake = await startFake();
+  const dir = fixtureDir();
+  try {
+    const { args, receipt } = canaryArgs(fake.base, dir, 30, { [CASE_14]: 600 });
+    const run = await runCanary(args);
+    assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}`);
+    const checks = (JSON.parse(readFileSync(receipt, 'utf8')) as Receipt).checks;
+    assert.equal(checks.length, 12 + 6);
+    assert.equal(checks.every((check) => check.pass), true);
+    assert.deepEqual(
+      checks.slice(12).map((check) => `${check.id}@${check.brief}`),
+      [
+        `image_job_completed@${CASE_13}`,
+        `template_1_3_rendered@${CASE_13}`,
+        `image_job_completed@${CASE_14}`,
+        `qr_present@${CASE_14}`,
+        `qr_decodes_to_link@${CASE_14}`,
+        `image_latency_within_known_good@${CASE_14}`,
+      ],
+    );
+  } finally {
+    await fake.close();
+  }
+});
+
 test('A2: a 429 on the image POST fails image_job_completed with post_status_429, one POST per case, no retry, and prints the rollback commit', async () => {
   const fake = await startFake('clean', { refuse: { status: 429, code: 'too_many_jobs' } });
   const dir = fixtureDir();
@@ -728,6 +757,33 @@ test('A3: a 1.4 result that is JPEG bytes fails qr_decodes_to_link with not_png'
     const rows = rowsOf(receipt, 'qr_decodes_to_link');
     assert.deepEqual(rows.map((row) => [row.pass, row.detail]), [[false, 'not_png']]);
     assert.deepEqual(leaks(run.stdout), []);
+  } finally {
+    await fake.close();
+  }
+});
+
+test('A1b: a 1.4 result with template full-bleed-bottom-band fails with template_mismatch', async () => {
+  const fake = await startFake('clean', { qrResultMeta: { template: 'full-bleed-bottom-band' } });
+  const dir = fixtureDir();
+  try {
+    const { args, receipt } = canaryArgs(fake.base, dir, 30, BOTH_SECONDS);
+    const run = await runCanary(args);
+    assert.equal(run.code, 1, `${run.stdout}\n${run.stderr}`);
+    assert.doesNotMatch(run.stdout, /CANARY PASS/);
+    assert.deepEqual(rowsOf(receipt, 'qr_decodes_to_link').map((row) => [row.pass, row.detail]), [[false, 'template_mismatch']]);
+  } finally {
+    await fake.close();
+  }
+});
+
+test('A1c: a 1.4 result with format ig-1x1 fails with template_mismatch even with a valid QR', async () => {
+  const fake = await startFake('clean', { qrResultMeta: { format: 'ig-1x1' } });
+  const dir = fixtureDir();
+  try {
+    const { args, receipt } = canaryArgs(fake.base, dir);
+    const run = await runCanary(args);
+    assert.equal(run.code, 1, `${run.stdout}\n${run.stderr}`);
+    assert.deepEqual(rowsOf(receipt, 'qr_decodes_to_link').map((row) => [row.pass, row.detail]), [[false, 'template_mismatch']]);
   } finally {
     await fake.close();
   }
