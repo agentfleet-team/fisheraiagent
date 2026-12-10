@@ -232,9 +232,10 @@ interface Paint {
   // light text needs for 4.5:1 contrast (the neutral backing when no colour).
   panel: string;
   text: string;
-  // The CTA chip's fill and ink (chipPaint).
-  chip: string;
-  chipText: string;
+  // The member's CTA accent before its contrast check; chipPaint takes it
+  // per chip zone, against the surface that zone sits on. Absent when no
+  // colour is named.
+  accent?: string;
 }
 
 const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n));
@@ -273,7 +274,7 @@ function hslToHex({ h, s, l }: { h: number; s: number; l: number }): string {
 }
 
 export function paintOf(input: ComposeInput): Paint {
-  const fallback: Paint = { backing: BACKING, panel: BACKING, text: TEXT_FILL, chip: CTA_FILL, chipText: CTA_INK };
+  const fallback: Paint = { backing: BACKING, panel: BACKING, text: TEXT_FILL };
   const picked = selectLeadColours(input.colours ?? [], input.template.picture.dominant);
   const lead = picked === undefined ? undefined : hexToHsl(picked.lead);
   if (picked === undefined || lead === undefined) return fallback;
@@ -284,7 +285,7 @@ export function paintOf(input: ComposeInput): Paint {
   const own = picked.accent === undefined ? undefined : hexToHsl(picked.accent);
   const accentHsl = own === undefined ? { h: lead.h + 180, s: 0.62, l: 0.6 } : { ...own, l: clamp(own.l, 0.55, 0.68) };
   const accent = hslToHex({ h: accentHsl.h, s: accentHsl.s, l: accentHsl.l });
-  return { backing, panel: panelColour(lead), text: TEXT_FILL, ...chipPaint(accent, backing) };
+  return { backing, panel: panelColour(lead), text: TEXT_FILL, accent };
 }
 
 const channel = (c: number): number => {
@@ -298,15 +299,30 @@ export const contrastRatio = (a: string, b: string): number => {
   return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
 };
 
-// The CTA chip's paint by contrast (WCAG AA 4.5:1): the accent colour keeps
-// the chip with a neutral dark ink or the neutral light text, whichever reads
-// on it; the ink is never member-tinted (#307). When neither does, the chip
-// takes the member's own dark backing with the neutral light text rather than
-// sit under text nobody can read.
-function chipPaint(accent: string, backing: string): { chip: string; chipText: string } {
-  if (contrastRatio(accent, CTA_INK) >= 4.5) return { chip: accent, chipText: CTA_INK };
-  if (contrastRatio(accent, TEXT_FILL) >= 4.5) return { chip: accent, chipText: TEXT_FILL };
-  return { chip: backing, chipText: TEXT_FILL };
+// The surface a text zone sits on: the paint of its named backing (the lead
+// panel for a lead tone, else the backing). A zone with no named backing, such
+// as the story 9:16 text, sits on the backing paint.
+function surfaceOf(zone: TextZone, backings: Readonly<Record<string, Backing>>, paint: Paint): string {
+  const named = zone.backing === null ? undefined : backings[zone.backing];
+  return named?.tone === 'lead' ? paint.panel : paint.backing;
+}
+
+// The CTA chip's fill against the surface it sits on (WCAG 1.4.11: 3:1 for the
+// chip edge; WCAG 1.4.3: 4.5:1 for the neutral ink on the chip). The member's
+// accent keeps its hue; its lightness rises in steps until both hold. When no
+// accent meets them, the chip takes the neutral fill and ink. The chip is never
+// the surface itself, and the ink is never member-tinted (#307).
+function chipPaint({ accent, surface }: { accent: string | undefined; surface: string }): { chip: string; chipText: string } {
+  const reads = (fill: string): boolean => contrastRatio(fill, surface) >= 3 && contrastRatio(CTA_INK, fill) >= 4.5;
+  if (accent !== undefined && reads(accent)) return { chip: accent, chipText: CTA_INK };
+  const hsl = accent === undefined ? undefined : hexToHsl(accent);
+  if (hsl !== undefined) {
+    for (let l = hsl.l + 0.01; l <= 1; l += 0.01) {
+      const fill = hslToHex({ h: hsl.h, s: hsl.s, l });
+      if (reads(fill)) return { chip: fill, chipText: CTA_INK };
+    }
+  }
+  return { chip: CTA_FILL, chipText: CTA_INK };
 }
 
 // The lead colour as a panel: hue and saturation kept, lightness lowered in
@@ -638,10 +654,12 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
       const padX = chip ? placed.size * CTA_PAD_X : 0;
       const padY = chip ? placed.size * CTA_PAD_Y : 0;
       const centred = zone.align === 'center';
+      // The chip's contrast is judged against the surface this zone sits on.
+      const cta = chipPaint({ accent: paint.accent, surface: surfaceOf(zone, zones.backings, paint) });
       if (chip && placed.lines.length > 0) {
         const chipW = Math.min(boxW, Math.max(...placed.lines.map((l) => textWidth(l, placed.size))) + 2 * padX);
         parts.push(
-          `<rect x="${num(centred ? x * W + (boxW - chipW) / 2 : x * W)}" y="${num(y * H)}" width="${num(chipW)}" height="${num(placed.lines.length * lineH + padY)}" rx="${num(placed.size * CTA_RADIUS)}" fill="${paint.chip}"/>`,
+          `<rect x="${num(centred ? x * W + (boxW - chipW) / 2 : x * W)}" y="${num(y * H)}" width="${num(chipW)}" height="${num(placed.lines.length * lineH + padY)}" rx="${num(placed.size * CTA_RADIUS)}" fill="${cta.chip}"/>`,
         );
       }
       placed.lines.forEach((line, i) => {
@@ -649,7 +667,7 @@ function layout(input: ComposeInput): { svg: string; gaps: string[]; flags: stri
         // ascent) is centred in it.
         const base = y * H + padY / 2 + i * lineH + (lineH - placed.size) / 2 + placed.size * 0.88;
         parts.push(
-          `<text x="${num(centred ? x * W + boxW / 2 : x * W + padX)}" y="${num(base)}"${centred ? ' text-anchor="middle"' : ''} font-family="Noto Sans TC" font-weight="${chip ? 700 : zone.weight}" font-size="${placed.size}" fill="${chip ? paint.chipText : paint.text}">${esc(line)}</text>`,
+          `<text x="${num(centred ? x * W + boxW / 2 : x * W + padX)}" y="${num(base)}"${centred ? ' text-anchor="middle"' : ''} font-family="Noto Sans TC" font-weight="${chip ? 700 : zone.weight}" font-size="${placed.size}" fill="${chip ? cta.chipText : paint.text}">${esc(line)}</text>`,
         );
       });
     }
