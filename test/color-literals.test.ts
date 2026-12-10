@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { test } from 'node:test';
 import { BACKING, CTA_FILL, TEXT_FILL } from '../src/poster/compose.js';
+import { NOT_INVITED_HTML } from '../src/poster/service.js';
 import { isAchromatic, isMemberSafe } from './af-colours.js';
 
 const root = join(import.meta.dirname, '..');
@@ -51,6 +52,13 @@ test('site sources contain no unowned colors or comm tokens', () => {
     return findings(path, source);
   });
   assert.deepEqual(failures, [], failures.join('\n'));
+});
+
+test('the not-invited page holds no colour literal and no comm token', () => {
+  assert.match(findings('x', `\n<p style="color:#333">`).join('\n'), /forbidden color literal #333/);
+  const failures = findings('x', NOT_INVITED_HTML).map(failure => failure.replace('web-poster/x:', 'service.ts:NOT_INVITED_HTML:'));
+  assert.deepEqual(failures, [], failures.join('\n'));
+  assert.ok(!NOT_INVITED_HTML.includes('--af-comm-'));
 });
 
 test('member palette owns exactly five member-brand literals, none an AgentFleet colour', () => {

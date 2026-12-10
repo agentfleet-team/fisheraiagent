@@ -74,9 +74,10 @@ const MAX_IMAGE_BODY_BYTES = 40 * 1024 * 1024;
 const JOB_PATH = /^\/v1\/copy-jobs\/([^/]+)$/;
 const IMAGE_JOB_PATH = /^\/v1\/image-jobs\/([^/]+)$/;
 
-// The fixed page an uninvited sign-in gets. It holds no request text.
+// The fixed page an uninvited sign-in gets. It holds no request text. Colours
+// come only from the site tokens and styles.css; no colour is set here.
 export const NOT_INVITED_HTML =
-  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Not invited yet · AgentFleet</title></head><body style="font:16px system-ui;margin:3rem auto;max-width:32rem;padding:0 1rem"><h1>Not invited yet</h1><p>This account is not on the invite list for AgentFleet Poster. Ask AgentFleet to add your e-mail address, then sign in again.</p><p><a href="/">Back</a></p></body></html>';
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>Not invited yet · AgentFleet</title><link rel="stylesheet" href="/brand/vendor/tokens.css"><link rel="stylesheet" href="/styles.css"></head><body style="font:16px system-ui;margin:3rem auto;max-width:32rem;padding:0 1rem"><h1>Not invited yet</h1><p>This account is not on the invite list for AgentFleet Poster. Ask AgentFleet to add your e-mail address, then sign in again.</p><p><a href="/">Back</a></p></body></html>';
 
 export function createPosterService(options: PosterServiceOptions): Server {
   const sink = options.logSink ?? consoleSink;

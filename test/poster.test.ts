@@ -460,6 +460,20 @@ test('invite: an invited e-mail reaches the page; an uninvited one gets the fixe
     assert.equal(denied.status, 403);
     assert.equal(await denied.text(), NOT_INVITED_HTML);
     assert.ok(/not invited yet/i.test(NOT_INVITED_HTML));
+    assert.ok(NOT_INVITED_HTML.includes('href="/brand/vendor/tokens.css"'));
+    assert.ok(NOT_INVITED_HTML.includes('href="/styles.css"'));
+    const tokens = await fetch(`${h.base}/brand/vendor/tokens.css`);
+    assert.equal(tokens.status, 200);
+    assert.match(tokens.headers.get('content-type') ?? '', /^text\/css/);
+    const tokensText = await tokens.text();
+    assert.ok(tokensText.includes('--af-web-bg:'));
+    assert.ok(tokensText.includes('--af-web-text:'));
+    const styles = await fetch(`${h.base}/styles.css`);
+    assert.equal(styles.status, 200);
+    assert.match(styles.headers.get('content-type') ?? '', /^text\/css/);
+    const stylesText = await styles.text();
+    assert.match(stylesText, /\nbody \{[^}]*color: var\(--af-web-text\)[^}]*background: var\(--af-web-bg\)/);
+    assert.match(stylesText, /\na \{ color: var\(--af-web-brand-text\); \}/);
     assert.ok(!denied.headers.getSetCookie().some((c) => c.startsWith('af_session=') && !/Max-Age=0/.test(c)));
 
     const page = await fetch(`${h.base}/`);
