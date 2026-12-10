@@ -100,17 +100,6 @@ export interface TenantDigest {
   closing_line?: string;
 }
 
-// Stage-1 poster block: Gemini only. brand_profile is the poster
-// brandProfileSchema shape; the poster service parses it. A malformed
-// block never fails the tenants document (FAA#96): this tenant is marked
-// invalid for poster jobs and every other tenant still loads.
-export interface TenantPoster {
-  provider: 'gemini';
-  brand_profile: unknown;
-}
-
-export type TenantPosterState = TenantPoster | { invalid: true };
-
 export interface Tenant {
   id: TenantId;
   discord_guild_id?: string;
@@ -130,7 +119,6 @@ export interface Tenant {
   destination?: TenantDestination;
   limits?: TenantLimits;
   digest?: TenantDigest;
-  poster?: TenantPosterState;
   // How this tenant's jobs treat the caption read (when the service runs
   // one): "manual", the default, takes only a human track in the spoken
   // language; "manual-or-auto" also accepts the speech-recognition track
@@ -362,23 +350,6 @@ function digestLine(value: unknown, path: string, key: string): string | undefin
   return value;
 }
 
-function parsePoster(value: unknown): TenantPosterState | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== 'object' || value === null) return { invalid: true };
-  const provider = field(value, 'provider');
-  const brand_profile = field(value, 'brand_profile');
-  if (
-    provider !== 'gemini' ||
-    typeof brand_profile !== 'object' ||
-    brand_profile === null ||
-    Array.isArray(brand_profile)
-  ) {
-    return { invalid: true };
-  }
-  const poster: TenantPoster = { provider: 'gemini', brand_profile };
-  return poster;
-}
-
 function parseDigest(value: unknown, path: string): TenantDigest | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'object' || value === null) {
@@ -419,7 +390,11 @@ function parseDigest(value: unknown, path: string): TenantDigest | undefined {
 //     }
 //   ]
 // }
-export function loadTenantsFile(path: string): Tenant[] {
+export type TenantParser<T extends Tenant> = (tenant: Tenant, entry: object) => T;
+
+export function loadTenantsFile(path: string): Tenant[];
+export function loadTenantsFile<T extends Tenant>(path: string, parseTenant: TenantParser<T>): T[];
+export function loadTenantsFile(path: string, parseTenant?: TenantParser<Tenant>): Tenant[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(path, 'utf8'));
@@ -429,23 +404,25 @@ export function loadTenantsFile(path: string): Tenant[] {
       `cannot read tenants file ${path}: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  return parseTenantsDocument(parsed, path);
+  return parseTenantsDocument(parsed, path, parseTenant);
 }
 
 // A tenants document may also come inline from an environment variable
 // (TENANTS_JSON) — the same JSON, delivered by a secrets manager without a
 // mounted file.
-export function parseTenantsJson(text: string, source: string): Tenant[] {
+export function parseTenantsJson(text: string, source: string): Tenant[];
+export function parseTenantsJson<T extends Tenant>(text: string, source: string, parseTenant: TenantParser<T>): T[];
+export function parseTenantsJson(text: string, source: string, parseTenant?: TenantParser<Tenant>): Tenant[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
     throw new TranscriptError('invalid_config', `${source}: not valid JSON`);
   }
-  return parseTenantsDocument(parsed, source);
+  return parseTenantsDocument(parsed, source, parseTenant);
 }
 
-function parseTenantsDocument(parsed: unknown, path: string): Tenant[] {
+function parseTenantsDocument(parsed: unknown, path: string, parseTenant?: TenantParser<Tenant>): Tenant[] {
   const list = typeof parsed === 'object' && parsed !== null ? field(parsed, 'tenants') : undefined;
   if (!Array.isArray(list)) {
     throw new TranscriptError('invalid_config', `${path}: expected a JSON object with a "tenants" array`);
@@ -486,8 +463,6 @@ function parseTenantsDocument(parsed: unknown, path: string): Tenant[] {
     tenant.destination = parseDestination(field(entry, 'destination'), path);
     tenant.limits = parseLimits(field(entry, 'limits'), path);
     tenant.digest = parseDigest(field(entry, 'digest'), path);
-    const poster = parsePoster(field(entry, 'poster'));
-    if (poster !== undefined) tenant.poster = poster;
     const captions = field(entry, 'captions');
     if (captions !== undefined) {
       if (!isCaptionsPolicy(captions)) {
@@ -498,7 +473,7 @@ function parseTenantsDocument(parsed: unknown, path: string): Tenant[] {
       }
       tenant.captions = captions;
     }
-    return tenant;
+    return parseTenant === undefined ? tenant : parseTenant(tenant, entry);
   });
 }
 

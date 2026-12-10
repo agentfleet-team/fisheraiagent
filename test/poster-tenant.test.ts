@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Server } from 'node:http';
 import { test } from 'node:test';
 import { createAuth, createOidcClient } from '../src/auth.js';
@@ -9,7 +11,7 @@ import { COPY_WORKING_LINE, copyFailedLine } from '../src/poster/jobs.js';
 import { createCopyModel } from '../src/poster/models.js';
 import { createImageModel } from '../src/poster/imagemodels.js';
 import { createPosterService } from '../src/poster/service.js';
-import { parseTenantsJson } from '../src/tenants.js';
+import { loadTenantsFile, parseTenantsJson } from '../src/poster/tenants.js';
 import { fakeImageProviderFetch, fakeProviderFetch, type FakeCall } from './fakes-poster.js';
 import { cookiePair, FakeOidcProvider, freePort } from './fakes.js';
 import { TEST_PICTURE_B64 } from './poster-image-helpers.js';
@@ -772,3 +774,32 @@ function writeReview(name: string, posts: DiscordPost[]): void {
   mkdirSync(dir, { recursive: true });
   writeFileSync(`${dir}/${name}.html`, discordViewHtml(name, posts));
 }
+
+
+test('poster tenant hook preserves missing, valid and malformed blocks for inline and file loads', () => {
+  const valid = { provider: 'gemini', brand_profile: {} };
+  const bad = [null, 7, [], { provider: 'openai', brand_profile: {} },
+    { provider: 'gemini' }, { provider: 'gemini', brand_profile: null },
+    { provider: 'gemini', brand_profile: [] }];
+  const text = JSON.stringify({ tenants: [
+    { id: 'missing' },
+    { id: 'valid', poster: valid },
+    ...bad.map((poster, i) => ({ id: `bad-${i}`, poster })),
+    { id: 'last', poster: valid },
+  ] });
+  const dir = mkdtempSync(join(tmpdir(), 'poster-tenant-hook-'));
+  try {
+    const path = join(dir, 'tenants.json');
+    writeFileSync(path, text);
+    const inline = parseTenantsJson(text, 'test');
+    const file = loadTenantsFile(path);
+    assert.deepEqual(file, inline);
+    assert.equal(Object.hasOwn(inline[0], 'poster'), false);
+    assert.deepEqual(inline.map((tenant) => tenant.poster), [
+      undefined, valid, ...bad.map(() => ({ invalid: true })), valid,
+    ]);
+    assert.equal(inline.at(-1)?.id, 'last');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

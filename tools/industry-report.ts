@@ -8,7 +8,7 @@
 
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseTenantsJson, type Tenant } from '../src/tenants.js';
+import { parseTenantsJson, type Tenant } from '../src/poster/tenants.js';
 import { escapedRaw, loadStoredProfile } from '../src/poster/storedprofile.js';
 
 export const COLUMNS = ['tenant', 'raw_industry', 'mapped_id', 'loads', 'failing_paths', 'error'] as const;

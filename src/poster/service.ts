@@ -2,7 +2,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { fileURLToPath } from 'node:url';
 import type { Auth } from '../auth.js';
 import type { DiscordApiFactory } from '../discord/deliver.js';
-import { callerAuthorized, loadTenantsFile, parseTenantsJson, type Tenant } from '../tenants.js';
+import { callerAuthorized } from '../tenants.js';
+import { loadTenantsFile, parseTenantsJson, type Tenant } from './tenants.js';
 import { serveWebAsset } from '../web-static.js';
 import {
   KEY_HEADERS,
