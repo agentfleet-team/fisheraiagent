@@ -297,14 +297,14 @@ test('277-A4: the industry report of exact ids and absent values is the same lin
     tenants: [
       { id: 'agentfleet', poster: { provider: 'gemini', brand_profile: { industry: 'professional-services' } } },
       { id: 'podcast-a' },
-      { id: 'caguo', poster: { provider: 'gemini', brand_profile: { story: 'x' } } },
+      { id: 'tenant-b', poster: { provider: 'gemini', brand_profile: { story: 'x' } } },
     ],
   });
   assert.deepEqual(industryReport(doc).lines.map((l) => l.split('\t')), [
     ['tenant', 'raw_industry', 'mapped_id', 'loads', 'failing_paths', 'error'],
     ['agentfleet', '"professional-services"', 'professional-services', 'yes', '-', '-'],
     ['podcast-a', '-', '-', 'no_poster', '-', '-'],
-    ['caguo', '(absent)', 'general', 'yes', '-', '-'],
+    ['tenant-b', '(absent)', 'general', 'yes', '-', '-'],
   ]);
 });
 

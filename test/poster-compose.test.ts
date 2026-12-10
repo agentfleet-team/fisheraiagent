@@ -116,7 +116,7 @@ const isNumberOrLatin = (ch: string | undefined): boolean => ch !== undefined &&
 const isCjk = (ch: string | undefined): boolean => ch !== undefined && (ch.codePointAt(0) ?? 0) >= 0x1100;
 
 test('wrap: a number followed by CJK does not end a line early', () => {
-  const text = '我們提供 14 種肉品，每週新鮮直送到店，另有 3 款套餐與 100% 可退換保證';
+  const text = '我們提供 14 種文具，每週新鮮直送到店，另有 3 款套餐與 100% 可退換保證';
   for (let w = 160; w <= 900; w += 7) {
     const lines = wrapText(text, 34, w);
     assert.equal(lines.join('').replace(/ /g, ''), text.replace(/ /g, ''), `text changed at width ${w}`);
@@ -129,13 +129,13 @@ test('wrap: a number followed by CJK does not end a line early', () => {
   }
 });
 
-test('wrap: "提供 14 種肉品" moves 14 and its noun together when the line is full', () => {
+test('wrap: "提供 14 種文具" moves 14 and its noun together when the line is full', () => {
   // At 40 px the box of 180 fits "提供 14 種" (190) only if "14 種" may be cut
   // apart; it does not, so the number goes down with 種 and the rest.
-  const lines = wrapText('提供 14 種肉品', 40, 180);
-  assert.deepEqual(lines, ['提供', '14 種肉品']);
+  const lines = wrapText('提供 14 種文具', 40, 180);
+  assert.deepEqual(lines, ['提供', '14 種文具']);
   // The leak check must be able to fail: a naive break at the last space would give this.
-  assert.notDeepEqual(lines, ['提供 14', '種肉品']);
+  assert.notDeepEqual(lines, ['提供 14', '種文具']);
 });
 
 test('wrap: an overlong Latin word splits by character instead of overflowing', () => {

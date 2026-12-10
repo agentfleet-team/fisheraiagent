@@ -48,13 +48,13 @@ const STORY = 'SEED-STORY-zx41 the brand stands for slow cooking';
 const PROFILE = {
   story: STORY,
   products: [
-    { name: '招牌麻辣鍋', contents: ['牛油', '花椒', '辣椒'] },
+    { name: '招牌筆記本', contents: ['紙張', '棉線', '封面'] },
     { name: '菜盤', contents: ['高麗菜', '金針菇'] },
   ],
   audience: [{ name: '上班族', cares: '快速方便', pain: '怕踩雷' }],
   colours: ['#0b2d50', '#ee886f', '#ffffff'],
   logo: { mime_type: 'image/png', data: TEST_LOGO.toString('base64') },
-  photos: [{ mime_type: 'image/png', data: TEST_PICTURE_B64, product: '招牌麻辣鍋' }],
+  photos: [{ mime_type: 'image/png', data: TEST_PICTURE_B64, product: '招牌筆記本' }],
 };
 const copyBase = { brief: BRIEF, brand_text: BRAND, provider: 'gemini' };
 const imgBase = {
@@ -304,7 +304,7 @@ test('profile image job: the profile supplies logo and photos when the job does 
         brand_profile: {
           story: STORY,
           logo: { mime_type: 'image/png', data: TEST_LOGO.toString('base64') },
-          photos: [{ mime_type: 'image/png', data: TEST_PICTURE_B64, product: '招牌麻辣鍋' }],
+          photos: [{ mime_type: 'image/png', data: TEST_PICTURE_B64, product: '招牌筆記本' }],
         },
       }),
       'openai',
