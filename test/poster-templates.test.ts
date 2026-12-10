@@ -1,3 +1,4 @@
+import { tenantHit } from './tenant-words.js';
 // Template library T0 (agentfleet-team/fisheraiagent#136): templates are
 // versioned data read by one shared copy and image engine. These tests add a
 // fixture template with no code change, render one PNG per template and
@@ -191,12 +192,16 @@ test('picture prompt: each template states its subject, frame share, position an
   assert.ok(prompts.size >= 3, 'templates give different composition wording');
 });
 
-const SAMPLE_WORDS = /hotpot|caguo|火鍋|麻辣|牛肉|burger|pizza|latte|coffee|tea\b/i;
+const SAMPLE_WORDS = /hotpot|火鍋|麻辣|牛肉|burger|pizza|latte|coffee|tea\b/i;
 
 test('templates hold no sample product names or client brand content', () => {
   const files = [...readdirSync(REAL_DIR).map((f) => join(REAL_DIR, f)), ...readdirSync(FIXTURE_DIR).map((f) => join(FIXTURE_DIR, f))];
   assert.ok(files.length >= 3);
-  for (const f of files) assert.ok(!SAMPLE_WORDS.test(readFileSync(f, 'utf8')), f);
+  for (const f of files) {
+    const text = readFileSync(f, 'utf8');
+    assert.ok(!SAMPLE_WORDS.test(text), f);
+    assert.equal(tenantHit(text), undefined, f);
+  }
   // The check must be able to fail: a seeded sample name is caught.
   assert.ok(SAMPLE_WORDS.test('{"subject":"a bowl of Hotpot"}'));
 });

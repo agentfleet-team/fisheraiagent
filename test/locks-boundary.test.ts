@@ -414,10 +414,10 @@ test('lock(no-object-marks): image job prompt names the no-marks rule in the cap
 test('lock(text-backing-and-cjk-wrap): image job renders CJK copy with number-noun phrase through ImageJobStore', async () => {
   const { view, body, png } = await runImageJob({
     copy: {
-      headline: '提供 14 種肉品',
+      headline: '提供 14 種文具',
       sub: '嚴選現切每一口都新鮮',
-      body: '今晚相約開鍋。',
-      selling_points: ['提供 14 種肉品'],
+      body: '今晚相約試寫。',
+      selling_points: ['提供 14 種文具'],
       cta: '立即訂位',
     },
     brand_profile: TEA_PROFILE,

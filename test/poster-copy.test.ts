@@ -1,3 +1,4 @@
+import { tenantHit } from './tenant-words.js';
 // Copy zone T2 (agentfleet-team/fisheraiagent#155): plain-language angle
 // labels, purpose-driven frames (internal only), three strategy versions,
 // the assumptions line plus at most three questions, literal replacement in
@@ -513,8 +514,8 @@ test('golden: the CTA test can fail', () => {
 });
 
 test('golden: the client-data scan can fail', () => {
-  const scan = (text: string): boolean => /caguo|\bdu\b|hotpot/i.test(text);
-  assert.equal(scan('a seeded CAGUO hotpot line'), true);
+  const scan = (text: string): boolean => tenantHit(text) !== undefined || /\bdu\b|hotpot/i.test(text);
+  assert.equal(scan('a seeded hotpot line'), true);
   for (const g of GOLDEN) assert.equal(scan(readFileSync(new URL(g.file, GOLDEN_DIR), 'utf8')), false, g.file);
 });
 
