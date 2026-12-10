@@ -326,34 +326,34 @@ test('the drawer edits the brand profile; jobs carry it and a photo links to its
   await page.fill('#key-openai', KEY);
   await page.click('#product-add');
   const product = page.locator('#products-list .profile-item').first();
-  await product.getByPlaceholder('Product name').fill('招牌麻辣鍋');
-  await product.locator('textarea').fill('牛油\n花椒');
+  await product.getByPlaceholder('Product name').fill('招牌筆記本');
+  await product.locator('textarea').fill('紙張\n棉線');
   await page.click('#audience-add');
   const segment = page.locator('#audience-list .profile-item').first();
   await segment.locator('input').nth(0).fill('上班族');
   await segment.locator('input').nth(1).fill('快速方便');
   await segment.locator('input').nth(2).fill('怕踩雷');
-  await page.fill('#position-word', '麻辣');
-  await page.fill('#position-category', '火鍋店');
+  await page.fill('#position-word', '耐用');
+  await page.fill('#position-category', '文具店');
   await page.fill('#position-ladder', 'seeded comparison');
-  await page.fill('#position-proof', '店內使用自熬牛油\n \n開業十年');
+  await page.fill('#position-proof', '店內使用再生紙張\n \n開業十年');
   await page.fill('#position-rejected', '便宜，隨便');
-  await page.fill('#position-compared', '超市火鍋料');
-  await page.fill('#position-alternatives', '巷口小火鍋，連鎖鍋物');
-  await page.fill('#position-availability-address', '海港路12號');
-  await page.fill('#position-availability-hours', '每日 17:00-23:00');
-  await page.fill('#position-availability-order', 'hotpot.example/order');
-  await page.fill('#position-distinctive-phrase', '慢熬才夠味');
-  await page.fill('#position-distinctive-marks', '紅燈籠');
+  await page.fill('#position-compared', '超市文具');
+  await page.fill('#position-alternatives', '巷口文具店，連鎖書店');
+  await page.fill('#position-availability-address', '示範路12號');
+  await page.fill('#position-availability-hours', '每日 09:00-18:00');
+  await page.fill('#position-availability-order', 'notebook.example/order');
+  await page.fill('#position-distinctive-phrase', '好寫每一天');
+  await page.fill('#position-distinctive-marks', '藍色方框');
   await page.click('#colour-add');
-  await page.setInputFiles('#photos-input', { name: 'dish.png', mimeType: 'image/png', buffer: TEST_PICTURE });
+  await page.setInputFiles('#photos-input', { name: 'notebook.png', mimeType: 'image/png', buffer: TEST_PICTURE });
   await page.waitForSelector('#photos-preview .photo-cell select');
-  await page.selectOption('#photos-preview .photo-cell select', '招牌麻辣鍋');
+  await page.selectOption('#photos-preview .photo-cell select', '招牌筆記本');
   await page.click('#save-settings');
   // The "what we know" view shows the one word in plain words.
-  await waitText(page, '#know-counts', /Your one word.*麻辣/s);
+  await waitText(page, '#know-counts', /Your one word.*耐用/s);
   const summary = await page.textContent('#know-counts') ?? '';
-  for (const value of ['麻辣', '火鍋店', 'seeded comparison', '店內使用自熬牛油', '便宜', '超市火鍋料', '巷口小火鍋', '海港路12號', 'hotpot.example/order', '慢熬才夠味', '紅燈籠']) {
+  for (const value of ['耐用', '文具店', 'seeded comparison', '店內使用再生紙張', '便宜', '超市文具', '巷口文具店', '示範路12號', 'notebook.example/order', '好寫每一天', '藍色方框']) {
     assert.ok(summary.includes(value), 'Missing saved position detail: ' + value);
   }
   // The two gates of the one word are asked in plain words; a "no" shows a suggestion and blocks nothing.
@@ -361,34 +361,34 @@ test('the drawer edits the brand profile; jobs carry it and a photo links to its
   assert.ok(!(await page.textContent('#guide-gates'))?.includes('Promise only what you can keep'));
   await page.selectOption('#gate-delivered', 'no');
   await waitText(page, '#guide-gates', /Promise only what you can keep every day/);
-  assert.equal(await page.inputValue('#position-word'), '麻辣', 'a failed gate never removes the word');
+  assert.equal(await page.inputValue('#position-word'), '耐用', 'a failed gate never removes the word');
 
   // The link lives on the stored photo.
   const stored = (await readProfileRecord(page)).photos;
-  assert.equal(stored[0]?.product, '招牌麻辣鍋');
+  assert.equal(stored[0]?.product, '招牌筆記本');
   await page.click('#close-drawer');
 
   await page.selectOption('#provider-select', 'openai');
   setTexts(GOOD);
   const jobRequest = page.waitForRequest((r) => r.url().includes('/v1/copy-jobs'));
-  await page.fill('#brief-input', 'Poster for the hotpot launch.');
+  await page.fill('#brief-input', 'Poster for the notebook launch.');
   await page.click('#submit-btn');
   const body = (await jobRequest).postDataJSON();
   assert.equal(body.brand_profile.story, BRAND.trim());
-  assert.deepEqual(body.brand_profile.products, [{ name: '招牌麻辣鍋', contents: ['牛油', '花椒'] }]);
+  assert.deepEqual(body.brand_profile.products, [{ name: '招牌筆記本', contents: ['紙張', '棉線'] }]);
   assert.deepEqual(body.brand_profile.audience, [{ name: '上班族', cares: '快速方便', pain: '怕踩雷' }]);
   assert.deepEqual(body.brand_profile.colours, [await page.evaluate<string>('MEMBER_PALETTE.defaultColour')]);
   assert.deepEqual(body.brand_profile.position, {
-    category: '火鍋店',
-    compared: '超市火鍋料',
-    alternatives: ['巷口小火鍋', '連鎖鍋物'],
+    category: '文具店',
+    compared: '超市文具',
+    alternatives: ['巷口文具店', '連鎖書店'],
     ladder: 'seeded comparison',
-    word: '麻辣',
+    word: '耐用',
     delivered: 'no',
-    proof: ['店內使用自熬牛油', '開業十年'],
+    proof: ['店內使用再生紙張', '開業十年'],
     rejected: ['便宜', '隨便'],
-    availability: { address: '海港路12號', hours: '每日 17:00-23:00', order: 'hotpot.example/order' },
-    distinctive: { phrase: '慢熬才夠味', marks: ['紅燈籠'] },
+    availability: { address: '示範路12號', hours: '每日 09:00-18:00', order: 'notebook.example/order' },
+    distinctive: { phrase: '好寫每一天', marks: ['藍色方框'] },
   });
   // A copy job carries no asset bytes; assets ride only on image jobs.
   assert.ok(!('logo' in body.brand_profile) && !('photos' in body.brand_profile));
@@ -469,7 +469,7 @@ const brandSetupGrows = async (pad: number) => {
     Array.from({ length: n }, (_, i) => ({ name: `d${i}.png`, mimeType: 'image/png', buffer: Buffer.concat([TEST_PICTURE, Buffer.from([i + Date.now() % 251]), Buffer.alloc(pad)]) }));
   await page.setInputFiles('#photos-input', files(3));
   await page.waitForFunction(() => document.querySelectorAll('#photos-preview .photo-cell').length === 3);
-  const descriptions = ['red pot', 'green plate', 'side dishes'];
+  const descriptions = ['red notebook', 'green pen', 'paper clips'];
   for (let i = 0; i < 3; i++) await page.locator('#photos-preview .photo-cell input[type="text"]').nth(i).fill(descriptions[i] ?? '');
   await page.click('#save-settings');
   await waitText(page, '#know-version', /version 1/);
@@ -477,7 +477,7 @@ const brandSetupGrows = async (pad: number) => {
 
   setTexts(GOOD);
   const first = page.waitForRequest((r) => r.url().includes('/v1/copy-jobs'));
-  await page.fill('#brief-input', 'Poster for the hotpot launch.');
+  await page.fill('#brief-input', 'Poster for the notebook launch.');
   await page.click('#submit-btn');
   assert.equal((await first).postDataJSON().brand_profile_version, 1);
   await page.waitForSelector('#result:not([hidden])');
@@ -490,14 +490,14 @@ const brandSetupGrows = async (pad: number) => {
   await waitText(page, '#know-version', /version 2/);
   assert.equal(await page.locator('#know-photos .know-photo').count(), 5);
   const captions = await page.locator('#know-photos figcaption').allTextContents();
-  assert.ok(captions[0]?.includes('red pot'), captions.join('|'));
+  assert.ok(captions[0]?.includes('red notebook'), captions.join('|'));
   assert.equal(await page.locator('#know-history li').count(), 2);
   assert.match((await page.locator('#know-history li').first().textContent()) ?? '', /^v2 .*\+2 photos/);
   await page.click('#close-drawer');
 
   setTexts(GOOD);
   const second = page.waitForRequest((r) => r.url().includes('/v1/copy-jobs'));
-  await page.fill('#brief-input', 'Another poster for the hotpot.');
+  await page.fill('#brief-input', 'Another poster for the notebook.');
   await page.click('#submit-btn');
   assert.equal((await second).postDataJSON().brand_profile_version, 2);
   await page.waitForFunction(() => !document.querySelector('#submit-btn')?.hasAttribute('disabled'));
@@ -519,16 +519,16 @@ const brandSetupGrows = async (pad: number) => {
   // A product the briefs name that has no photo becomes the one hint; linking a photo clears it.
   await page.click('#settings-btn');
   await page.click('#product-add');
-  await page.locator('#products-list .profile-item').first().getByPlaceholder('Product name').fill('hotpot');
+  await page.locator('#products-list .profile-item').first().getByPlaceholder('Product name').fill('notebook');
   await page.click('#save-settings');
-  await waitText(page, '#guide-next h4', /photo of hotpot/);
+  await waitText(page, '#guide-next h4', /photo of notebook/);
   // One suggestion only: the guide shows it, and no second copy of the advice exists.
   assert.equal(await page.locator('#guide-next h4:visible').count(), 1);
   assert.equal(await page.locator('#know-next').count(), 0);
-  assert.equal(await page.getByText(/photo of hotpot/i).and(page.locator(':visible')).count(), 1);
-  await page.selectOption('#photos-preview .photo-cell select >> nth=0', 'hotpot');
+  assert.equal(await page.getByText(/photo of notebook/i).and(page.locator(':visible')).count(), 1);
+  await page.selectOption('#photos-preview .photo-cell select >> nth=0', 'notebook');
   await page.click('#save-settings');
-  await page.waitForFunction(() => !/photo of hotpot/i.test(document.querySelector('#guide-next')?.textContent ?? ''));
+  await page.waitForFunction(() => !/photo of notebook/i.test(document.querySelector('#guide-next')?.textContent ?? ''));
   await context.close();
 };
 
@@ -549,8 +549,8 @@ test('a profile saved in localStorage by the earlier page moves into IndexedDB o
   await page.evaluate(
     ({ data }) => {
       const asset = { mime_type: 'image/png', data };
-      localStorage.setItem('poster.photos', JSON.stringify([{ ...asset, description: 'old pot' }]));
-      localStorage.setItem('poster.products', JSON.stringify([{ name: 'hotpot', contents: [] }]));
+      localStorage.setItem('poster.photos', JSON.stringify([{ ...asset, description: 'old notebook' }]));
+      localStorage.setItem('poster.products', JSON.stringify([{ name: 'notebook', contents: [] }]));
     },
     { data: TEST_PICTURE_B64 },
   );
@@ -563,7 +563,7 @@ test('a profile saved in localStorage by the earlier page moves into IndexedDB o
   assert.equal(await page.evaluate(() => localStorage.getItem('poster.photos')), null);
   await page.click('#settings-btn');
   assert.equal(await page.locator('#photos-preview .photo-cell').count(), 1);
-  assert.equal(await page.locator('#photos-preview .photo-cell input[type="text"]').inputValue(), 'old pot');
+  assert.equal(await page.locator('#photos-preview .photo-cell input[type="text"]').inputValue(), 'old notebook');
   await context.close();
 });
 
@@ -621,7 +621,7 @@ test('an empty profile never blocks a job and names no version', async () => {
   // miss a fast 202 and hang until the timeout (agentfleet-team/fisheraiagent#174).
   const req = page.waitForRequest((r) => r.url().includes('/v1/copy-jobs') && r.method() === 'POST');
   const accepted = page.waitForResponse((r) => r.url().includes('/v1/copy-jobs') && r.request().method() === 'POST');
-  await page.fill('#brief-input', 'Poster for the hotpot launch.');
+  await page.fill('#brief-input', 'Poster for the notebook launch.');
   await page.click('#submit-btn');
   const body = (await req).postDataJSON();
   assert.ok(!('brand_profile_version' in body));
@@ -1487,8 +1487,8 @@ test('setup guide: welcome on an empty profile, progress moves with each save, n
   await waitText(page, '#guide-progress', /^1 of 8 done$/);
   assert.match(await page.textContent('#guide-next h4') ?? '', /^Next step: A product and what comes with it$/);
   await page.click('#product-add');
-  await page.locator('#products-list .profile-item').first().locator('input').first().fill('hotpot');
-  await page.locator('#products-list .profile-item').first().locator('textarea').first().fill('beef\ntofu');
+  await page.locator('#products-list .profile-item').first().locator('input').first().fill('notebook');
+  await page.locator('#products-list .profile-item').first().locator('textarea').first().fill('paper\nthread');
   await page.click('#save-settings');
   await waitText(page, '#guide-progress', /^2 of 8 done$/);
   assert.equal(await page.locator('#guide-items li.done').count(), 2);
