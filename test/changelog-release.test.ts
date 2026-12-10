@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { isolatedGitEnv } from './git-env.js';
 
 // Changelog fragments (Issue #172): each PR adds changes/unreleased/<name>.md;
 // scripts/release-changelog.mjs folds them into CHANGELOG.md at release.
@@ -50,7 +51,7 @@ const scratch = (fragments: Record<string, string>, changelog = BASE) => {
 };
 
 const release = (root: string, ...args: string[]) =>
-  spawnSync(process.execPath, [SCRIPT, '--root', root, ...args], { encoding: 'utf8' });
+  spawnSync(process.execPath, [SCRIPT, '--root', root, ...args], { encoding: 'utf8', env: isolatedGitEnv() });
 
 const FRAGMENTS = {
   '10.md': frag('Fixed', '- Ten fix (#10).\n  Second line.'),
@@ -170,6 +171,7 @@ test('two branches that each add a fragment merge without a conflict', () => {
     execFileSync('git', ['-c', 'user.email=t@example.test', '-c', 'user.name=t', ...args], {
       cwd: root,
       encoding: 'utf8',
+      env: isolatedGitEnv(),
     });
   try {
     git('init', '-q', '-b', 'main');
