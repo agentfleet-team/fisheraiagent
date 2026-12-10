@@ -70,7 +70,6 @@ for (const template of templates) {
       assert.ok(hueGap(paint.panel, picked.lead) <= 3, `panel ${paint.panel} hue vs lead ${picked.lead}`);
       assert.ok(contrastRatio(paint.text, paint.backing) >= 4.5, `text on backing ${paint.backing}`);
       assert.ok(contrastRatio(paint.text, paint.panel) >= 4.5, `text on panel ${paint.panel}`);
-      assert.ok(contrastRatio(paint.chipText, paint.chip) >= 4.5, `chip text ${paint.chipText} on chip ${paint.chip}`);
     });
   }
 
@@ -81,14 +80,13 @@ for (const template of templates) {
       assert.ok(isAchromatic(paint.panel), `panel ${paint.panel}`);
       assert.ok(contrastRatio(paint.text, paint.backing) >= 4.5);
       assert.ok(contrastRatio(paint.text, paint.panel) >= 4.5);
-      assert.ok(contrastRatio(paint.chipText, paint.chip) >= 4.5);
     });
   }
 
   for (const [name, colours] of Object.entries(NONE)) {
     test(`A2 ${template.id} / ${name}: every fill and stop-color is achromatic and none is an old AgentFleet fill`, () => {
       const paint = paintFor(template, colours);
-      assert.deepEqual(paint, { backing: BACKING, panel: BACKING, text: TEXT_FILL, chip: CTA_FILL, chipText: CTA_INK });
+      assert.deepEqual(paint, { backing: BACKING, panel: BACKING, text: TEXT_FILL });
       const found = fills(svgFor(template, colours));
       assert.ok(found.length > 0, 'the poster carries fills');
       for (const hex of found) {
@@ -97,7 +95,6 @@ for (const template of templates) {
       }
       assert.ok(found.includes(BACKING), `${template.id}: the neutral backing ${BACKING} is drawn`);
       assert.ok(contrastRatio(paint.text, paint.backing) >= 4.5);
-      assert.ok(contrastRatio(paint.chipText, paint.chip) >= 4.5);
     });
   }
 
@@ -110,6 +107,65 @@ for (const template of templates) {
         assert.ok(isMemberSafe(hex), `${template.id}: text fill ${hex} is ${nearestAfDistance(hex).toFixed(1)} from an AgentFleet colour`);
       }
     });
+  }
+}
+
+// The CTA chip edge reads 3:1 against the surface its zone sits on (WCAG
+// 1.4.11), and the neutral ink reads 4.5:1 on the chip (WCAG 1.4.3). Every
+// template x format x chip zone x palette: the chip fill is read from the
+// poster, the surface is the zone's backing paint (lead tone -> panel, else
+// backing). Each failure names the template, format and palette.
+// agentfleet-team/fisheraiagent#311.
+const CHIP_PALETTES: Readonly<Record<string, string[] | undefined>> = {
+  ...CHROMATIC,
+  ...GREY,
+  ...NONE,
+  'white and blue': ['#ffffff', '#0000ff'],
+  'magenta and blue': ['#ff00ff', '#0000ff'],
+};
+// A chip is the only rect with a corner radius; its y is the zone's top edge.
+const chipFillAt = (svg: string, y: number): string | undefined => {
+  const top = Math.round(y * 100) / 100;
+  const hit = [...svg.matchAll(/<rect\b[^>]*\sy="([\d.]+)"[^>]*\srx="[\d.]+"[^>]*\sfill="(#[\da-f]{6})"/gi)].find(m => Number(m[1]) === top);
+  return hit?.[2]?.toLowerCase();
+};
+
+for (const template of templates) {
+  for (const formatId of Object.keys(template.formats)) {
+    const format = getFormat(formatId);
+    assert.ok(format, `${template.id}: format ${formatId} is registered`);
+    const zones = template.formats[formatId];
+    assert.ok(zones !== undefined);
+    const chipZones = zones.zones.filter(zone => zone.kind === 'text' && zone.style === 'chip');
+    if (chipZones.length === 0) continue;
+    for (const [palette, colours] of Object.entries(CHIP_PALETTES)) {
+      test(`A1/A2 ${template.id} ${formatId} / ${palette}: chip edge reads 3:1 on its surface, ink reads 4.5:1 on the chip`, () => {
+        const svg = posterSvg({
+          picture: { data: TEST_PICTURE, mime_type: 'image/png' },
+          copy: TEST_DRAFT,
+          overlay: ['Open 10:00-21:00'],
+          text_mode: 'compose',
+          format,
+          template,
+          ...(colours === undefined ? {} : { colours }),
+        });
+        const paint = paintFor(template, colours);
+        for (const zone of chipZones) {
+          const named = zone.backing === null ? undefined : zones.backings[zone.backing];
+          const surface = named?.tone === 'lead' ? paint.panel : paint.backing;
+          const fill = chipFillAt(svg, zone.box[1] * format.canvas.height);
+          assert.ok(fill, `${template.id} / ${formatId} / ${palette}: chip ${zone.id} is drawn`);
+          const edge = contrastRatio(fill, surface);
+          assert.ok(edge >= 3, `${template.id} / ${formatId} / ${palette}: chip ${fill} on ${surface} is ${edge.toFixed(2)}:1 (zone ${zone.id})`);
+          const inks = ctaInks(svg);
+          assert.ok(inks.length > 0, `${template.id} / ${formatId} / ${palette}: the CTA text is drawn`);
+          for (const ink of inks) {
+            const reads = contrastRatio(ink, fill);
+            assert.ok(reads >= 4.5, `${template.id} / ${formatId} / ${palette}: ink ${ink} on chip ${fill} is ${reads.toFixed(2)}:1 (zone ${zone.id})`);
+          }
+        }
+      });
+    }
   }
 }
 
