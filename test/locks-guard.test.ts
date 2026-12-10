@@ -2,16 +2,17 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { isolatedGitEnv } from './git-env.js';
 
 const SCRIPT = join(import.meta.dirname, '..', 'scripts', 'check-locks.mjs');
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'locks');
 const ROOT = join(import.meta.dirname, '..');
 
 const run = (args: string[]) =>
-  spawnSync(process.execPath, [SCRIPT, '--root', ROOT, ...args], { encoding: 'utf8' });
+  spawnSync(process.execPath, [SCRIPT, '--root', ROOT, ...args], { encoding: 'utf8', env: isolatedGitEnv() });
 
 test('an unknown option is a usage error, never a pass', () => {
-  const r = spawnSync(process.execPath, [SCRIPT, '--bogus'], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [SCRIPT, '--bogus'], { encoding: 'utf8', env: isolatedGitEnv() });
   assert.equal(r.status, 2, r.stderr);
   assert.match(r.stderr, /locks-guard: ERROR usage:/);
 });
@@ -269,7 +270,7 @@ test('a git ref that does not resolve is an error, never a pass', () => {
 test('a resolving ref that lacks the registry file gives an empty baseline', () => {
   const r = withDir((dir) => {
     const git = (...args: string[]) =>
-      spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: dir, encoding: 'utf8' });
+      spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: dir, encoding: 'utf8', env: isolatedGitEnv() });
     assert.equal(git('init', '-q').status, 0);
     assert.equal(git('commit', '-q', '--allow-empty', '-m', 'empty').status, 0);
     return spawnSync(
@@ -286,7 +287,7 @@ test('a resolving ref that lacks the registry file gives an empty baseline', () 
         'HEAD',
         '--no-run',
       ],
-      { encoding: 'utf8' },
+      { encoding: 'utf8', env: isolatedGitEnv() },
     );
   });
   assert.equal(r.status, 0, `${r.stderr}\n${r.stdout}`);

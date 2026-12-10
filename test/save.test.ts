@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createService } from '../src/service.js';
 import type { GeminiCaller } from '../src/gemini.js';
+import { isolatedGitEnv } from './git-env.js';
 import { DriveError, type DriveStore } from '../src/drive.js';
 import { englishSlug, renderTranscriptFile } from '../src/save.js';
 import { loadTenantsFile, resolveTenant, type JobOrigin } from '../src/tenants.js';
@@ -673,7 +674,7 @@ test('E6: the written file is named by slug, video id and date, with the header 
 
 test('E7: no credential material is tracked, and the README documents the setup', () => {
   const repo = dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
-  const tracked = execFileSync('git', ['ls-files'], { cwd: repo, encoding: 'utf8' })
+  const tracked = execFileSync('git', ['ls-files'], { cwd: repo, encoding: 'utf8', env: isolatedGitEnv() })
     .split('\n')
     .filter(Boolean)
     .filter((f) => !f.startsWith('test/fixtures/') && !/\.(png|jpg|ico)$/.test(f));
