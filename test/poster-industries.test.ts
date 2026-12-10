@@ -139,7 +139,7 @@ test('A2: every preset a row names exists in the expert guide, and the guide no 
     assert.ok(moodsFor(row).length === row.moods.length && compositionsFor(row).length === row.compositions.length, row.id);
     for (const id of Object.values(row.mood_for_purpose)) assert.ok(row.moods.includes(id), `${row.id}: ${id}`);
   }
-  assert.ok(!EXPERT_GUIDE.moods.length || EXPERT_GUIDE.moods.some((m) => m.id === 'PROMOTIONAL_WARMTH'), 'the source still lists the warm mood (#242 owns the source)');
+  assert.ok(EXPERT_GUIDE.moods.some((m) => m.id === 'PROMOTIONAL_WARMTH'), 'the source still lists the warm mood (#242 owns the source)');
   assert.throws(() => presetsFor(EXPERT_GUIDE.moods, ['NO_SUCH_MOOD'], {}, 'guides/data/industries.json'), /does not hold/);
   const src = readFileSync('src/poster/expertguide.ts', 'utf8');
   assert.match(src, /const REQUIRED_MOODS = \['MATERIAL_FOCUS', 'SOCIAL_ENERGY', 'SEASONAL'\]/, 'no row-selected mood is required globally');

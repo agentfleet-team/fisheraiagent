@@ -613,7 +613,7 @@ test('9: a model failure posts one fixed-code line and no remote text', async ()
     assert.equal(h.discord.posts[1]?.payload.content, copyFailedLine(job.error.code));
     assert.equal(h.discord.posts[1]?.file, undefined);
     const remote = h.discord.posts.map((p) => p.payload.content ?? '').join('\n');
-    assert.ok(!remote.includes('A mug made slowly') || remote.includes('Copy failed:'));
+    assert.equal(remote.includes('A mug made slowly'), false);
     assert.match(h.discord.posts[1]?.payload.content ?? '', /^Copy failed: [a-z_]+$/);
   } finally {
     await h.close();

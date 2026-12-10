@@ -792,7 +792,7 @@ test('xAI: the whole prompt stays within four to six sentences, every photo keep
         for (const role of ROLES.slice(0, photoCount)) assert.equal(text.includes(`${role.product}, containing exactly 2 teal ceramic cups and 1 kraft box with a printed label`), paired, where);
         assert.equal((text.match(/grain/g) ?? []).length, 1, where);
         // Material, count and colour from the photo description reach the prompt.
-        assert.ok(paired ? text.includes('oak table') : true, where);
+        assert.equal(text.includes('oak table'), paired, where);
         // Order: subject, sources, details, light, colour, composition, then the type.
         const at = (needle: string): number => text.indexOf(needle);
         assert.ok(at('A real photograph of') === 0 && at('Photorealistic') < at('Lit by') && at('Lit by') < at('4:5 frame:'), where);
@@ -833,7 +833,7 @@ test('the product label exception reads the same in the generator and the judge;
     const edit = prompt(provider, { hasPrevious: true, photoCount: 1, comment: 'make the light warmer' });
     assert.ok(edit.includes('original file to be placed later') || edit.includes('original file can be placed there later'), `${provider}: QR room in the edit`);
     assert.ok(edit.includes('already carries') || edit.includes('already printed on the product'), `${provider}: label exception in the edit`);
-    assert.ok(!/QR/.test(provider === 'xai' ? edit : ''), 'xAI stays positive');
+    assert.equal(/QR/.test(edit), provider !== 'xai', 'xAI stays positive');
   }
   const gemini = prompt('gemini', { photoCount: 1 });
   const sentenceWithLabel = gemini.split(/(?<=\.)\s/).find((s) => s.includes('already carries')) ?? '';
@@ -930,7 +930,7 @@ test('approved text reaches every renderer byte for byte: double space and quote
     const model = prompt(provider, { textMode: 'model' }, { copy });
     assert.ok(model.includes(exact) && model.includes('Order\tnow'), provider);
     const compose = prompt(provider, { textMode: 'compose' }, { copy });
-    assert.ok(provider !== 'openai' || compose.includes(exact), provider);
+    assert.equal(compose.includes(exact), provider === 'openai', provider);
   }
   // Negative control: a collapsed copy of the text is not the approved text.
   assert.ok(!'Try "Chrysanthemum" Tea'.includes(exact));
