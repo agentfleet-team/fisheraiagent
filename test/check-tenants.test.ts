@@ -1,8 +1,10 @@
 // tools/check-tenants.ts refuses a tenants document the service would reject
-// (agentfleet-team/fisheraiagent#96). It runs as a process: tools/ is outside
-// tsconfig. Fakes only: no network call.
+// (agentfleet-team/fisheraiagent#96). It runs as a process; `npm run typecheck`
+// checks it through tsconfig.tools.json. Fakes only: no network call.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -84,4 +86,35 @@ test('an extra argument exits 2', () => {
   const r = run(doc({ id: 'a' }), ['--file', 'x']);
   assert.equal(r.status, 2);
   assert.equal(r.stdout, '');
+});
+
+// N1 (fisherivco/allen-ai-os#2573): the typecheck gate must fail when the
+// poster imports that the delete removed come back into the deploy caller.
+const APP_IMPORT = "import { parseTenantsJson } from '../src/tenants.js';\n";
+const BASE_IMPORTS =
+  "import { parseTenantsJson } from '../src/poster/tenants.js';\nimport { posterFailurePaths } from './industry-report.js';\n";
+
+const typecheckTree = (caller: string) => {
+  const dir = mkdtempSync(join(tmpdir(), 'check-tenants-gate-'));
+  try {
+    for (const name of ['package.json', 'tsconfig.json', 'tsconfig.tools.json', 'src', 'tools']) {
+      cpSync(join(ROOT, name), join(dir, name), { recursive: true });
+    }
+    symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'), 'dir');
+    writeFileSync(join(dir, 'tools', 'check-tenants.ts'), caller);
+    return spawnSync('npm', ['run', '--silent', 'typecheck'], { cwd: dir, encoding: 'utf8', timeout: 120000 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+test('restoring the deleted poster imports fails the build or typecheck gate', () => {
+  const caller = readFileSync(join(ROOT, 'tools', 'check-tenants.ts'), 'utf8');
+  assert.ok(caller.includes(APP_IMPORT), 'the caller imports the app parser');
+  const green = typecheckTree(caller);
+  assert.equal(green.status, 0, `${green.stdout}${green.stderr}`);
+  const red = typecheckTree(caller.replace(APP_IMPORT, BASE_IMPORTS));
+  assert.notEqual(red.status, 0);
+  assert.match(red.stdout + red.stderr, /tools\/check-tenants\.ts\(\d+,\d+\): error TS2307: Cannot find module '\.\.\/src\/poster\/tenants\.js'/);
+  assert.match(red.stdout + red.stderr, /error TS2307: Cannot find module '\.\/industry-report\.js'/);
 });

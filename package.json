@@ -12,7 +12,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.tools.json",
     "test": "node --import tsx --test test/*.test.ts",
     "test:locks": "node --import tsx --test test/locks-guard.test.ts && node scripts/check-locks.mjs",
     "test:web": "node --import tsx test/web/browser.spec.ts",

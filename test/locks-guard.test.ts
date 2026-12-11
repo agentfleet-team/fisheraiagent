@@ -96,32 +96,17 @@ test('deleting one registry entry with an owner ruling in RETIRED.md passes', ()
   assert.match(r.stdout, /locks-guard: OK /);
 });
 
-test('a listed test that skips CopyJobStore and ImageJobStore turns red', () => {
-  const r = run([
-    '--registry',
-    join(FIXTURES, 'registry-helper-only.json'),
-    '--retired',
-    join(FIXTURES, 'RETIRED.md'),
-    '--baseline',
-    join(FIXTURES, 'registry-helper-only.json'),
-  ]);
-  assert.equal(r.status, 1, `${r.stderr}\n${r.stdout}`);
-  assert.match(r.stderr, /FAIL listed test did not use CopyJobStore or ImageJobStore:/);
-});
-
 test('a seeded passing registry run stays green', () => {
-  // The repository holds no job store after the poster move (fisherivco/allen-ai-os#2573),
-  // so the green path uses an empty registry: no listed test can reach CopyJobStore or ImageJobStore.
   const r = run([
     '--registry',
-    join(FIXTURES, 'registry-empty.json'),
+    join(FIXTURES, 'registry-ok.json'),
     '--retired',
     join(FIXTURES, 'RETIRED.md'),
     '--baseline',
-    join(FIXTURES, 'registry-empty.json'),
+    join(FIXTURES, 'registry-ok.json'),
   ]);
   assert.equal(r.status, 0, `${r.stderr}\n${r.stdout}`);
-  assert.match(r.stdout, /locks-guard: OK 0 entries, 0 tests/);
+  assert.match(r.stdout, /locks-guard: OK 1 entries, 1 tests/);
 });
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';

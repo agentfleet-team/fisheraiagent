@@ -28,7 +28,7 @@ Technical source code, operational templates, and architecture decision records 
 | Transcript tool | [`src/`](src/) | CLI, HTTP job service, Discord bot, MCP server, [`web/`](web/) page, and [`openapi.yaml`](openapi.yaml). |
 | Digest tool | [`src/digest/`](src/digest/) | Script generation job API ([README](src/digest/README.md)). |
 | Voice tool | [`src/voice/`](src/voice/) | Text-to-speech MP3 and time-mark job API ([README](src/voice/README.md)). |
-| Poster tool | moved to the private AgentFleet repository | The poster code, page, format and template data, and its tests left this repository (fisherivco/allen-ai-os#2573). |
+| Poster tool | [`wwplus/agentfleet`](https://github.com/wwplus/agentfleet) `poster/` (private) | The poster code, page, format and template data, and its tests left this repository (fisherivco/allen-ai-os#2573). Owner step `agentfleet-poster-image` builds the poster image from that repository. |
 | Mac caption reader | [`src/caption-reader.ts`](src/caption-reader.ts) | Standalone HTTP caption reader ([`src/caption-reader-service.ts`](src/caption-reader-service.ts)) and remote adapter ([`src/captions-remote.ts`](src/captions-remote.ts)). |
 | Architecture decisions (ADRs) | [`docs/adr/`](docs/adr/) | Public technical ADRs, starting with [ADR 0001](docs/adr/0001-captions-first-transcript-source.md). |
 | Private technical RFCs and ADRs | allen-ai-os `docs/morning-podcast/rfc/` (RFC-001..004); allen-ai-os `docs/adr/0012-morning-podcast-night-loop.md` and `docs/adr/0013-mac-inbound-channels.md` | Text pointers only. The allen-ai-os repository is private. |
