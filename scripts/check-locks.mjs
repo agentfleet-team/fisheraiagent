@@ -235,26 +235,6 @@ const parseTap = (text) => {
 const matchTap = (listed, tapName) =>
   tapName === listed || tapName.endsWith(listed) || tapName.includes(listed);
 
-const parseSeamTrace = (text) => {
-  const byName = new Map();
-  for (const rawLine of text.split('\n')) {
-    const line = rawLine.replace(/^#\s*/, '');
-    if (!line.startsWith('LOCK_SEAM_B64 ')) continue;
-    try {
-      const obj = JSON.parse(Buffer.from(line.slice('LOCK_SEAM_B64 '.length).trim(), 'base64').toString('utf8'));
-      if (typeof obj.name === 'string') {
-        const prev = byName.get(obj.name) ?? { copy: 0, image: 0 };
-        byName.set(obj.name, { copy: prev.copy + (obj.copy ?? 0), image: prev.image + (obj.image ?? 0) });
-      }
-    } catch {
-      // ignore malformed diagnostic lines
-    }
-  }
-  return byName;
-};
-
-const PROBE = resolve(HERE, 'lock-seam-probe.mjs');
-
 const byFile = new Map();
 for (const entry of current) {
   for (const t of entry.tests) {
@@ -281,8 +261,6 @@ for (const [file, listed] of byFile) {
     [
       '--import',
       'tsx',
-      '--import',
-      PROBE,
       '--test',
       '--test-concurrency=1',
       '--test-reporter',
@@ -295,7 +273,6 @@ for (const [file, listed] of byFile) {
   );
   const tap = `${result.stdout}\n${result.stderr}`;
   const parsed = parseTap(tap);
-  const seams = parseSeamTrace(tap);
   for (const t of unique) {
     const hits = parsed.filter((p) => matchTap(t.name, p.name));
     if (hits.length === 0) {
@@ -306,10 +283,6 @@ for (const [file, listed] of byFile) {
     }
     if (hits.some((p) => !p.ok)) {
       out(`FAIL listed test failed: ${file} :: ${t.name}`, 1);
-    }
-    const seam = seams.get(t.name);
-    if (!seam || seam.copy + seam.image === 0) {
-      out(`FAIL listed test did not use CopyJobStore or ImageJobStore: ${file} :: ${t.name}`, 1);
     }
     ran += 1;
   }

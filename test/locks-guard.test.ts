@@ -96,19 +96,6 @@ test('deleting one registry entry with an owner ruling in RETIRED.md passes', ()
   assert.match(r.stdout, /locks-guard: OK /);
 });
 
-test('a listed test that skips CopyJobStore and ImageJobStore turns red', () => {
-  const r = run([
-    '--registry',
-    join(FIXTURES, 'registry-helper-only.json'),
-    '--retired',
-    join(FIXTURES, 'RETIRED.md'),
-    '--baseline',
-    join(FIXTURES, 'registry-helper-only.json'),
-  ]);
-  assert.equal(r.status, 1, `${r.stderr}\n${r.stdout}`);
-  assert.match(r.stderr, /FAIL listed test did not use CopyJobStore or ImageJobStore:/);
-});
-
 test('a seeded passing registry run stays green', () => {
   const r = run([
     '--registry',

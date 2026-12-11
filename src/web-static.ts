@@ -23,8 +23,7 @@ export interface WebAssetOptions {
   // The request carried ?v= — the URL names the build, so the response
   // may be cached long.
   versioned?: boolean;
-  // Directory to serve; the transcript page's web/ when omitted. The poster
-  // tool serves its own web-poster/.
+  // Directory to serve; the transcript page's web/ when omitted.
   root?: string;
 }
 

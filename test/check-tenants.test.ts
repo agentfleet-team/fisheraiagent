@@ -1,8 +1,10 @@
 // tools/check-tenants.ts refuses a tenants document the service would reject
-// (agentfleet-team/fisheraiagent#96). It runs as a process: tools/ is outside
-// tsconfig. Fakes only: no network call.
+// (agentfleet-team/fisheraiagent#96). It runs as a process; `npm run typecheck`
+// checks it through tsconfig.tools.json. Fakes only: no network call.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -23,6 +25,12 @@ const seen = (r: { stdout: string; stderr: string }): string => `${r.stdout}${r.
 
 test('the leak check can fail: a seeded value in output is caught', () => {
   assert.ok(seen({ stdout: `x ${SEED}`, stderr: '' }).includes(SEED));
+});
+
+test('a poster block is not checked here: the poster gate owns it', () => {
+  const r = run(doc({ id: 'a', poster: { provider: 'openai', brand_profile: {} } }));
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, 'check-tenants: ok\n');
 });
 
 test('a valid document with and without a poster block passes', () => {
@@ -46,47 +54,12 @@ test('a bad captions value fails and names the tenant index and field', () => {
   assert.equal(r.stderr.trimEnd().split('\n').length, 1);
 });
 
-test('a poster block the parser marked invalid fails', () => {
-  const r = run(doc({ id: 'a', poster: { provider: 'openai', brand_profile: {} } }));
-  assert.equal(r.status, 1);
-  assert.equal(r.stderr, 'check-tenants: poster profile fails at tenants[0]\n');
-});
-
-test('a brand profile that does not load fails and names the tenant index', () => {
-  const r = run(doc({ id: 'a', poster: poster({ colours: [SEED] }) }));
-  assert.equal(r.status, 1);
-  assert.match(r.stderr, /^check-tenants: poster profile fails at tenants\[0\]\n$/);
-  assert.ok(!seen(r).includes(SEED));
-});
-
-test('a secret-like unknown poster key is not echoed', () => {
-  const r = run(
-    JSON.stringify({
-      tenants: [{ id: 'a', caller: { token_env: SEED }, poster: poster({ [SEED]: true }) }],
-    }),
-  );
-  assert.equal(r.status, 1);
-  assert.equal(r.stdout, '');
-  const lines = r.stderr.split('\n').filter((l) => l !== '');
-  assert.equal(lines.length, 1);
-  assert.match(lines[0], /^check-tenants: poster profile fails at tenants\[0\]$/);
-  assert.ok(!seen(r).includes(SEED));
-});
-
-test('an all-digit unknown poster key is not echoed', () => {
-  const digits = '1234567890';
-  const r = run(doc({ id: 'a', caller: { token_env: digits }, poster: poster({ [digits]: true }) }));
-  assert.equal(r.status, 1);
-  assert.ok(!seen(r).includes(digits));
-  assert.equal(r.stderr, 'check-tenants: poster profile fails at tenants[0]\n');
-});
-
 test('no document value reaches the output on any failure', () => {
   const docs = [
     doc({ id: 'a', captions: SEED }),
     doc({ id: 'a', caller: { token_env: SEED, token_sha256: 5 } }),
     doc({ id: 'a', gemini_key_env: 7, discord_guild_id: SEED, web_emails: SEED }),
-    doc({ id: 'a', poster: poster({ colours: [SEED], industry: SEED }) }),
+    doc({ id: 'a', captions: 'always', poster: poster({ colours: [SEED], industry: SEED }) }),
     doc({ id: SEED }),
     `{"tenants": ${SEED}`,
   ];
@@ -113,4 +86,35 @@ test('an extra argument exits 2', () => {
   const r = run(doc({ id: 'a' }), ['--file', 'x']);
   assert.equal(r.status, 2);
   assert.equal(r.stdout, '');
+});
+
+// N1 (fisherivco/allen-ai-os#2573): the typecheck gate must fail when the
+// poster imports that the delete removed come back into the deploy caller.
+const APP_IMPORT = "import { parseTenantsJson } from '../src/tenants.js';\n";
+const BASE_IMPORTS =
+  "import { parseTenantsJson } from '../src/poster/tenants.js';\nimport { posterFailurePaths } from './industry-report.js';\n";
+
+const typecheckTree = (caller: string) => {
+  const dir = mkdtempSync(join(tmpdir(), 'check-tenants-gate-'));
+  try {
+    for (const name of ['package.json', 'tsconfig.json', 'tsconfig.tools.json', 'src', 'tools']) {
+      cpSync(join(ROOT, name), join(dir, name), { recursive: true });
+    }
+    symlinkSync(join(ROOT, 'node_modules'), join(dir, 'node_modules'), 'dir');
+    writeFileSync(join(dir, 'tools', 'check-tenants.ts'), caller);
+    return spawnSync('npm', ['run', '--silent', 'typecheck'], { cwd: dir, encoding: 'utf8', timeout: 120000 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+test('restoring the deleted poster imports fails the build or typecheck gate', () => {
+  const caller = readFileSync(join(ROOT, 'tools', 'check-tenants.ts'), 'utf8');
+  assert.ok(caller.includes(APP_IMPORT), 'the caller imports the app parser');
+  const green = typecheckTree(caller);
+  assert.equal(green.status, 0, `${green.stdout}${green.stderr}`);
+  const red = typecheckTree(caller.replace(APP_IMPORT, BASE_IMPORTS));
+  assert.notEqual(red.status, 0);
+  assert.match(red.stdout + red.stderr, /tools\/check-tenants\.ts\(\d+,\d+\): error TS2307: Cannot find module '\.\.\/src\/poster\/tenants\.js'/);
+  assert.match(red.stdout + red.stderr, /error TS2307: Cannot find module '\.\/industry-report\.js'/);
 });

@@ -1,8 +1,0 @@
-{
-  "id": "position-flags",
-  "version": 1,
-  "date": "2026-12-01",
-  "note": "Words the red-flag review of the one word reads (section 2.35, review of the position block). broad_audience: audience names that mean everyone. table_stakes: a word every shop in a category can say; the word is flagged only when it equals one of them. A term is added to this file, never to code.",
-  "broad_audience": ["everyone", "everybody", "anyone", "all customers", "all ages", "所有人", "大家", "任何人", "全部客人", "男女老少"],
-  "table_stakes": ["good", "quality", "fresh", "tasty", "delicious", "friendly", "affordable", "clean", "professional", "好吃", "新鮮", "優質", "品質", "美味", "親切", "乾淨", "實在", "用心", "專業"]
-}
