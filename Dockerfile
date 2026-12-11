@@ -19,13 +19,5 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
 COPY web ./web
-COPY web-poster ./web-poster
-# OFL Noto Sans TC static instances for the poster compose node (resvg).
-COPY fonts ./fonts
-# Poster format layout data (canvas, boxes, margins, sizes) for the compose node.
-COPY formats ./formats
-COPY templates ./templates
-# Guide data: expert sections (script-copied text) for the copy engine, and picture guide data (realism, edit and provider rules) for the image prompts and adapters.
-COPY guides ./guides
 ENTRYPOINT ["node"]
 CMD ["dist/server.js"]

@@ -1,29 +1,23 @@
 // Refuses a tenants document that the service would reject (#96).
 // Usage: tsx tools/check-tenants.ts < tenants.json
-// It reads the document on stdin, runs the service parser, then checks every
-// poster block and stored brand profile the way the poster service loads them.
+// It reads the document on stdin and runs the app parser (src/tenants.ts).
+// Poster blocks are not checked here: the AgentFleet export gate owns them
+// (dotfiles#694, #695).
 // Exit 0 and `check-tenants: ok` when clean; exit 1 and one stderr line when
 // not; exit 2 on extra arguments. Output holds a parser message (index and
-// field only) or the index of the tenant whose poster profile fails.
+// field only).
 
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TranscriptError } from '../src/errors.js';
-import { parseTenantsJson } from '../src/poster/tenants.js';
-import { posterFailurePaths } from './industry-report.js';
+import { parseTenantsJson } from '../src/tenants.js';
 
 const FAILED = 'check-tenants: ERROR could not check the tenants document';
 
 // Returns the one-line failure message, or undefined when the document is clean.
 export function checkTenants(text: string): string | undefined {
   try {
-    const tenants = parseTenantsJson(text, 'TENANTS_JSON');
-    for (const [i, tenant] of tenants.entries()) {
-      if (tenant.poster === undefined) continue;
-      if (posterFailurePaths(tenant.poster).length > 0) {
-        return `check-tenants: poster profile fails at tenants[${i}]`;
-      }
-    }
+    parseTenantsJson(text, 'TENANTS_JSON');
     return undefined;
   } catch (error) {
     return error instanceof TranscriptError ? `check-tenants: ${error.message}` : FAILED;

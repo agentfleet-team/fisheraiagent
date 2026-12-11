@@ -25,6 +25,12 @@ test('the leak check can fail: a seeded value in output is caught', () => {
   assert.ok(seen({ stdout: `x ${SEED}`, stderr: '' }).includes(SEED));
 });
 
+test('a poster block is not checked here: the poster gate owns it', () => {
+  const r = run(doc({ id: 'a', poster: { provider: 'openai', brand_profile: {} } }));
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, 'check-tenants: ok\n');
+});
+
 test('a valid document with and without a poster block passes', () => {
   const valid = JSON.stringify({
     tenants: [
@@ -46,47 +52,12 @@ test('a bad captions value fails and names the tenant index and field', () => {
   assert.equal(r.stderr.trimEnd().split('\n').length, 1);
 });
 
-test('a poster block the parser marked invalid fails', () => {
-  const r = run(doc({ id: 'a', poster: { provider: 'openai', brand_profile: {} } }));
-  assert.equal(r.status, 1);
-  assert.equal(r.stderr, 'check-tenants: poster profile fails at tenants[0]\n');
-});
-
-test('a brand profile that does not load fails and names the tenant index', () => {
-  const r = run(doc({ id: 'a', poster: poster({ colours: [SEED] }) }));
-  assert.equal(r.status, 1);
-  assert.match(r.stderr, /^check-tenants: poster profile fails at tenants\[0\]\n$/);
-  assert.ok(!seen(r).includes(SEED));
-});
-
-test('a secret-like unknown poster key is not echoed', () => {
-  const r = run(
-    JSON.stringify({
-      tenants: [{ id: 'a', caller: { token_env: SEED }, poster: poster({ [SEED]: true }) }],
-    }),
-  );
-  assert.equal(r.status, 1);
-  assert.equal(r.stdout, '');
-  const lines = r.stderr.split('\n').filter((l) => l !== '');
-  assert.equal(lines.length, 1);
-  assert.match(lines[0], /^check-tenants: poster profile fails at tenants\[0\]$/);
-  assert.ok(!seen(r).includes(SEED));
-});
-
-test('an all-digit unknown poster key is not echoed', () => {
-  const digits = '1234567890';
-  const r = run(doc({ id: 'a', caller: { token_env: digits }, poster: poster({ [digits]: true }) }));
-  assert.equal(r.status, 1);
-  assert.ok(!seen(r).includes(digits));
-  assert.equal(r.stderr, 'check-tenants: poster profile fails at tenants[0]\n');
-});
-
 test('no document value reaches the output on any failure', () => {
   const docs = [
     doc({ id: 'a', captions: SEED }),
     doc({ id: 'a', caller: { token_env: SEED, token_sha256: 5 } }),
     doc({ id: 'a', gemini_key_env: 7, discord_guild_id: SEED, web_emails: SEED }),
-    doc({ id: 'a', poster: poster({ colours: [SEED], industry: SEED }) }),
+    doc({ id: 'a', captions: 'always', poster: poster({ colours: [SEED], industry: SEED }) }),
     doc({ id: SEED }),
     `{"tenants": ${SEED}`,
   ];

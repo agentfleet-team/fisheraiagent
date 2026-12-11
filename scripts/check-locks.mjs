@@ -253,8 +253,6 @@ const parseSeamTrace = (text) => {
   return byName;
 };
 
-const PROBE = resolve(HERE, 'lock-seam-probe.mjs');
-
 const byFile = new Map();
 for (const entry of current) {
   for (const t of entry.tests) {
@@ -281,8 +279,6 @@ for (const [file, listed] of byFile) {
     [
       '--import',
       'tsx',
-      '--import',
-      PROBE,
       '--test',
       '--test-concurrency=1',
       '--test-reporter',
