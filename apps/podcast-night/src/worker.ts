@@ -1,3 +1,10 @@
+import {
+  BudgetExceeded,
+  metered,
+  meteredFn,
+  redactError,
+  SubrequestBudget,
+} from "./budget.js";
 import { parseConfig, type PodcastConfig } from "./config.js";
 import {
   fold,
@@ -24,6 +31,8 @@ export const WORKER_BY = "podcast-night@0.1.0";
 const RUNS_DIR = "research/morning-podcast/runs";
 const CONFIG_PATH = "research/morning-podcast/config.json";
 const MAX_APPEND_WRITES = 2;
+/** Earlier nights whose records `usedVideoIds` reads; keeps the per-tick cost constant. */
+export const USED_IDS_WINDOW_NIGHTS = 14;
 
 export interface Env {
   GITHUB_APP_ID?: string;
@@ -116,6 +125,8 @@ export interface TickDeps {
   configPath?: string;
   /** The results-page fetch the `pool` node runs; tests inject a fake. */
   search?: PageFetch;
+  /** Subrequests already spent this invocation (token mints); `runTick` makes one when absent. */
+  budget?: SubrequestBudget;
 }
 
 export interface TickOutcome {
@@ -196,6 +207,9 @@ function makeReceipt(
   };
 }
 
+/** Errors thrown by a write to the run record itself: a failed receipt cannot be appended after one. */
+const recordWriteFailures = new WeakSet<object>();
+
 /**
  * Appends one receipt by compare-and-set: the PUT carries the sha the tick
  * read, so a lost race comes back 409; the tick then reads again, re-folds
@@ -211,12 +225,18 @@ async function appendReceipt(
   let current = record;
   for (let writes = 0; writes < MAX_APPEND_WRITES; writes += 1) {
     const text = [...current.lines, JSON.stringify(receipt)].join("\n") + "\n";
-    const result = await store.writeFile(
-      path,
-      text,
-      current.sha,
-      `podcast-night: ${receipt.key} ${receipt.status}`,
-    );
+    let result: "ok" | "conflict";
+    try {
+      result = await store.writeFile(
+        path,
+        text,
+        current.sha,
+        `podcast-night: ${receipt.key} ${receipt.status}`,
+      );
+    } catch (error) {
+      if (typeof error === "object" && error !== null) recordWriteFailures.add(error);
+      throw error;
+    }
     if (result === "ok") return { appended: true };
     current = await readRecord(store, path);
     const latest = foldReceipts(current.lines).get(receipt.node);
@@ -266,7 +286,9 @@ async function createOnce(
  * Video ids claimed by earlier nights' records (PRD story 8). Every
  * valid receipt line counts, not only the last per node: a superseded
  * attempt already consumed its video (a failed submit still reached
- * the tool), so its id stays reserved.
+ * the tool), so its id stays reserved. Only the last
+ * `USED_IDS_WINDOW_NIGHTS` earlier records are read, so a tick costs the
+ * same number of subrequests however long the history grows.
  */
 async function usedVideoIds(
   store: GhStore,
@@ -274,11 +296,11 @@ async function usedVideoIds(
   date: string,
 ): Promise<Set<string>> {
   const used = new Set<string>();
-  const names = await store.listDir(runsDir);
+  const names = (await store.listDir(runsDir))
+    .filter((name) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name) && name < `${date}.jsonl`)
+    .sort()
+    .slice(-USED_IDS_WINDOW_NIGHTS);
   for (const name of names) {
-    if (!/^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name) || name === `${date}.jsonl`) {
-      continue;
-    }
     const file = await store.readFile(`${runsDir}/${name}`);
     if (file === null) continue;
     for (const line of file.text.split("\n")) {
@@ -291,6 +313,14 @@ async function usedVideoIds(
     }
   }
   return used;
+}
+
+type UsedIds = () => Promise<Set<string>>;
+
+/** One read of the window per tick, however many nodes ask. */
+function memoUsedIds(store: GhStore, runsDir: string, date: string): UsedIds {
+  let pending: Promise<Set<string>> | null = null;
+  return () => (pending ??= usedVideoIds(store, runsDir, date));
 }
 
 interface NodeResult {
@@ -458,10 +488,11 @@ async function runPoolNode(
   path: string,
   by: string,
   config: PodcastConfig,
+  usedIds: UsedIds,
 ): Promise<NodeResult> {
   const node = "pool";
   const runsDir = deps.runsDir ?? RUNS_DIR;
-  const used = await usedVideoIds(deps.store, runsDir, date);
+  const used = await usedIds();
   const input = await sha256Hex(
     `${date}/${node}|${JSON.stringify({ topics: config.topics, backlog: config.backlog, used: [...used].sort() })}`,
   );
@@ -540,12 +571,13 @@ async function runNode(
   path: string,
   by: string,
   config: PodcastConfig | null,
+  usedIds: UsedIds,
 ): Promise<NodeResult> {
   if (plan.kind === "pool") {
     if (config === null) {
       return { appended: null, proceed: false, log: [`node=pool wait=no_config`] };
     }
-    return runPoolNode(deps, plan, date, record, path, by, config);
+    return runPoolNode(deps, plan, date, record, path, by, config, usedIds);
   }
   if (plan.kind === "config") {
     const receipt = makeReceipt(
@@ -600,6 +632,77 @@ async function runNode(
 }
 
 /**
+ * The node a thrown error is charged to, for the nodes whose retry rule
+ * reads a `failed` receipt (pool, transcript, content, voice). Other
+ * nodes (pick, check, deliver, summary) stall the night on a failed
+ * receipt, so their errors stay log-only.
+ */
+function failureTarget(
+  plan: Plan | TailPlan,
+): { node: string; attempt: number; status: ReceiptStatus; output: Record<string, unknown> } | null {
+  switch (plan.kind) {
+    case "pool":
+      return {
+        node: "pool",
+        attempt: plan.attempt,
+        status: plan.attempt >= POOL_MAX_ATTEMPTS ? "escalated" : "failed",
+        output: { source: "worker" },
+      };
+    case "transcript-job":
+      return {
+        node: `transcript-${plan.slot}`,
+        attempt: plan.attempt,
+        status: "failed",
+        output: { video_id: plan.videoId },
+      };
+    case "content":
+    case "voice":
+      return { node: plan.kind, attempt: plan.attempt, status: "failed", output: {} };
+    default:
+      return null;
+  }
+}
+
+/**
+ * Appends the failed receipt for a node that threw (a budget stop or any
+ * error): the first error line, redacted. Best effort: it uses the raw
+ * store, which the budget reserve pays for, and gives up when the record
+ * write itself was what failed.
+ */
+async function appendFailure(
+  deps: TickDeps,
+  plan: Plan | TailPlan | null,
+  date: string,
+  path: string,
+  by: string,
+  error: unknown,
+): Promise<Receipt | null> {
+  if (plan === null) return null;
+  if (typeof error === "object" && error !== null && recordWriteFailures.has(error)) return null;
+  const target = failureTarget(plan);
+  if (target === null) return null;
+  const message = error instanceof BudgetExceeded ? error.message : redactError(error);
+  const receipt = makeReceipt(
+    date,
+    target.node,
+    target.status,
+    target.attempt,
+    null,
+    target.output,
+    message,
+    deps.now,
+    by,
+  );
+  try {
+    const record = await readRecord(deps.store, path);
+    const { appended } = await appendReceipt(deps.store, path, record, receipt);
+    return appended ? receipt : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * One router tick (Amendment 1, #1900): runs due nodes one after another,
  * appending each receipt before the next node starts, and stops at the
  * first node that must wait — a tool job still running or a slot not yet
@@ -623,8 +726,24 @@ export async function runTick(deps: TickDeps): Promise<TickOutcome> {
   const path = recordPath(runsDir, date);
   const lines: string[] = [];
   const appendedAll: Receipt[] = [];
+  const rawStore = deps.store;
+  const budget = deps.budget ?? new SubrequestBudget();
+  // Every port below spends the budget; the raw store pays the failed receipt.
+  deps = {
+    ...deps,
+    store: metered(deps.store, budget),
+    tool1: metered(deps.tool1, budget),
+    tool2: metered(deps.tool2, budget),
+    tool3: metered(deps.tool3, budget),
+    comments: metered(deps.comments, budget),
+    search: meteredFn(deps.search ?? fetchResultsPage, budget),
+  };
+  const usedIds = memoUsedIds(deps.store, runsDir, date);
+  let running: Plan | TailPlan | null = null;
 
+  try {
   for (let nodes = 0; nodes < MAX_NODES_PER_TICK; nodes += 1) {
+    running = null;
     const record = await readRecord(deps.store, path);
     const configFile = await deps.store.readFile(configPath);
     const parsed =
@@ -666,7 +785,7 @@ export async function runTick(deps: TickDeps): Promise<TickOutcome> {
         plan = fold(record.lines, deps.now, {
           config: parsed.config as PodcastConfig,
           usedVideoIds: pickMaybeDue
-            ? await usedVideoIds(deps.store, runsDir, date)
+            ? await usedIds()
             : new Set<string>(),
           pool:
             pickMaybeDue && poolDone
@@ -683,6 +802,7 @@ export async function runTick(deps: TickDeps): Promise<TickOutcome> {
       lines.push(`tick ${date} DRY plan=${JSON.stringify(plan)}`);
       break;
     }
+    running = plan;
     const step =
       isTailPlan(plan) && tailConfig !== null
         ? await runTail(deps, plan, tailConfig, date, record, path, by, instance.config.summaryIssue)
@@ -694,10 +814,16 @@ export async function runTick(deps: TickDeps): Promise<TickOutcome> {
             path,
             by,
             parsed.ok ? parsed.config : null,
+            usedIds,
           );
     lines.push(...step.log);
     if (step.appended !== null) appendedAll.push(step.appended);
     if (!step.proceed) break;
+  }
+  } catch (error) {
+    // A thrown error must leave a receipt in GitHub, not only a log line.
+    await appendFailure({ ...deps, store: rawStore }, running, date, path, by, error);
+    throw error;
   }
   lines.push(`tick ${date} done appended=${appendedAll.length}`);
   return { date, ok: true, appended: appendedAll, lines };
@@ -707,7 +833,12 @@ export function buildTickDeps(env: Env, now: Date): TickDeps {
   const instance = parseInstanceEnv(env);
   const stateRepo = instance.ok ? instance.config.stateRepo : "";
   const summaryRepo = instance.ok ? instance.config.summaryRepo : "";
-  const apps = appTokens(env ?? {}, { log: (line) => console.log(line) });
+  const budget = new SubrequestBudget();
+  const apps = appTokens(env ?? {}, {
+    log: (line) => console.log(line),
+    // A token mint is a subrequest too.
+    fetchFn: meteredFn((input, init) => fetch(input, init), budget),
+  });
   const repoName = (slug: string): string => slug.split("/")[1] ?? "";
   const stateTokens: TokenProvider = apps.scope({ repo: repoName(stateRepo), permission: "contents" });
   const summaryTokens: TokenProvider = apps.scope({ repo: repoName(summaryRepo), permission: "issues" });
@@ -733,6 +864,7 @@ export function buildTickDeps(env: Env, now: Date): TickDeps {
     },
     now,
     dryRun: env?.DRY_RUN !== "false",
+    budget,
   };
 }
 
@@ -760,8 +892,7 @@ export const worker = {
         log(line);
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`tick error=${message}`);
+      console.error(`tick error=${redactError(error)}`);
     }
   },
 } satisfies ExportedHandler<Env>;
