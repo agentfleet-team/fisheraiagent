@@ -83,6 +83,7 @@ class FakeNet {
   calls = 0;
   files = new Map<string, { sha: string; text: string }>();
   mints = 0;
+  comments: { body: string }[] = [];
   searchRedirect = false;
   /** After this many calls every issued token stops working once, so the next GitHub call is a 401. */
   expireTokensAfter: number | null = null;
@@ -134,6 +135,18 @@ class FakeNet {
       const token = `ghs_${String(this.mints).padStart(36, "0")}`;
       this.valid.add(token);
       return this.json(201, { token, expires_at: "2099-01-01T00:00:00Z" });
+    }
+
+    if (url.hostname === "api.github.com" && url.pathname === `/repos/${ENV.SUMMARY_REPO}/issues/${ENV.SUMMARY_ISSUE}/comments`) {
+      if (!this.valid.has(auth.replace(/^Bearer /, ""))) return this.json(401, {});
+      if (method === "GET") return this.json(200, this.comments);
+      if (method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "null")) as { body?: unknown } | null;
+        if (typeof body?.body !== "string" || body.body.length === 0) return this.json(422, {});
+        this.comments.push({ body: body.body });
+        return this.json(201, body);
+      }
+      return this.json(405, {});
     }
 
     if (url.hostname === "api.github.com" && url.pathname.includes("/contents/")) {
@@ -426,6 +439,41 @@ describe("silent pool nights (fisheraiagent#328)", () => {
       await expect(runTick(deps)).rejects.toThrow("down");
       expect(dry.receipt("tick-error")).toBeUndefined();
     });
+  });
+
+  it("independent tail boundary: check, deliver, summary leave evidence and retry", async () => {
+    const now = new Date("2026-11-28T04:00:00+08:00");
+    const record = [...POOL_DONE,
+      receiptLine(DATE, "content", { chars: 2600, file_id: "script" }),
+      receiptLine(DATE, "voice", { duration_s: 595, audio_file_id: "audio", marks_file_id: "marks" }),
+      receiptLine(DATE, "check", {}),
+      receiptLine(DATE, "deliver", {}),
+    ];
+    for (const [index, node] of [[4, "check"], [5, "deliver"], [6, "summary"]] as const) {
+      let rejections = 0;
+      for (let start = 35; start <= 41; start += 1) {
+        const net = world({ oldNights: 0, queries: 1, record: record.slice(0, index) });
+        try {
+          await tick(net, { now, startCount: start }).run();
+        } catch (error) {
+          expect(String(error)).toContain("subrequest_budget");
+          expect(net.receipt("tick-error")?.error).toBe("subrequest_budget");
+          rejections += 1;
+        }
+        if (node === "summary" && start === 36) {
+          expect(net.receipt("summary-claim")?.attempt).toBe(1);
+          expect(net.receipt("summary")).toBeUndefined();
+          expect(net.comments).toHaveLength(0);
+          expect(net.receipt("tick-error")?.output.count).toBe(1);
+        }
+        await Promise.all([tick(net, { now }).run(), tick(net, { now }).run()]);
+        await tick(net, { now }).run();
+        expect(net.receipts().filter((r) => r.node === node && r.status === "done"), `${node} start=${start}`).toHaveLength(1);
+        expect(net.receipts().filter((r) => r.node === "summary" && r.status === "done"), `${node} start=${start}`).toHaveLength(1);
+        expect(net.comments, `${node} start=${start}`).toHaveLength(1);
+      }
+      expect(rejections).toBeGreaterThan(0);
+    }
   });
 
   it("a budget that is spent counts only what it spends", () => {

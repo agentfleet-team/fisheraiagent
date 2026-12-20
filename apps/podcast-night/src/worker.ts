@@ -18,7 +18,7 @@ import { foldReceipts, parseReceiptLine, type Receipt, type ReceiptStatus } from
 import { collectPool, POOL_MAX_ATTEMPTS, type PoolCandidate } from "./selection/pool.js";
 import { fetchResultsPage, makeResultsPageFetch, type PageFetch } from "./selection/search.js";
 import { githubComments, type IssueComments } from "./summary.js";
-import { isTailPlan, planTail, runTailNode, type TailPlan, type VideoMeta } from "./tail.js";
+import { isTailPlan, planTail, runTailNode, SummaryPostError, type TailPlan, type VideoMeta } from "./tail.js";
 import { httpTool1, type PollResult, type Tool1, type TranscriptDoc } from "./tool1.js";
 
 export const WORKER_BY = "podcast-night@0.1.0";
@@ -705,7 +705,10 @@ async function appendFailure(
     } else {
       const previous = foldReceipts(record.lines).get(TICK_ERROR_NODE)?.attempt ?? 0;
       if (previous >= TICK_ERROR_MAX) return;
-      receipt = makeReceipt(date, TICK_ERROR_NODE, "failed", previous + 1, null, { source: "worker", reason: failureLabel(plan) }, redactError(error), deps.now, by);
+      const output = { source: "worker", reason: failureLabel(plan),
+        ...(error instanceof SummaryPostError ? { count: error.claimAttempt } : {}),
+      };
+      receipt = makeReceipt(date, TICK_ERROR_NODE, "failed", previous + 1, null, output, redactError(error), deps.now, by);
     }
     await appendReceipt(deps.store, path, record, receipt);
   } catch {
