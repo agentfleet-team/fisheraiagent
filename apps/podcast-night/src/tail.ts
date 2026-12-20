@@ -11,7 +11,7 @@ import type {
   VoiceRequest,
   VoiceResult,
 } from "./jobtool.js";
-import { foldReceipts, type Receipt, type ReceiptStatus } from "./receipt.js";
+import { foldReceipts, parseReceiptLine, type Receipt, type ReceiptStatus } from "./receipt.js";
 import {
   summaryBody,
   summaryMarker,
@@ -458,21 +458,30 @@ async function runDeliver(env: TailEnv): Promise<TailNodeResult> {
   };
 }
 
+export class SummaryPostError extends Error {
+  constructor(readonly claimAttempt: number, error: unknown) {
+    super(error instanceof Error ? error.message : String(error));
+  }
+}
+
 async function runSummary(env: TailEnv): Promise<TailNodeResult> {
   const marker = summaryMarker(env.date);
   const since = new Date(Date.parse(`${env.date}T00:00:00+08:00`)).toISOString();
-  let posted = false;
-  try {
-    posted = await env.deps.comments.hasComment(env.summaryIssue, marker, since);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return { appended: null, proceed: false, log: [`node=summary wait=comment_failed error=${message}`] };
-  }
+  const posted = await env.deps.comments.hasComment(env.summaryIssue, marker, since);
   if (!posted) {
-    // Claim the post for this date in the record before sending: the CAS
-    // append is the lock, so two ticks that both miss the marker can never
-    // both post.
-    const claim = await env.append("summary", "done", 1, null, {}, null);
+    const history = env.lines.map(parseReceiptLine);
+    const previous = history.map((receipt) => receipt?.node).lastIndexOf("summary-claim");
+    // Only a recorded failure after the claim releases the CAS lock.
+    // A concurrent tick must wait while the claimant can still post.
+    const previousAttempt = history[previous]?.attempt ?? 0;
+    const released = history.slice(previous + 1).some((receipt) =>
+      receipt?.node === "tick-error" && receipt.output.reason === "summary" &&
+      receipt.output.count === previousAttempt);
+    if (previous >= 0 && !released) {
+      return { appended: null, proceed: false, log: ["node=summary wait=claim"] };
+    }
+    const attempt = previousAttempt + 1;
+    const claim = await env.append("summary-claim", "done", attempt, null, {}, null);
     if (claim.receipt === null) {
       return {
         appended: null,
@@ -483,14 +492,8 @@ async function runSummary(env: TailEnv): Promise<TailNodeResult> {
     try {
       await env.deps.comments.post(env.summaryIssue, summaryBody(env.date, env.lines));
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return {
-        appended: claim.receipt,
-        proceed: true,
-        log: [`node=summary status=done appended=true comment_failed error=${message}`],
-      };
+      throw new SummaryPostError(attempt, error);
     }
-    return { appended: claim.receipt, proceed: true, log: ["node=summary status=done appended=true"] };
   }
   const { receipt, reason } = await env.append("summary", "done", 1, null, {}, null);
   return {

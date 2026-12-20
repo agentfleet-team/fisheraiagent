@@ -49,7 +49,11 @@ function bodyErrorCode(payload: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
-export function httpTool1(baseUrl: string, token: string | undefined): Tool1 {
+export function httpTool1(
+  baseUrl: string,
+  token: string | undefined,
+  fetchFn: typeof fetch = (input, init) => fetch(input, init),
+): Tool1 {
   const base = baseUrl.replace(/\/+$/, "");
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -66,7 +70,7 @@ export function httpTool1(baseUrl: string, token: string | undefined): Tool1 {
     async submit(url: string, tenant?: string): Promise<SubmitResult> {
       let res: Response;
       try {
-        res = await fetch(`${base}/v1/jobs`, {
+        res = await fetchFn(`${base}/v1/jobs`, {
           method: "POST",
           headers,
           body: JSON.stringify({ url, ...(tenant === undefined ? {} : { tenant }) }),
@@ -95,7 +99,7 @@ export function httpTool1(baseUrl: string, token: string | undefined): Tool1 {
     async poll(jobId: string): Promise<PollResult> {
       let res: Response;
       try {
-        res = await fetch(`${base}/v1/jobs/${encodeURIComponent(jobId)}`, {
+        res = await fetchFn(`${base}/v1/jobs/${encodeURIComponent(jobId)}`, {
           method: "GET",
           headers,
         });

@@ -839,7 +839,7 @@ describe("podcast-night content, voice, check, deliver (fisherivco/allen-ai-os#1
       "deliver",
       "summary",
     ];
-    expect(r.store.nodes()).toEqual(expected);
+    expect(r.store.nodes()).toEqual([...expected.slice(0, -1), "summary-claim", "summary"]);
     expect([...reqs].sort()).toEqual([...expected].sort());
     expect(r.store.receipts().every((x) => x.status === "done")).toBe(true);
     expect(r.tool2.submits).toHaveLength(1);

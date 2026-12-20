@@ -43,14 +43,18 @@ function base64ToUtf8(base64: string): string {
   return new TextDecoder().decode(bytes);
 }
 
-export function githubStore(repo: string, tokens: TokenProvider): GhStore {
+export function githubStore(
+  repo: string,
+  tokens: TokenProvider,
+  fetchFn: typeof fetch = (input, init) => fetch(input, init),
+): GhStore {
   async function ghFetch(
     method: string,
     path: string,
     body?: unknown,
   ): Promise<Response> {
     return fetchWithToken(tokens, (token) =>
-      fetch(`${GITHUB_API}${path}`, {
+      fetchFn(`${GITHUB_API}${path}`, {
         method,
         headers: {
           Accept: "application/vnd.github+json",
