@@ -8,8 +8,13 @@
 
 /** The Workers per-invocation subrequest cap (free plan). */
 export const SUBREQUEST_CAP = 50;
-/** Calls kept back for the failed receipt (one read, one write, one retry pair). */
-export const SUBREQUEST_RESERVE = 4;
+/**
+ * Calls kept back for the failure receipt: a token mint, a record read, a
+ * 401 renew and resend for each of the read and the write (8 at most).
+ */
+export const SUBREQUEST_RESERVE = 8;
+/** Redirect hops one logical request may follow; each hop is a subrequest. */
+const MAX_HOPS = 5;
 
 export const BUDGET_ERROR = "subrequest_budget";
 const ERROR_MAX = 200;
@@ -23,6 +28,9 @@ export class BudgetExceeded extends Error {
 
 export class SubrequestBudget {
   count = 0;
+  /** True once a call was refused; ports that swallow fetch errors cannot hide it. */
+  tripped = false;
+  private reserveOpen = false;
 
   constructor(
     private readonly cap = SUBREQUEST_CAP,
@@ -31,33 +39,60 @@ export class SubrequestBudget {
 
   /** Counts one subrequest, or throws when only the reserve is left. */
   spend(): void {
-    if (this.count >= this.cap - this.reserve) throw new BudgetExceeded();
+    const limit = this.reserveOpen ? this.cap : this.cap - this.reserve;
+    if (this.count >= limit) {
+      this.tripped = true;
+      throw new BudgetExceeded();
+    }
     this.count += 1;
+  }
+
+  /** Lets the failure receipt spend the reserve. */
+  openReserve(): void {
+    this.reserveOpen = true;
   }
 }
 
-/** Wraps every method of a port so each call spends one subrequest. */
-export function metered<T extends object>(port: T, budget: SubrequestBudget): T {
-  return new Proxy(port, {
-    get(target, prop) {
-      const value = Reflect.get(target, prop, target) as unknown;
-      if (typeof value !== "function") return value;
-      return (...args: unknown[]) => {
-        budget.spend();
-        return (value as (...a: unknown[]) => unknown).apply(target, args);
-      };
-    },
-  });
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+function urlOf(input: string | URL | Request): string {
+  return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
 }
 
-/** Wraps one fetch-shaped function so each call spends one subrequest. */
-export function meteredFn<A extends unknown[], R>(
-  fn: (...args: A) => R,
-  budget: SubrequestBudget,
-): (...args: A) => R {
-  return (...args: A) => {
-    budget.spend();
-    return fn(...args);
+/**
+ * Wraps a fetch so each outbound hop spends one subrequest: a redirect is
+ * followed here, one counted hop at a time, and a 401 resend or a token
+ * mint is a call of its own. The Workers runtime bills these hops.
+ */
+export function budgetedFetch(inner: typeof fetch, budget: SubrequestBudget): typeof fetch {
+  return async (input, init) => {
+    const follow = (init?.redirect ?? "follow") === "follow";
+    let url = urlOf(input);
+    let current: RequestInit = { ...init, redirect: follow ? "manual" : init?.redirect };
+    for (let hop = 0; ; hop += 1) {
+      budget.spend();
+      const res = await inner(url, current);
+      const location = res.headers.get("location");
+      if (!follow || location === null || !REDIRECT_STATUSES.has(res.status) || hop >= MAX_HOPS) {
+        return res;
+      }
+      const next = new URL(location, url);
+      const headers = new Headers(current.headers);
+      if (next.origin !== new URL(url).origin) {
+        headers.delete("authorization");
+        headers.delete("cookie");
+      }
+      const method = (current.method ?? "GET").toUpperCase();
+      const toGet = res.status === 303 ? method !== "HEAD" : (res.status === 301 || res.status === 302) && method === "POST";
+      if (toGet) {
+        headers.delete("content-type");
+        const { body: _body, ...rest } = current;
+        current = { ...rest, method: "GET", headers };
+      } else {
+        current = { ...current, headers };
+      }
+      url = next.href;
+    }
   };
 }
 

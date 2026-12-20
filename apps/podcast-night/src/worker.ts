@@ -1,10 +1,4 @@
-import {
-  BudgetExceeded,
-  metered,
-  meteredFn,
-  redactError,
-  SubrequestBudget,
-} from "./budget.js";
+import { BudgetExceeded, budgetedFetch, redactError, SubrequestBudget } from "./budget.js";
 import { parseConfig, type PodcastConfig } from "./config.js";
 import {
   fold,
@@ -22,7 +16,7 @@ import { httpJobTool, type JobTool } from "./jobtool.js";
 import type { EpisodeRequest, EpisodeScript, VoiceRequest, VoiceResult } from "./jobtool.js";
 import { foldReceipts, parseReceiptLine, type Receipt, type ReceiptStatus } from "./receipt.js";
 import { collectPool, POOL_MAX_ATTEMPTS, type PoolCandidate } from "./selection/pool.js";
-import { fetchResultsPage, type PageFetch } from "./selection/search.js";
+import { fetchResultsPage, makeResultsPageFetch, type PageFetch } from "./selection/search.js";
 import { githubComments, type IssueComments } from "./summary.js";
 import { isTailPlan, planTail, runTailNode, type TailPlan, type VideoMeta } from "./tail.js";
 import { httpTool1, type PollResult, type Tool1, type TranscriptDoc } from "./tool1.js";
@@ -125,7 +119,10 @@ export interface TickDeps {
   configPath?: string;
   /** The results-page fetch the `pool` node runs; tests inject a fake. */
   search?: PageFetch;
-  /** Subrequests already spent this invocation (token mints); `runTick` makes one when absent. */
+  /**
+   * The invocation's subrequest budget, counted at the fetch boundary by
+   * `buildTickDeps`. Absent when ports are injected (tests).
+   */
   budget?: SubrequestBudget;
 }
 
@@ -207,7 +204,11 @@ function makeReceipt(
   };
 }
 
-/** Errors thrown by a write to the run record itself: a failed receipt cannot be appended after one. */
+/**
+ * Errors thrown by a write to the run record that may have reached GitHub:
+ * a failed receipt must not follow one. A budget stop happens before the
+ * write is sent, so it is not one of these.
+ */
 const recordWriteFailures = new WeakSet<object>();
 
 /**
@@ -234,7 +235,9 @@ async function appendReceipt(
         `podcast-night: ${receipt.key} ${receipt.status}`,
       );
     } catch (error) {
-      if (typeof error === "object" && error !== null) recordWriteFailures.add(error);
+      if (!(error instanceof BudgetExceeded) && typeof error === "object" && error !== null) {
+        recordWriteFailures.add(error);
+      }
       throw error;
     }
     if (result === "ok") return { appended: true };
@@ -633,9 +636,7 @@ async function runNode(
 
 /**
  * The node a thrown error is charged to, for the nodes whose retry rule
- * reads a `failed` receipt (pool, transcript, content, voice). Other
- * nodes (pick, check, deliver, summary) stall the night on a failed
- * receipt, so their errors stay log-only.
+ * reads a `failed` receipt (pool, transcript, content, voice).
  */
 function failureTarget(
   plan: Plan | TailPlan,
@@ -664,10 +665,25 @@ function failureTarget(
 }
 
 /**
- * Appends the failed receipt for a node that threw (a budget stop or any
- * error): the first error line, redacted. Best effort: it uses the raw
- * store, which the budget reserve pays for, and gives up when the record
- * write itself was what failed.
+ * The node `tick-error` holds the evidence of an error that no node's retry
+ * rule may read: pick, check, deliver and summary stall the night on a
+ * `failed` receipt, and an error before a node is chosen has no node. No
+ * fold or tail rule reads this node, so it never changes what runs next.
+ * Capped, so a tick that fails every five minutes cannot fill the record.
+ */
+export const TICK_ERROR_NODE = "tick-error";
+export const TICK_ERROR_MAX = 5;
+
+function failureLabel(plan: Plan | TailPlan | null): string {
+  if (plan === null) return "plan";
+  return plan.kind === "pick" ? `pick-${plan.slot}` : plan.kind;
+}
+
+/**
+ * Appends the failed receipt for a tick that threw (a budget stop or any
+ * error): the first error line, redacted. Best effort: it opens the budget
+ * reserve, and gives up when the record write itself was what failed, in
+ * dry-run, or when the record cannot be read.
  */
 async function appendFailure(
   deps: TickDeps,
@@ -676,29 +692,24 @@ async function appendFailure(
   path: string,
   by: string,
   error: unknown,
-): Promise<Receipt | null> {
-  if (plan === null) return null;
-  if (typeof error === "object" && error !== null && recordWriteFailures.has(error)) return null;
-  const target = failureTarget(plan);
-  if (target === null) return null;
-  const message = error instanceof BudgetExceeded ? error.message : redactError(error);
-  const receipt = makeReceipt(
-    date,
-    target.node,
-    target.status,
-    target.attempt,
-    null,
-    target.output,
-    message,
-    deps.now,
-    by,
-  );
+): Promise<void> {
+  if (deps.dryRun) return;
+  if (typeof error === "object" && error !== null && recordWriteFailures.has(error)) return;
+  deps.budget?.openReserve();
   try {
     const record = await readRecord(deps.store, path);
-    const { appended } = await appendReceipt(deps.store, path, record, receipt);
-    return appended ? receipt : null;
+    const target = plan === null ? null : failureTarget(plan);
+    let receipt: Receipt;
+    if (target !== null) {
+      receipt = makeReceipt(date, target.node, target.status, target.attempt, null, target.output, redactError(error), deps.now, by);
+    } else {
+      const previous = foldReceipts(record.lines).get(TICK_ERROR_NODE)?.attempt ?? 0;
+      if (previous >= TICK_ERROR_MAX) return;
+      receipt = makeReceipt(date, TICK_ERROR_NODE, "failed", previous + 1, null, { source: "worker", reason: failureLabel(plan) }, redactError(error), deps.now, by);
+    }
+    await appendReceipt(deps.store, path, record, receipt);
   } catch {
-    return null;
+    // The original error is rethrown by the caller.
   }
 }
 
@@ -726,18 +737,6 @@ export async function runTick(deps: TickDeps): Promise<TickOutcome> {
   const path = recordPath(runsDir, date);
   const lines: string[] = [];
   const appendedAll: Receipt[] = [];
-  const rawStore = deps.store;
-  const budget = deps.budget ?? new SubrequestBudget();
-  // Every port below spends the budget; the raw store pays the failed receipt.
-  deps = {
-    ...deps,
-    store: metered(deps.store, budget),
-    tool1: metered(deps.tool1, budget),
-    tool2: metered(deps.tool2, budget),
-    tool3: metered(deps.tool3, budget),
-    comments: metered(deps.comments, budget),
-    search: meteredFn(deps.search ?? fetchResultsPage, budget),
-  };
   const usedIds = memoUsedIds(deps.store, runsDir, date);
   let running: Plan | TailPlan | null = null;
 
@@ -816,47 +815,55 @@ export async function runTick(deps: TickDeps): Promise<TickOutcome> {
             parsed.ok ? parsed.config : null,
             usedIds,
           );
+    // A port that swallows a fetch error (a tool, the search) cannot hide the stop.
+    if (deps.budget?.tripped) throw new BudgetExceeded();
     lines.push(...step.log);
     if (step.appended !== null) appendedAll.push(step.appended);
     if (!step.proceed) break;
   }
   } catch (error) {
     // A thrown error must leave a receipt in GitHub, not only a log line.
-    await appendFailure({ ...deps, store: rawStore }, running, date, path, by, error);
+    await appendFailure(deps, running, date, path, by, error);
     throw error;
   }
   lines.push(`tick ${date} done appended=${appendedAll.length}`);
   return { date, ok: true, appended: appendedAll, lines };
 }
 
-export function buildTickDeps(env: Env, now: Date): TickDeps {
+export function buildTickDeps(
+  env: Env,
+  now: Date,
+  transport: typeof fetch = (input, init) => fetch(input, init),
+): TickDeps {
   const instance = parseInstanceEnv(env);
   const stateRepo = instance.ok ? instance.config.stateRepo : "";
   const summaryRepo = instance.ok ? instance.config.summaryRepo : "";
   const budget = new SubrequestBudget();
-  const apps = appTokens(env ?? {}, {
-    log: (line) => console.log(line),
-    // A token mint is a subrequest too.
-    fetchFn: meteredFn((input, init) => fetch(input, init), budget),
-  });
+  // One counting fetch for every outbound call: GitHub, tools, search and token mints.
+  const fetchFn = budgetedFetch(transport, budget);
+  const apps = appTokens(env ?? {}, { log: (line) => console.log(line), fetchFn });
   const repoName = (slug: string): string => slug.split("/")[1] ?? "";
   const stateTokens: TokenProvider = apps.scope({ repo: repoName(stateRepo), permission: "contents" });
   const summaryTokens: TokenProvider = apps.scope({ repo: repoName(summaryRepo), permission: "issues" });
   return {
-    store: githubStore(stateRepo, stateTokens),
+    store: githubStore(stateRepo, stateTokens, fetchFn),
     tool1: httpTool1(
       env?.TOOL1_BASE_URL ?? "https://transcripts.agentfleet.team",
       env?.PODCAST_CALLER_TOKEN,
+      fetchFn,
     ),
     tool2: httpJobTool<EpisodeRequest, EpisodeScript>(
       env?.TOOL2_BASE_URL ?? "https://digest.agentfleet.team",
       env?.PODCAST_CALLER_TOKEN,
+      fetchFn,
     ),
     tool3: httpJobTool<VoiceRequest, VoiceResult>(
       env?.TOOL3_BASE_URL ?? "https://voice.agentfleet.team",
       env?.PODCAST_CALLER_TOKEN,
+      fetchFn,
     ),
-    comments: githubComments(summaryRepo, summaryTokens),
+    comments: githubComments(summaryRepo, summaryTokens, fetchFn),
+    search: makeResultsPageFetch(fetchFn),
     env: {
       STATE_REPO: env?.STATE_REPO,
       SUMMARY_REPO: env?.SUMMARY_REPO,

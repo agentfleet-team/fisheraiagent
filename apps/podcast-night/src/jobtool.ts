@@ -104,6 +104,7 @@ async function readJson(res: Response): Promise<unknown> {
 export function httpJobTool<Req, Res>(
   baseUrl: string,
   token: string | undefined,
+  fetchFn: typeof fetch = (input, init) => fetch(input, init),
 ): JobTool<Req, Res> {
   const base = baseUrl.replace(/\/+$/, "");
   const headers: Record<string, string> = {
@@ -115,7 +116,7 @@ export function httpJobTool<Req, Res>(
     async submit(body: Req, idempotencyKey: string): Promise<SubmitResult> {
       let res: Response;
       try {
-        res = await fetch(`${base}/v1/jobs`, {
+        res = await fetchFn(`${base}/v1/jobs`, {
           method: "POST",
           headers: { ...headers, "Idempotency-Key": idempotencyKey },
           body: JSON.stringify(body),
@@ -140,7 +141,7 @@ export function httpJobTool<Req, Res>(
     async poll(jobId: string): Promise<JobPoll<Res>> {
       let res: Response;
       try {
-        res = await fetch(`${base}/v1/jobs/${encodeURIComponent(jobId)}`, {
+        res = await fetchFn(`${base}/v1/jobs/${encodeURIComponent(jobId)}`, {
           method: "GET",
           headers,
         });
