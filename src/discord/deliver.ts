@@ -31,6 +31,7 @@ export interface DiscordApi {
     channelId: string,
     content: string,
     attachment?: DiscordAttachment,
+    nonce?: string,
   ): Promise<string>;
 }
 
@@ -44,6 +45,7 @@ export interface DiscordDeliveryTenant {
 
 export interface TenantDeliveryMessage {
   content: string;
+  nonce?: string;
   attachment?: DiscordAttachment;
 }
 
@@ -51,6 +53,7 @@ export type TenantDeliveryResult =
   | { status: 'sent'; message_id: string }
   | {
       status: 'failed';
+      discord_status?: number;
       code: 'delivery_failed' | 'delivery_refused' | 'invalid_config' | 'attachment_too_large';
     };
 
@@ -123,13 +126,17 @@ export function createDiscordApi(options: {
       return channel;
     },
 
-    async postMessage(channelId, content, attachment) {
+    async postMessage(channelId, content, attachment, nonce) {
       const form = new FormData();
       // allowed_mentions.parse = [] turns every mention in the posted text
       // into plain text: remote transcript lines can never ping anyone.
       form.set(
         'payload_json',
-        JSON.stringify({ content, allowed_mentions: { parse: [] } }),
+        JSON.stringify({
+          content,
+          allowed_mentions: { parse: [] },
+          ...(nonce === undefined ? {} : { nonce, enforce_nonce: true }),
+        }),
       );
       if (attachment !== undefined) {
         form.set(
@@ -202,8 +209,12 @@ export async function deliverToTenant(
   let channel: DiscordChannel | undefined;
   try {
     channel = await api.channel(target);
-  } catch {
-    return { status: 'failed', code: 'delivery_failed' };
+  } catch (err) {
+    return {
+      status: 'failed',
+      code: 'delivery_failed',
+      ...(err instanceof DiscordError && err.status !== undefined ? { discord_status: err.status } : {}),
+    };
   }
   if (!targetAllowed(tenant, target, channel)) {
     return { status: 'failed', code: 'delivery_refused' };
@@ -213,12 +224,16 @@ export async function deliverToTenant(
     if (message.attachment !== undefined && attachmentBytes(message.attachment.data) > MAX_ATTACHMENT_BYTES) {
       return { status: 'failed', code: 'attachment_too_large' };
     }
-    const message_id = await api.postMessage(target, message.content, message.attachment);
+    const message_id = await api.postMessage(target, message.content, message.attachment, message.nonce);
     return { status: 'sent', message_id };
   } catch (err) {
-    if (err instanceof DiscordError && err.status === 413) {
+    if (err instanceof DiscordError && err.status === 413 && (typeof input === 'function' || input.nonce === undefined)) {
       return { status: 'failed', code: 'attachment_too_large' };
     }
-    return { status: 'failed', code: 'delivery_failed' };
+    return {
+      status: 'failed',
+      code: 'delivery_failed',
+      ...(err instanceof DiscordError && err.status !== undefined ? { discord_status: err.status } : {}),
+    };
   }
 }

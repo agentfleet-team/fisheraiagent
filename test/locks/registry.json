@@ -1,4 +1,39 @@
 {
   "schema": "locks.v1",
-  "entries": []
+  "entries": [
+    {
+      "id": "tenant-text-route",
+      "source": "agentfleet-team/fisheraiagent#331 AC41",
+      "tests": [
+        {
+          "file": "test/text-route.test.ts",
+          "name": "text caller-check and same-answer"
+        },
+        {
+          "file": "test/text-route.test.ts",
+          "name": "text allow-list and invalid-config"
+        },
+        {
+          "file": "test/text-route.test.ts",
+          "name": "text content-bound and nonce"
+        },
+        {
+          "file": "test/text-route.test.ts",
+          "name": "text discord-status without retry"
+        },
+        {
+          "file": "test/text-route.test.ts",
+          "name": "text rate-limit is tenant-scoped sliding hour after caller-check"
+        },
+        {
+          "file": "test/text-route.test.ts",
+          "name": "text no-log includes a seeded leak control"
+        },
+        {
+          "file": "test/text-route.test.ts",
+          "name": "text client keeps job payload byte-identical without nonce"
+        }
+      ]
+    }
+  ]
 }

@@ -12,6 +12,7 @@ import {
 } from './client-limit.js';
 import { DEFAULT_COMMIT, DEFAULT_VERSION, DEFAULT_WINDOW_SECONDS } from './config.js';
 import { createTranscriptDeliverer, type DiscordApiFactory } from './deliver.js';
+import { deliverToTenant } from './discord/deliver.js';
 import type { DriveStore } from './drive.js';
 import { TranscriptError, codeOf, messageForCode, type ErrorBody, type FixedErrorCode } from './errors.js';
 import { parseChannelId, type ChannelId } from './ids.js';
@@ -31,6 +32,7 @@ import {
 import { serveWebAsset } from './web-static.js';
 
 const MAX_BODY_BYTES = 16 * 1024;
+const MAX_MESSAGES_PER_HOUR = 120;
 const JOB_PATH = /^\/v1\/jobs\/([^/]+)$/;
 
 // Sign-in configuration: everything a Google (or generic OIDC) sign-in
@@ -178,6 +180,7 @@ export function createService(options: ServiceOptions): Server {
   const jobs = new JobStore(deps);
   const log = loggerFor(options.log);
   const limiter = new TenantRateLimiter();
+  const messageLimiter = new TenantRateLimiter(() => options.now?.().getTime() ?? Date.now());
   const auth =
     options.auth ??
     (options.oidc
@@ -230,6 +233,12 @@ export function createService(options: ServiceOptions): Server {
     const raw = req.headers.authorization;
     const header = (Array.isArray(raw) ? raw[0] : raw) ?? '';
     return header.startsWith('Bearer ') ? header.slice(7).trim() || undefined : undefined;
+  };
+
+  const namedCaller = (req: IncomingMessage, tenants: Tenant[] | undefined, id: string):
+    { tenant: Tenant; authorized: boolean } | undefined => {
+    const tenant = tenants?.find((entry) => entry.id === id);
+    return tenant ? { tenant, authorized: callerAuthorized(tenant, bearerToken(req)) } : undefined;
   };
 
   // An origin in the request body is a claim, not proof. It is trusted only
@@ -300,6 +309,10 @@ export function createService(options: ServiceOptions): Server {
         version: options.version ?? DEFAULT_VERSION,
         commit: options.commit ?? DEFAULT_COMMIT,
       });
+      return;
+    }
+    if (method === 'POST' && path === '/v1/messages') {
+      await postText(req, res);
       return;
     }
     if (method === 'POST' && path === '/v1/jobs') {
@@ -382,6 +395,50 @@ export function createService(options: ServiceOptions): Server {
       return;
     }
     sendError(res, 404, 'not_found');
+  }
+
+  async function postText(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    let body: unknown;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      sendError(res, 400, 'invalid_request');
+      return;
+    }
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      sendError(res, 400, 'invalid_request');
+      return;
+    }
+    let tenants: Tenant[] | undefined;
+    try {
+      tenants = hasTenants ? loadTenants() : undefined;
+    } catch {
+      sendError(res, 500, 'invalid_config');
+      return;
+    }
+    const id = field(body, 'tenant');
+    const caller = typeof id === 'string' ? namedCaller(req, tenants, id.trim()) : undefined;
+    if (!caller?.authorized) {
+      sendError(res, 401, 'unauthorized');
+      return;
+    }
+    const target = field(body, 'deliver_to');
+    const channel = typeof target === 'string' ? parseChannelId(target) : undefined;
+    const content = field(body, 'content');
+    const nonce = field(body, 'idempotency_key');
+    if (!channel || typeof content !== 'string' || content.trim() === '' || content.length > 2000 ||
+        typeof nonce !== 'string' || !/^[A-Za-z0-9_-]{1,25}$/.test(nonce)) {
+      sendError(res, 400, 'invalid_request');
+      return;
+    }
+    if (!messageLimiter.allow(caller.tenant.id, MAX_MESSAGES_PER_HOUR)) {
+      sendError(res, 429, 'rate_limited');
+      return;
+    }
+    const result = await deliverToTenant(caller.tenant, channel, { content, nonce }, { discord: options.discordApi });
+    const status = result.status === 'sent' ? 200 : result.code === 'delivery_refused' ? 403 :
+      result.code === 'invalid_config' ? 500 : 502;
+    send(res, status, result);
   }
 
   async function submitJob(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -506,9 +563,10 @@ export function createService(options: ServiceOptions): Server {
         // A named tenant is exclusive: a failed check never falls back to
         // an origin claim or to the tenant key. An unknown id is dropped
         // like no claim at all.
-        const named = tenants?.find((t) => t.id === claimedTenantId);
+        const namedClaim = namedCaller(req, tenants, claimedTenantId);
+        const named = namedClaim?.tenant;
         if (named) {
-          if (callerAuthorized(named, bearerToken(req))) {
+          if (namedClaim?.authorized) {
             tenant = named;
             callerVerified = true;
             if (claimed?.kind === 'discord') {
@@ -580,6 +638,7 @@ export function createService(options: ServiceOptions): Server {
 function routeTemplate(method: string, path: string): LogRoute {
   if (method === 'GET' && path === '/healthz') return 'GET /healthz';
   if (method === 'GET' && path === '/v1/config') return 'GET /v1/config';
+  if (method === 'POST' && path === '/v1/messages') return 'POST /v1/messages';
   if (method === 'POST' && path === '/v1/jobs') return 'POST /v1/jobs';
   if (method === 'GET' && /^\/v1\/jobs\/[^/]+$/.test(path)) return 'GET /v1/jobs/:id';
   return 'other';
