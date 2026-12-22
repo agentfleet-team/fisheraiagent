@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
+import { createTranscriptDeliverer } from '../src/deliver.js';
+import { parseChannelId } from '../src/ids.js';
+import { parseTenantsJson } from '../src/tenants.js';
 import { createService } from '../src/service.js';
 import { createDiscordApi } from '../src/discord/deliver.js';
 
@@ -159,4 +162,23 @@ test('text client keeps job payload byte-identical without nonce', async (t) => 
   const f = await fixture(t);
   await f.client.postMessage(CHANNEL, CONTENT);
   assert.equal(f.payloads[0], JSON.stringify({ content: CONTENT, allowed_mentions: { parse: [] } }));
+});
+
+test('text job delivery payload byte-identical through the job deliverer', async (t) => {
+  const f = await fixture(t);
+  const tenants = parseTenantsJson(JSON.stringify({ tenants: [tenant] }), 'test');
+  const deliver = createTranscriptDeliverer({
+    loadTenants: () => tenants,
+    discord: () => f.client,
+    log: () => {},
+  });
+  const target = parseChannelId(CHANNEL);
+  assert.ok(target !== undefined);
+  assert.deepEqual(
+    await deliver({ kind: 'discord', guild_id: GUILD, channel_id: CHANNEL }, target, {}),
+    { status: 'sent', message_id: '1567766696058421499' },
+  );
+  assert.deepEqual(f.payloads, [JSON.stringify({
+    content: 'Transcript failed: internal_error', allowed_mentions: { parse: [] },
+  })]);
 });

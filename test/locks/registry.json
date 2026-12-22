@@ -32,6 +32,10 @@
         {
           "file": "test/text-route.test.ts",
           "name": "text client keeps job payload byte-identical without nonce"
+        },
+        {
+          "file": "test/text-route.test.ts",
+          "name": "text job delivery payload byte-identical through the job deliverer"
         }
       ]
     }
