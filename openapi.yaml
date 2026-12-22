@@ -59,6 +59,91 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /v1/messages:
+    post:
+      summary: Post tenant text to an allowed Discord channel
+      operationId: postMessage
+      description: >
+        Requires the bearer credential of the named tenant, including when
+        SERVICE_TOKEN is unset. Unknown tenants, tenants without a caller
+        credential, and missing or wrong tokens receive the same 401 body.
+        Content is sent unchanged with allowed_mentions.parse empty.
+        At most 120 accepted requests per tenant in a sliding hour, held in
+        memory and reset on restart. Discord checks nonce uniqueness for the
+        same author in the past few minutes; no exact window is specified.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tenant, deliver_to, content, idempotency_key]
+              properties:
+                tenant:
+                  type: string
+                deliver_to:
+                  type: string
+                  pattern: '^\d{17,20}$'
+                  description: Channel or thread in the tenant allow-list, checked through Discord.
+                content:
+                  type: string
+                  minLength: 1
+                  maxLength: 2000
+                  description: Nonblank, at most 2000 UTF-16 units. Never trimmed or truncated.
+                idempotency_key:
+                  type: string
+                  pattern: '^[A-Za-z0-9_-]{1,25}$'
+                  description: Sent as Discord nonce with enforce_nonce true.
+      responses:
+        '200':
+          description: Sent, or the original message returned by Discord nonce deduplication.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, message_id]
+                properties:
+                  status:
+                    type: string
+                    enum: [sent]
+                  message_id:
+                    type: string
+        '400':
+          description: Invalid body, target, content or idempotency key. No Discord call.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Unauthorized tenant caller. No Discord call or rate allowance spent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Delivery refused by the tenant channel or guild allow-list.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TextDeliveryFailure'
+        '429':
+          description: Tenant has accepted 120 requests in the last hour.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Invalid tenant delivery configuration or empty bot token variable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TextDeliveryFailure'
+        '502':
+          description: Delivery failed. discord_status is present only when Discord answered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TextDeliveryFailure'
   /v1/jobs:
     post:
       summary: Submit a transcription job
@@ -279,6 +364,20 @@ components:
       scheme: bearer
       description: Required on every /v1 request only when SERVICE_TOKEN is set.
   schemas:
+    TextDeliveryFailure:
+      type: object
+      required: [status, code]
+      properties:
+        status:
+          type: string
+          enum: [failed]
+        code:
+          type: string
+          enum: [delivery_refused, invalid_config, delivery_failed]
+        discord_status:
+          type: integer
+          minimum: 100
+          maximum: 599
     Job:
       type: object
       required: [job_id, status]
