@@ -51,7 +51,7 @@ export type LogEvent =
   | 'command_handler_failed'
   | 'startup_failed';
 
-export type LogRoute = 'GET /healthz' | 'GET /v1/config' | 'POST /v1/messages' | 'POST /v1/jobs' | 'GET /v1/jobs/:id' | 'other';
+export type LogRoute = 'GET /healthz' | 'GET /v1/config' | 'POST /v1/messages' | 'POST /v1/x/read' | 'POST /v1/jobs' | 'GET /v1/jobs/:id' | 'other';
 
 export type LogCode =
   | 'invalid_url'
@@ -78,6 +78,7 @@ export type LogCode =
   | 'video_too_long'
   | 'delivery_failed'
   | 'delivery_refused'
+  | 'x_read_failed'
   | 'internal_error'
   | 'usage';
 

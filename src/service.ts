@@ -30,6 +30,16 @@ import {
   type Tenant,
 } from './tenants.js';
 import { serveWebAsset } from './web-static.js';
+import {
+  createXReadClient,
+  isXReadLink,
+  parseXReadResult,
+  stripXReadMedia,
+  X_READ_FAILURE_HTTP_STATUS,
+  X_READ_FUNCTION_DEFAULT,
+  X_READ_HOURLY_LIMIT,
+  type XReadClient,
+} from './x-read.js';
 
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_MESSAGES_PER_HOUR = 120;
@@ -72,6 +82,9 @@ export interface ServiceOptions extends JobRunnerDeps {
   // the documented deployment runs cloudflared in the same task or host.
   trustedProxies?: string[];
   videoMetadata?: (videoId: string) => Promise<VideoMetadata>;
+  // Injected in tests so the x-read route never reaches AWS. In production
+  // server.ts passes the real Lambda client built from X_READ_FUNCTION.
+  xReadClient?: XReadClient;
   now?: () => Date;
   // Built sign-in handler (tests inject one); when absent but `oidc` is
   // set, the real OIDC client is built from it.
@@ -181,6 +194,8 @@ export function createService(options: ServiceOptions): Server {
   const log = loggerFor(options.log);
   const limiter = new TenantRateLimiter();
   const messageLimiter = new TenantRateLimiter(() => options.now?.().getTime() ?? Date.now());
+  const xReadLimiter = new TenantRateLimiter(() => options.now?.().getTime() ?? Date.now());
+  const xReadClient = options.xReadClient ?? createXReadClient(X_READ_FUNCTION_DEFAULT);
   const auth =
     options.auth ??
     (options.oidc
@@ -239,6 +254,23 @@ export function createService(options: ServiceOptions): Server {
     { tenant: Tenant; authorized: boolean } | undefined => {
     const tenant = tenants?.find((entry) => entry.id === id);
     return tenant ? { tenant, authorized: callerAuthorized(tenant, bearerToken(req)) } : undefined;
+  };
+
+  // The x-read body's documented shape carries only the link. When it omits
+  // a tenant claim, the bearer itself may resolve exactly one configured
+  // tenant; shared credentials across several tenants are ambiguous and do
+  // not resolve. A present tenant string remains a claim checked exactly as
+  // POST /v1/messages checks it.
+  const bearerTenant = (req: IncomingMessage, tenants: Tenant[] | undefined, claimedId: unknown): Tenant | undefined => {
+    if (typeof claimedId === 'string' && claimedId.trim() !== '') {
+      const named = namedCaller(req, tenants, claimedId.trim());
+      return named?.authorized ? named.tenant : undefined;
+    }
+    if (claimedId !== undefined) return undefined;
+    const token = bearerToken(req);
+    if (!token || !tenants) return undefined;
+    const matches = tenants.filter((tenant) => callerAuthorized(tenant, token));
+    return matches.length === 1 ? matches[0] : undefined;
   };
 
   // An origin in the request body is a claim, not proof. It is trusted only
@@ -313,6 +345,10 @@ export function createService(options: ServiceOptions): Server {
     }
     if (method === 'POST' && path === '/v1/messages') {
       await postText(req, res);
+      return;
+    }
+    if (method === 'POST' && path === '/v1/x/read') {
+      await postXRead(req, res);
       return;
     }
     if (method === 'POST' && path === '/v1/jobs') {
@@ -395,6 +431,64 @@ export function createService(options: ServiceOptions): Server {
       return;
     }
     sendError(res, 404, 'not_found');
+  }
+
+  async function postXRead(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const invalidRequest = (): void => {
+      send(res, 400, { error: { code: 'invalid_request', message: 'request body must be JSON with a "link" string' } });
+    };
+    let tenants: Tenant[] | undefined;
+    try {
+      tenants = hasTenants ? loadTenants() : undefined;
+    } catch {
+      sendError(res, 500, 'invalid_config');
+      return;
+    }
+    const token = bearerToken(req);
+    if (!token || !tenants?.some((tenant) => callerAuthorized(tenant, token))) {
+      sendError(res, 401, 'unauthorized');
+      return;
+    }
+    let body: unknown;
+    try {
+      body = await readJsonBody(req, false);
+    } catch {
+      invalidRequest();
+      return;
+    }
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      invalidRequest();
+      return;
+    }
+    const tenant = bearerTenant(req, tenants, field(body, 'tenant'));
+    if (!tenant) {
+      sendError(res, 401, 'unauthorized');
+      return;
+    }
+    const rawLink = field(body, 'link');
+    if (typeof rawLink !== 'string' || !isXReadLink(rawLink)) {
+      invalidRequest();
+      return;
+    }
+    if (!xReadLimiter.allow(tenant.id, X_READ_HOURLY_LIMIT)) {
+      sendError(res, 429, 'rate_limited');
+      return;
+    }
+
+    let payload: unknown;
+    try {
+      payload = await xReadClient.read({ link: rawLink.trim(), caller: tenant.id });
+    } catch {
+      sendError(res, 502, 'x_read_failed');
+      return;
+    }
+    const result = parseXReadResult(stripXReadMedia(payload));
+    if (result === undefined) {
+      sendError(res, 502, 'x_read_failed');
+      return;
+    }
+    if (result.status === 'ok') send(res, 200, result);
+    else send(res, X_READ_FAILURE_HTTP_STATUS[result.status], result);
   }
 
   async function postText(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -639,25 +733,31 @@ function routeTemplate(method: string, path: string): LogRoute {
   if (method === 'GET' && path === '/healthz') return 'GET /healthz';
   if (method === 'GET' && path === '/v1/config') return 'GET /v1/config';
   if (method === 'POST' && path === '/v1/messages') return 'POST /v1/messages';
+  if (method === 'POST' && path === '/v1/x/read') return 'POST /v1/x/read';
   if (method === 'POST' && path === '/v1/jobs') return 'POST /v1/jobs';
   if (method === 'GET' && /^\/v1\/jobs\/[^/]+$/.test(path)) return 'GET /v1/jobs/:id';
   return 'other';
 }
 
-function readJsonBody(req: IncomingMessage): Promise<unknown> {
+function readJsonBody(req: IncomingMessage, destroyOnOverflow = true): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let oversized = false;
     req.on('data', (chunk: Buffer) => {
+      if (oversized) return;
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
+        oversized = true;
+        chunks.length = 0;
         reject(new Error('request body too large'));
-        req.destroy();
+        if (destroyOnOverflow) req.destroy();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (oversized) return;
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       } catch {

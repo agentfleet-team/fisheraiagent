@@ -38,6 +38,72 @@
           "name": "text job delivery payload byte-identical through the job deliverer"
         }
       ]
+    },
+    {
+      "id": "x-read-route",
+      "source": "agentfleet-team/fisheraiagent#333",
+      "tests": [
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read valid bearer resolves tenant and returns the function result unchanged"
+        },
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read tenant claim resolves a shared bearer credential"
+        },
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read bearer refusal happens before the function"
+        },
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read refuses a non-X host before the function"
+        },
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read hourly limit is tenant-scoped before the function"
+        },
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read malformed bodies and impossible links are boundary errors"
+        },
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read typed function failure passes through without a second call"
+        },
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read failed call is a typed error without stack or secret and no second call"
+        },
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read invalid function result is a typed error at the boundary"
+        },
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read result strips image video and media fields from a text read"
+        },
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read no-log includes a seeded leak control"
+        },
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read function name is one configuration value with the collectors default"
+        },
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read rejects bad credentials before body validation and returns a typed oversized-body error"
+        },
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read typed upstream failures suppress unsafe detail"
+        },
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read accepts producer extent modes and rejects unknown or inconsistent extent"
+        }
+      ]
     }
   ]
 }

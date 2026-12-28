@@ -76,6 +76,7 @@ Service environment variables:
 | `CACHE_DIR` | no | `./transcript-cache` | Where transcripts are cached. Under `docker compose` this is the host directory bind-mounted to `/data/cache` in the container. |
 | `TENANTS_FILE` | no | — | Path to a JSON file of per-tenant save destinations (below). When unset, jobs still return transcripts; nothing is written to any destination. |
 | `TENANTS_JSON` | no | — | The same tenants document inline (from a secrets manager, without a mounted file). `TENANTS_FILE` wins when both are set. |
+| `X_READ_FUNCTION` | no | `collectors-x-read` | AWS Lambda function invoked by `POST /v1/x/read`. The service uses the AWS region and credentials already present in its runtime environment; no function name or credential appears in a response or log. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | no | — | Path to a Google service-account key JSON, needed only when a tenant uses a `google-drive` destination. |
 | `GOOGLE_CREDENTIALS_JSON` | no | — | The same key JSON inline (from a secrets manager). `GOOGLE_APPLICATION_CREDENTIALS` wins when both are set. |
 | `GOOGLE_OAUTH_JSON` | no | — | `{"client_id", "client_secret", "refresh_token"}` of a Google user's OAuth grant with the `drive` scope, inline. Files are created as that user, in that user's My Drive. Use it for a consumer gmail.com Drive: a service account has no storage quota and cannot create files there. Ignored when either service-account variable is set. A consent screen left in "Testing" status expires the refresh token after 7 days; set it to "In production". |
@@ -112,6 +113,23 @@ Before any Gemini call the service can read the video's caption tracks: a manual
 - **Off** — neither set (the default): no caption read and no YouTube call at all.
 
 Each tenant gates the read for its own jobs with the `captions` field (see "Per-tenant destinations"): `"manual"` (the default) is the behavior above, `"manual-or-auto"` also accepts the spoken-language speech-recognition track, and `"off"` skips the read for that tenant's jobs — logged `captions_skipped policy=off`.
+
+### X post text read
+
+`POST /v1/x/read` reads the text of one X post through the AWS Lambda function named by `X_READ_FUNCTION` (default `collectors-x-read`). Send the tenant caller credential as `Authorization: Bearer <token>` and one JSON object whose `link` is an x.com or twitter.com status link or a bare numeric post id:
+
+```bash
+curl -X POST http://localhost:8080/v1/x/read \
+  -H 'content-type: application/json' \
+  -H 'Authorization: Bearer <tenant caller token>' \
+  -d '{"link": "https://x.com/acct/status/1003"}'
+```
+
+When exactly one configured tenant accepts the bearer credential, that tenant is used and no tenant field is needed. When several tenants share the same credential, add `"tenant": "<tenant id>"`; the id is still only a claim and the bearer token must pass that tenant's caller check. A missing, wrong, unknown or ambiguous credential gets `401 unauthorized` before any function call. A link of another host gets `400 invalid_request` before any function call. Each tenant may make 20 accepted reads in a sliding hour; over that cap the reply is `429 rate_limited` before any function call.
+
+A successful `200` holds the function's typed result: `status`, `route`, `cached`, `cost_usd`, `day_reads`, `day_limit` and `post`. The post holds `id`, `url`, `author`, `created_at`, `title`, `text`, `body_source`, `extent`, `extent_reason`, `metrics` and `links`. Hold the text, author, time, metrics and links needed by the caller; do not expect image, video, media or attachment data — this route is text-only and removes structural media fields at the service boundary.
+
+A function failure keeps the function's typed body (`status` plus `detail`): `bad_link`, `not_found`, `protected`, `rate_limited`, `token_refused`, `network`, `x_error`, `daily_limit`, `read_in_progress` or `internal_error`. A failed invocation, timeout, malformed payload or out-of-contract result instead returns `502` with the fixed `x_read_failed` error; the service makes no retry after any failed call. Neither error shape carries a stack trace, AWS request text or secret text.
 
 ### Web sign-in (optional, off by default)
 
