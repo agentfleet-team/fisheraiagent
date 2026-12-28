@@ -32,6 +32,7 @@ import {
 import { createGeminiCaller, type GeminiCaller } from './gemini.js';
 import { parseVideoId, type VideoId } from './ids.js';
 import { createLogger, stderrSink, type LogFields, type LogSink } from './log.js';
+import { readXPost } from './mcp-x-read.js';
 import { transcribeYouTube } from './transcribe.js';
 import type { Transcript } from './transcript.js';
 import { parseYouTubeVideoId } from './youtube-url.js';
@@ -48,6 +49,8 @@ export interface McpDeps {
   api?: TranscriptApi;
   fetchImpl?: typeof fetch;
   log?: LogSink;
+  // Time limit of one read_x_post request; tests shorten it.
+  xReadTimeoutMs?: number;
 }
 
 interface RemoteConfig {
@@ -206,6 +209,29 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
         return errorResult(code);
       }
     },
+  );
+
+  const xLog = createLogger(resolved.log);
+  server.registerTool(
+    'read_x_post',
+    {
+      title: 'Read one X post',
+      description:
+        'Return the text of one X (Twitter) post: the JSON object of the fisheraiagent route POST /v1/x/read ({status, route, cached, cost_usd, day_reads, day_limit, post}). Text only; no images or videos. Needs FISHERAIAGENT_URL and FISHERAIAGENT_TOKEN (the tenant caller bearer). One attempt, no retry, 60 second limit. On failure the result is an error whose text is a fixed {"error":{"code","message"}} document; a typed read failure also carries "status".',
+      inputSchema: {
+        link: z.string().describe('An x.com or twitter.com status link, or a numeric post id.'),
+      },
+    },
+    async (args) =>
+      readXPost({
+        link: args.link,
+        baseUrl: target?.baseUrl,
+        bearer: target?.serviceToken,
+        clientName: `fisheraiagent-mcp/${packageVersion()}`,
+        fetchImpl: deps.fetchImpl ?? fetch,
+        log: xLog,
+        timeoutMs: deps.xReadTimeoutMs,
+      }),
   );
   return server;
 }

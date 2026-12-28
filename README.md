@@ -281,7 +281,7 @@ Notes:
 
 ## Use from any agent (MCP)
 
-Any MCP-capable runtime — Claude Code, Codex, Kiro, Devin, OpenAB bots, and others — can get a transcript with one tool call. The repo ships a stdio MCP server exposing a single tool, `get_transcript(url, max_block_seconds?)`, that returns the same transcript JSON the CLI prints, or a fixed error code (`{"error": {"code": "...", "message": "..."}}`). Gemini stays the transcription engine behind it; your own Gemini API key is sent per call and is never logged, stored or returned. `max_block_seconds` applies only when the server runs in-process (no `FISHERAIAGENT_URL`).
+Any MCP-capable runtime — Claude Code, Codex, Kiro, Devin, OpenAB bots, and others — can get a transcript with one tool call. The repo ships a stdio MCP server exposing two tools. The first, `get_transcript(url, max_block_seconds?)`, returns the same transcript JSON the CLI prints, or a fixed error code (`{"error": {"code": "...", "message": "..."}}`). Gemini stays the transcription engine behind it; your own Gemini API key is sent per call and is never logged, stored or returned. `max_block_seconds` applies only when the server runs in-process (no `FISHERAIAGENT_URL`).
 
 Build once, then point your agent runtime at the server (`npx fisheraiagent-mcp` when the package is installed; otherwise `node dist/mcp.js`):
 
@@ -296,7 +296,7 @@ Server environment variables:
 |---|---|---|
 | `GEMINI_API_KEY` | per call | The caller's Gemini key; a call without it returns `missing_key`. |
 | `FISHERAIAGENT_URL` | no | When set, remote mode: the tool submits and polls jobs on that fisheraiagent HTTP service (sending the key as `X-Gemini-Key`) instead of transcribing in-process. |
-| `FISHERAIAGENT_TOKEN` | no | Bearer token for a service started with `SERVICE_TOKEN`. |
+| `FISHERAIAGENT_TOKEN` | no | Bearer token for a service started with `SERVICE_TOKEN`; for `read_x_post` it is required and is the tenant caller bearer. |
 | `GEMINI_MODEL` | no | In-process mode only: Gemini model (default `gemini-3.8-flash`). |
 | `MAX_BLOCK_SECONDS` | no | In-process mode only: default max block length; a call's `max_block_seconds` overrides it. |
 | `MAX_VIDEO_SECONDS` | no | In-process mode only: video length cap in seconds (default `43200`, YouTube's documented 12-hour upload maximum); a longer video fails with `video_too_long`. Remote mode uses the service's cap. |
@@ -336,6 +336,21 @@ To run the tool against a self-hosted service instead of in-process, add `FISHER
 ```bash
 docker compose run --rm -T mcp
 ```
+
+### Tool `read_x_post`
+
+`read_x_post(link)` reads the text of one X post. `link` is an x.com or twitter.com status link or a numeric post id; the tool checks only that it is not empty and has at most 512 characters, and the service (`POST /v1/x/read`, see "X post text read") checks the rest. The tool works only in remote mode and needs two environment values: `FISHERAIAGENT_URL` (the service address) and `FISHERAIAGENT_TOKEN` (here the tenant caller bearer; it goes out only in the `Authorization` header of the one request). It makes one attempt with a 60 second limit, no retry and no cache. Text only: no images or videos.
+
+The result is the service's JSON object unchanged (`status`, `route`, `cached`, `cost_usd`, `day_reads`, `day_limit`, `post`). A failure is an error result `{"error": {"code", "message"}}` with one of these fixed codes:
+
+| Code | When |
+|---|---|
+| `invalid_config` | `FISHERAIAGENT_URL` or `FISHERAIAGENT_TOKEN` is not set; no request is made. |
+| `invalid_request` | The link is empty or longer than 512 characters (no request), or the service rejected the request. |
+| `unauthorized`, `rate_limited` and the other fixed codes of the service | The service answered with that code. |
+| `x_read_failed` plus `status` | The function failed in a typed way. `status` is one of `bad_link`, `not_found`, `protected`, `rate_limited`, `token_refused`, `network`, `x_error`, `daily_limit`, `read_in_progress`, `internal_error`; the service's `detail` text is not passed on. |
+| `api_unreachable` | No reply: network error or the time limit. |
+| `x_read_failed` | Any other reply: not JSON, another shape, an edge refusal page. |
 
 ## Self-host quick start (CLI)
 
