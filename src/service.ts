@@ -17,6 +17,7 @@ import type { DriveStore } from './drive.js';
 import { TranscriptError, codeOf, messageForCode, type ErrorBody, type FixedErrorCode } from './errors.js';
 import { parseChannelId, type ChannelId } from './ids.js';
 import { loggerFor, type LogRoute } from './log.js';
+import { handleMcpRequest, type XReadOutcome } from './mcp-http.js';
 import { parseYouTubeVideoId } from './youtube-url.js';
 import { JobStore, type JobRunnerDeps, type SaveBlock } from './jobs.js';
 import { createTranscriptSaver, createVideoMetadata, type VideoMetadata } from './save.js';
@@ -232,9 +233,9 @@ export function createService(options: ServiceOptions): Server {
     res.end(JSON.stringify(body));
   };
   // Error bodies carry only a code and its fixed SafeText message.
+  const errorBody = (code: FixedErrorCode): ErrorBody => ({ error: { code, message: messageForCode(code) } });
   const sendError = (res: ServerResponse, status: number, code: FixedErrorCode): void => {
-    const body: ErrorBody = { error: { code, message: messageForCode(code) } };
-    send(res, status, body);
+    send(res, status, errorBody(code));
   };
 
   const authorized = (req: IncomingMessage): boolean => {
@@ -314,6 +315,11 @@ export function createService(options: ServiceOptions): Server {
     // paths fall through to the static page's 404 like any unknown name.
     if (auth && path.startsWith('/auth/')) {
       await handleAuth(req, res, path, auth);
+      return;
+    }
+
+    if (path === '/mcp') {
+      await mcpEndpoint(req, res);
       return;
     }
 
@@ -475,25 +481,66 @@ export function createService(options: ServiceOptions): Server {
       invalidRequest();
       return;
     }
-    if (!xReadLimiter.allow(tenant.id, X_READ_HOURLY_LIMIT)) {
-      sendError(res, 429, 'rate_limited');
-      return;
-    }
+    const outcome = await readXPostFor(tenant, rawLink);
+    send(res, outcome.status, outcome.body);
+  }
 
+  // The read steps after authentication and the link check, shared by
+  // POST /v1/x/read and the MCP tool `read_x_post` (src/mcp-http.ts): the
+  // tenant's hourly limit (one counter for both), the read with the tenant
+  // id as the caller, the removal of media fields and the result check.
+  // The answer is the HTTP status and the JSON body the route sends.
+  async function readXPostFor(tenant: Tenant, link: string): Promise<XReadOutcome> {
+    if (!xReadLimiter.allow(tenant.id, X_READ_HOURLY_LIMIT)) {
+      return { status: 429, body: errorBody('rate_limited') };
+    }
     let payload: unknown;
     try {
-      payload = await xReadClient.read({ link: rawLink.trim(), caller: tenant.id });
+      payload = await xReadClient.read({ link: link.trim(), caller: tenant.id });
     } catch {
-      sendError(res, 502, 'x_read_failed');
-      return;
+      return { status: 502, body: errorBody('x_read_failed') };
     }
     const result = parseXReadResult(stripXReadMedia(payload));
-    if (result === undefined) {
-      sendError(res, 502, 'x_read_failed');
+    if (result === undefined) return { status: 502, body: errorBody('x_read_failed') };
+    return {
+      status: result.status === 'ok' ? 200 : X_READ_FAILURE_HTTP_STATUS[result.status],
+      body: result,
+    };
+  }
+
+  // POST /mcp: the remote MCP endpoint with the one tool `read_x_post`.
+  // Authentication is the same as the X read route (a tenant whose caller
+  // token passes for `x_read`), decided before the body is read.
+  async function mcpEndpoint(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const unauthorized = (): void => {
+      res.writeHead(401, { 'content-type': 'application/json', 'www-authenticate': 'Bearer' });
+      res.end(JSON.stringify(errorBody('unauthorized')));
+    };
+    if (req.method !== 'POST') {
+      res.writeHead(405, { 'content-type': 'application/json', allow: 'POST' });
+      res.end(JSON.stringify({ error: { code: 'invalid_request', message: messageForCode('invalid_request') } }));
       return;
     }
-    if (result.status === 'ok') send(res, 200, result);
-    else send(res, X_READ_FAILURE_HTTP_STATUS[result.status], result);
+    let tenants: Tenant[] | undefined;
+    try {
+      tenants = hasTenants ? loadTenants() : undefined;
+    } catch {
+      sendError(res, 500, 'invalid_config');
+      return;
+    }
+    const tenant = bearerTenant(req, tenants, undefined, 'x_read');
+    if (!tenant) {
+      unauthorized();
+      return;
+    }
+    let body: unknown;
+    try {
+      body = await readJsonBody(req, false);
+    } catch {
+      sendError(res, 400, 'invalid_request');
+      return;
+    }
+    await handleMcpRequest(req, res, body, { read: (link) => readXPostFor(tenant, link) });
   }
 
   async function postText(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -740,6 +787,7 @@ function routeTemplate(method: string, path: string): LogRoute {
   if (method === 'POST' && path === '/v1/messages') return 'POST /v1/messages';
   if (method === 'POST' && path === '/v1/x/read') return 'POST /v1/x/read';
   if (method === 'POST' && path === '/v1/jobs') return 'POST /v1/jobs';
+  if (method === 'POST' && path === '/mcp') return 'POST /mcp';
   if (method === 'GET' && /^\/v1\/jobs\/[^/]+$/.test(path)) return 'GET /v1/jobs/:id';
   return 'other';
 }
