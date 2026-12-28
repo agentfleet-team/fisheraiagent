@@ -98,6 +98,14 @@ async function fixture(t: import('node:test').TestContext, tenants: unknown[] = 
   return {
     client,
     logs,
+    rawPost: async (body: string, token: string | null = TOKEN) => {
+      const response = await fetch(`${base}/v1/x/read`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(token === null ? {} : { authorization: `Bearer ${token}` }) },
+        body,
+      });
+      return { status: response.status, body: await response.json() };
+    },
     advance: (ms: number) => { time += ms; },
     post: async (value: unknown = { link: LINK }, token: string | null = TOKEN) => {
       const response = await fetch(`${base}/v1/x/read`, {
@@ -301,4 +309,78 @@ test('x-read function name is one configuration value with the collectors defaul
   assert.equal(loadServiceConfig({}).xReadFunction, X_READ_FUNCTION_DEFAULT);
   assert.equal(loadServiceConfig({ X_READ_FUNCTION: 'custom-x-read' }).xReadFunction, 'custom-x-read');
   assert.throws(() => loadServiceConfig({ X_READ_FUNCTION: 'bad function name' }));
+});
+
+
+test('x-read rejects bad credentials before body validation and returns a typed oversized-body error', async (t) => {
+  const f = await fixture(t);
+  for (const token of [null, 'unknown']) {
+    for (const body of ['{', JSON.stringify({ link: 'x'.repeat(17 * 1024) })]) {
+      const response = await f.rawPost(body, token);
+      assert.equal(response.status, 401);
+      assert.equal(response.body.error.code, 'unauthorized');
+    }
+  }
+  const oversized = await f.rawPost(JSON.stringify({ link: 'x'.repeat(17 * 1024) }));
+  assert.equal(oversized.status, 400);
+  assert.equal(oversized.body.error.code, 'invalid_request');
+  for (const body of ['{', '{}', 'null', '[]']) {
+    const response = await f.rawPost(body);
+    assert.equal(response.status, 400);
+    assert.match(response.body.error.message, /"link"/);
+    assert.doesNotMatch(response.body.error.message, /"url"/);
+  }
+  assert.equal(f.client.calls.length, 0);
+});
+
+test('x-read typed upstream failures suppress unsafe detail', async (t) => {
+  const f = await fixture(t);
+  const marker = 'fixture-upstream-sensitive-marker';
+  const stack = 'at fixture.upstream.stack';
+  const leaked = (value: unknown) => JSON.stringify(value).includes(marker) || JSON.stringify(value).includes(stack);
+  assert.equal(leaked({ detail: marker }), true);
+  assert.equal(leaked({ detail: stack }), true);
+  const cases = [
+    { status: 'internal_error', detail: `${marker}\n    ${stack}` },
+    { status: 'daily_limit', detail: `${marker}\n    ${stack}` },
+    { status: 'daily_limit', detail: '20 of 20 reads used today' },
+    { status: 'read_in_progress', detail: 'read in progress' },
+    { status: 'token_refused', detail: 'token unreadable' },
+    { status: 'internal_error', detail: 'state unavailable' },
+    { status: 'x_error', detail: 'http_503' },
+    { status: 'x_error', detail: 'response_invalid: article' },
+  ];
+  for (const [index, failure] of cases.entries()) {
+    f.client.result = failure;
+    const response = await f.post();
+    assert.notEqual(response.status, 200);
+    assert.equal(response.body.status, failure.status);
+    assert.equal(leaked(response.body), false);
+    if (index < 2) assert.equal(response.body.detail, 'X read failed');
+    else assert.deepEqual(response.body, failure);
+    assert.equal(f.client.calls.length, index + 1);
+  }
+});
+
+test('x-read accepts producer extent modes and rejects unknown or inconsistent extent', async (t) => {
+  const f = await fixture(t);
+  // Producer reader.py lines 213-215 emits only these paired extent values.
+  const modes = [
+    { extent: 'full', extent_reason: null, status: 200 },
+    { extent: 'partial', extent_reason: 'article_body_absent', status: 200 },
+    { extent: 'unknown', extent_reason: null, status: 502 },
+    { extent: 'full', extent_reason: 'article_body_absent', status: 502 },
+    { extent: 'partial', extent_reason: null, status: 502 },
+    { extent: 'partial', extent_reason: 'unknown', status: 502 },
+  ];
+  for (const [index, mode] of modes.entries()) {
+    const result = xReadSuccess();
+    Object.assign(result.post, { extent: mode.extent, extent_reason: mode.extent_reason });
+    f.client.result = result;
+    const response = await f.post();
+    assert.equal(response.status, mode.status);
+    if (mode.status === 200) assert.deepEqual(response.body, result);
+    else assert.equal(response.body.error.code, 'x_read_failed');
+    assert.equal(f.client.calls.length, index + 1);
+  }
 });
