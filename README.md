@@ -131,6 +131,12 @@ A successful `200` holds the function's typed result: `status`, `route`, `cached
 
 A function failure keeps the function's typed body (`status` plus `detail`): `bad_link`, `not_found`, `protected`, `rate_limited`, `token_refused`, `network`, `x_error`, `daily_limit`, `read_in_progress` or `internal_error`. A failed invocation, timeout, malformed payload or out-of-contract result instead returns `502` with the fixed `x_read_failed` error; the service makes no retry after any failed call. Neither error shape carries a stack trace, AWS request text or secret text.
 
+### X post read over remote MCP
+
+The service also answers MCP at `POST /mcp` (Streamable HTTP, stateless: no session id, one JSON answer per POST, no CORS headers). A seat adds one connector with the service address plus `/mcp` and the header `Authorization: Bearer <tenant caller token>`. The token is the same tenant caller token as for `POST /v1/x/read` and must be allowed for the `x_read` route (see `routes` under "Per-tenant destinations"). No token, an unknown token, an ambiguous token or a token without `x_read` gets `401 unauthorized` with `WWW-Authenticate: Bearer` before the body is read. `GET` and `DELETE` get `405`. A body over 16 KiB or not JSON gets `400 invalid_request`.
+
+The endpoint has one tool, `read_x_post(link)`. It runs the same steps as the HTTP route and returns the route's JSON object as text: the same 20 reads per tenant and sliding hour (one counter for the route and the tool), the same text-only result, the same fixed codes. A failure is a tool error whose text is the route's error body. The tool refuses a link that is not an x.com or twitter.com status link or a post id, and a link over 512 characters, with `invalid_request` and no read. The caller is always the tenant of the token; an argument named `tenant` or `caller` is ignored. The HTTP route has no link length limit and is unchanged. The local stdio program `fisheraiagent-mcp` is unchanged: it stays a client of `POST /v1/x/read`.
+
 ### Web sign-in (optional, off by default)
 
 When `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI` and

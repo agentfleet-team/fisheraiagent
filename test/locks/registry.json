@@ -196,6 +196,64 @@
           "name": "the shared rule: credential and route together, route name as the parameter"
         }
       ]
+    },
+    {
+      "id": "x-read-mcp-endpoint",
+      "source": "agentfleet-team/fisheraiagent#342",
+      "tests": [
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "A1: a tenant token lists exactly read_x_post and the call answers as the route does"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "A1 entry: the service handler answers a bare post id and the stateless exchange sets no session id"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "A2: no bearer, an unknown token and a token without the x_read route get 401 and no read"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "A2: a token shared by several tenants is ambiguous and refused; an invalid tenants document is the config error"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "A3: the read client gets the tenant id as the caller whatever the arguments carry"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "A4: a refused form and a link over the tool limit are tool errors with no read; the route has no length limit"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "A4: a link that is not a string is refused without a read"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "A5: one hourly counter serves the route and the tool"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "A5: a failed read and an unusable result are tool errors with the route codes; a typed failure keeps its body"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "A6: GET and DELETE answer 405; an over-size body is refused as on the JSON routes"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "A6: an empty JSON-RPC batch returns an error and never reads X"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "A7: media fields come back removed, as on the route"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "the request log line has the route name and no token or link text"
+        }
+      ]
     }
   ]
 }
