@@ -184,7 +184,7 @@
           "name": "A4: a shared token resolves one tenant only among the tenants that name the route"
         },
         {
-          "file": "test/tenant-routes.test.ts",
+          "file": "test/tenant-routes-parser.test.ts",
           "name": "A5: each wrong shape of routes is refused at load"
         },
         {
