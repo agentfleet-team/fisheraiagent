@@ -139,6 +139,10 @@
         },
         {
           "file": "test/mcp-x-read.test.ts",
+          "name": "redirect response makes one authenticated POST"
+        },
+        {
+          "file": "test/mcp-x-read.test.ts",
           "name": "real entry: the tool through the real route, in memory"
         },
         {

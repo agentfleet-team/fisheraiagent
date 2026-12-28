@@ -6,6 +6,7 @@
 // through a spawned stdio server process.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -318,6 +319,40 @@ test('A5: the bearer and a service detail marker are in no tool result and no lo
   const { lines } = await call(LINK, () => jsonReply(200, okReply()));
   lines.push(`leak ${BEARER}`);
   assert.throws(() => assertNoLeak('log', lines.join('\n'), needles));
+});
+
+test('redirect response makes one authenticated POST', async () => {
+  const seen: { method: string | undefined; path: string | undefined; bearer: boolean }[] = [];
+  const listener = createServer((req, res) => {
+    seen.push({
+      method: req.method,
+      path: req.url,
+      bearer: req.headers.authorization === `Bearer ${BEARER}`,
+    });
+    req.resume();
+    if (req.url === '/v1/x/read') {
+      res.writeHead(307, { location: '/followed', 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: 'invalid_request', message: MARKER } }));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(okReply()));
+  });
+  await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
+  const mcp = await connect({
+    env: { FISHERAIAGENT_URL: base, FISHERAIAGENT_TOKEN: BEARER },
+    xReadTimeoutMs: 2000,
+  });
+  try {
+    const result = await mcp.client.callTool({ name: 'read_x_post', arguments: { link: LINK } });
+    assert.deepEqual(seen, [{ method: 'POST', path: '/v1/x/read', bearer: true }]);
+    assert.equal(seen.filter((request) => request.path === '/followed').length, 0);
+    assert.equal(errorOf(result).code, 'x_read_failed');
+  } finally {
+    await mcp.close();
+    await new Promise<void>((resolve) => listener.close(() => resolve()));
+  }
 });
 
 // Real entry: the real route behind a loopback port, the real tool on the

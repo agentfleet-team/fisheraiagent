@@ -91,6 +91,7 @@ const REPLY_ROWS: readonly Row[] = [
 ];
 
 function mapReply(parsed: unknown, httpStatus: number): Outcome {
+  if (httpStatus >= 300 && httpStatus < 400) return failure('x_read_failed');
   if (isObject(parsed)) {
     for (const row of REPLY_ROWS) {
       const outcome = row(parsed, httpStatus);
@@ -124,6 +125,7 @@ export async function readXPost(options: ReadXPostOptions): Promise<CallToolResu
         'x-client-name': options.clientName,
       },
       body: JSON.stringify({ link }),
+      redirect: 'manual',
       signal: AbortSignal.timeout(options.timeoutMs ?? X_READ_TIMEOUT_MS),
     });
     text = await response.text();
