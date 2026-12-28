@@ -150,6 +150,52 @@
           "name": "real entry: the spawned stdio server lists two tools and reads through the real route"
         }
       ]
+    },
+    {
+      "id": "tenant-routes",
+      "source": "agentfleet-team/fisheraiagent#340",
+      "tests": [
+        {
+          "file": "test/tenant-routes.test.ts",
+          "name": "A1: a tenant that names only x_read gets a normal result on the X read route"
+        },
+        {
+          "file": "test/tenant-routes.test.ts",
+          "name": "A2: the same token on the text and job routes gets what an unknown token gets"
+        },
+        {
+          "file": "test/tenant-routes.test.ts",
+          "name": "A2 control: the comparison can fail, a tenant without routes is not answered like an unknown token"
+        },
+        {
+          "file": "test/tenant-routes.test.ts",
+          "name": "A3: a tenant without routes passes all three routes"
+        },
+        {
+          "file": "test/tenant-routes.test.ts",
+          "name": "A3: a tenant that names all three routes passes all three routes"
+        },
+        {
+          "file": "test/tenant-routes.test.ts",
+          "name": "A4: two tenants with different tokens resolve to their own tenant and their own limit"
+        },
+        {
+          "file": "test/tenant-routes.test.ts",
+          "name": "A4: a shared token resolves one tenant only among the tenants that name the route"
+        },
+        {
+          "file": "test/tenant-routes.test.ts",
+          "name": "A5: each wrong shape of routes is refused at load"
+        },
+        {
+          "file": "test/tenant-routes.test.ts",
+          "name": "A5: an invalid routes value makes the bearer routes answer invalid_config as an invalid document does"
+        },
+        {
+          "file": "test/tenant-routes.test.ts",
+          "name": "the shared rule: credential and route together, route name as the parameter"
+        }
+      ]
     }
   ]
 }

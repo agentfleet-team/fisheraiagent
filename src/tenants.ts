@@ -100,12 +100,26 @@ export interface TenantDigest {
   closing_line?: string;
 }
 
+// The three routes that take a tenant bearer. A tenant's optional `routes`
+// names the ones its caller token opens.
+export type TenantRoute = 'messages' | 'x_read' | 'jobs';
+export const TENANT_ROUTES: readonly TenantRoute[] = ['messages', 'x_read', 'jobs'];
+
+function isTenantRoute(value: unknown): value is TenantRoute {
+  return TENANT_ROUTES.some((name) => name === value);
+}
+
 export interface Tenant {
   id: TenantId;
   discord_guild_id?: string;
   discord_channel_ids?: string[];
   web_emails?: string[];
   caller?: TenantCaller;
+  // The bearer routes this tenant's caller token opens: "messages" (the text
+  // delivery route), "x_read" (the X read route) and "jobs" (the job route).
+  // Absent means all three. On a route it does not name, the token counts as
+  // a token of no tenant.
+  routes?: TenantRoute[];
   // The name of an environment variable holding this tenant's own Gemini
   // key. A request without X-Gemini-Key spends it only when its bearer
   // token passes this tenant's caller check — like the webdav password,
@@ -301,6 +315,23 @@ function parseCaller(value: unknown, path: string): TenantCaller | undefined {
   return caller;
 }
 
+function parseRoutes(value: unknown, path: string): TenantRoute[] | undefined {
+  if (value === undefined) return undefined;
+  const bad = (): never => {
+    throw new TranscriptError(
+      'invalid_config',
+      `${path}: routes must be a non-empty list of "messages", "x_read" or "jobs", each at most once`,
+    );
+  };
+  if (!Array.isArray(value) || value.length === 0) return bad();
+  const routes: TenantRoute[] = [];
+  for (const name of value) {
+    if (!isTenantRoute(name) || routes.includes(name)) return bad();
+    routes.push(name);
+  }
+  return routes;
+}
+
 function parseDiscordDelivery(value: unknown, path: string): TenantDiscordDelivery | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'object' || value === null) {
@@ -452,6 +483,8 @@ function parseTenantsDocument(parsed: unknown, path: string, parseTenant?: Tenan
     const emails = stringList(field(entry, 'web_emails'), 'web_emails', path);
     if (emails !== undefined) tenant.web_emails = emails.map((e) => e.toLowerCase());
     tenant.caller = parseCaller(field(entry, 'caller'), path);
+    const routes = parseRoutes(field(entry, 'routes'), path);
+    if (routes !== undefined) tenant.routes = routes;
     const keyEnv = field(entry, 'gemini_key_env');
     if (keyEnv !== undefined) {
       if (!isNonEmptyString(keyEnv)) {
@@ -495,6 +528,20 @@ export function callerAuthorized(tenant: Tenant, presentedToken: string | undefi
     );
   }
   return false;
+}
+
+// The one rule every bearer route shares: the presented token is the
+// tenant's credential AND the tenant's `routes` (when it has any) names this
+// route. A tenant that does not name the route is, for that route, a tenant
+// the token does not belong to. The credential is compared first so the work
+// done does not depend on the route list.
+export function callerAuthorizedFor(
+  tenant: Tenant,
+  route: TenantRoute,
+  presentedToken: string | undefined,
+): boolean {
+  const credential = callerAuthorized(tenant, presentedToken);
+  return credential && (tenant.routes === undefined || tenant.routes.includes(route));
 }
 
 export function tenantExtension(tenant: Tenant): FileExtension {
