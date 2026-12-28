@@ -21,13 +21,14 @@ import { parseYouTubeVideoId } from './youtube-url.js';
 import { JobStore, type JobRunnerDeps, type SaveBlock } from './jobs.js';
 import { createTranscriptSaver, createVideoMetadata, type VideoMetadata } from './save.js';
 import {
-  callerAuthorized,
+  callerAuthorizedFor,
   loadTenantsFile,
   parseTenantsJson,
   resolveTenant,
   TenantRateLimiter,
   type JobOrigin,
   type Tenant,
+  type TenantRoute,
 } from './tenants.js';
 import { serveWebAsset } from './web-static.js';
 import {
@@ -250,10 +251,13 @@ export function createService(options: ServiceOptions): Server {
     return header.startsWith('Bearer ') ? header.slice(7).trim() || undefined : undefined;
   };
 
-  const namedCaller = (req: IncomingMessage, tenants: Tenant[] | undefined, id: string):
+  // Every bearer route matches a bearer to a tenant through
+  // callerAuthorizedFor with its own route name, so a tenant's `routes`
+  // decides in one place whether its token counts on that route.
+  const namedCaller = (req: IncomingMessage, tenants: Tenant[] | undefined, id: string, route: TenantRoute):
     { tenant: Tenant; authorized: boolean } | undefined => {
     const tenant = tenants?.find((entry) => entry.id === id);
-    return tenant ? { tenant, authorized: callerAuthorized(tenant, bearerToken(req)) } : undefined;
+    return tenant ? { tenant, authorized: callerAuthorizedFor(tenant, route, bearerToken(req)) } : undefined;
   };
 
   // The x-read body's documented shape carries only the link. When it omits
@@ -261,15 +265,15 @@ export function createService(options: ServiceOptions): Server {
   // tenant; shared credentials across several tenants are ambiguous and do
   // not resolve. A present tenant string remains a claim checked exactly as
   // POST /v1/messages checks it.
-  const bearerTenant = (req: IncomingMessage, tenants: Tenant[] | undefined, claimedId: unknown): Tenant | undefined => {
+  const bearerTenant = (req: IncomingMessage, tenants: Tenant[] | undefined, claimedId: unknown, route: TenantRoute): Tenant | undefined => {
     if (typeof claimedId === 'string' && claimedId.trim() !== '') {
-      const named = namedCaller(req, tenants, claimedId.trim());
+      const named = namedCaller(req, tenants, claimedId.trim(), route);
       return named?.authorized ? named.tenant : undefined;
     }
     if (claimedId !== undefined) return undefined;
     const token = bearerToken(req);
     if (!token || !tenants) return undefined;
-    const matches = tenants.filter((tenant) => callerAuthorized(tenant, token));
+    const matches = tenants.filter((tenant) => callerAuthorizedFor(tenant, route, token));
     return matches.length === 1 ? matches[0] : undefined;
   };
 
@@ -284,11 +288,12 @@ export function createService(options: ServiceOptions): Server {
     req: IncomingMessage,
     claimed: JobOrigin,
     tenants: Tenant[] | undefined,
+    route: TenantRoute,
   ): { verdict: 'verified' | 'denied' | 'none'; tenant?: Tenant } => {
     if (!tenants) return { verdict: 'none' };
     const tenant = resolveTenant(tenants, claimed);
     if (!tenant) return { verdict: 'none' };
-    return callerAuthorized(tenant, bearerToken(req))
+    return callerAuthorizedFor(tenant, route, bearerToken(req))
       ? { verdict: 'verified', tenant }
       : { verdict: 'denied', tenant };
   };
@@ -445,7 +450,7 @@ export function createService(options: ServiceOptions): Server {
       return;
     }
     const token = bearerToken(req);
-    if (!token || !tenants?.some((tenant) => callerAuthorized(tenant, token))) {
+    if (!token || !tenants?.some((tenant) => callerAuthorizedFor(tenant, 'x_read', token))) {
       sendError(res, 401, 'unauthorized');
       return;
     }
@@ -460,7 +465,7 @@ export function createService(options: ServiceOptions): Server {
       invalidRequest();
       return;
     }
-    const tenant = bearerTenant(req, tenants, field(body, 'tenant'));
+    const tenant = bearerTenant(req, tenants, field(body, 'tenant'), 'x_read');
     if (!tenant) {
       sendError(res, 401, 'unauthorized');
       return;
@@ -511,7 +516,7 @@ export function createService(options: ServiceOptions): Server {
       return;
     }
     const id = field(body, 'tenant');
-    const caller = typeof id === 'string' ? namedCaller(req, tenants, id.trim()) : undefined;
+    const caller = typeof id === 'string' ? namedCaller(req, tenants, id.trim(), 'messages') : undefined;
     if (!caller?.authorized) {
       sendError(res, 401, 'unauthorized');
       return;
@@ -657,14 +662,14 @@ export function createService(options: ServiceOptions): Server {
         // A named tenant is exclusive: a failed check never falls back to
         // an origin claim or to the tenant key. An unknown id is dropped
         // like no claim at all.
-        const namedClaim = namedCaller(req, tenants, claimedTenantId);
+        const namedClaim = namedCaller(req, tenants, claimedTenantId, 'jobs');
         const named = namedClaim?.tenant;
         if (named) {
           if (namedClaim?.authorized) {
             tenant = named;
             callerVerified = true;
             if (claimed?.kind === 'discord') {
-              const { verdict, tenant: resolved } = verifyClaim(req, claimed, tenants);
+              const { verdict, tenant: resolved } = verifyClaim(req, claimed, tenants, 'jobs');
               if (verdict === 'verified' && resolved?.id === named.id) origin = claimed;
             }
           } else {
@@ -672,7 +677,7 @@ export function createService(options: ServiceOptions): Server {
           }
         }
       } else if (claimed?.kind === 'discord') {
-        const { verdict, tenant: resolved } = verifyClaim(req, claimed, tenants);
+        const { verdict, tenant: resolved } = verifyClaim(req, claimed, tenants, 'jobs');
         if (verdict === 'verified') {
           origin = claimed;
           tenant = resolved;
