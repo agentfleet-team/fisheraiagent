@@ -73,6 +73,14 @@ export async function handleMcpRequest(
   body: unknown,
   deps: McpHttpDeps,
 ): Promise<void> {
+  // JSON-RPC 2.0 treats an empty batch as an invalid request. The SDK
+  // transport otherwise answers 202 with no body, as if there were no
+  // messages. Refuse before the body reaches the transport.
+  if (Array.isArray(body) && body.length === 0) {
+    res.writeHead(400, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(INVALID_REQUEST_BODY));
+    return;
+  }
   const server = createXReadMcpServer(deps);
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined,

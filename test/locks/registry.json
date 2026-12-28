@@ -243,6 +243,10 @@
         },
         {
           "file": "test/mcp-http.test.ts",
+          "name": "A6: an empty JSON-RPC batch returns an error and never reads X"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
           "name": "A7: media fields come back removed, as on the route"
         },
         {

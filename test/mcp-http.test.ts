@@ -360,6 +360,38 @@ test('A6: GET and DELETE answer 405; an over-size body is refused as on the JSON
   assert.equal(f.client.calls.length, 0);
 });
 
+test('A6: an empty JSON-RPC batch returns an error and never reads X', async (t) => {
+  const f = await fixture(t);
+  const headers = {
+    ...MCP_HEADERS,
+    authorization: `Bearer ${TOKEN}`,
+    'mcp-protocol-version': '2025-03-26',
+  };
+  const empty = await f.rawMcp('POST', headers, '[]');
+  assert.equal(empty.status, 400);
+  const emptyBody = await empty.json();
+  assert.equal(emptyBody.error.code, 'invalid_request');
+  assert.equal(f.client.calls.length, 0);
+
+  const initialized = await f.rawMcp(
+    'POST',
+    headers,
+    JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+  );
+  assert.equal(initialized.status, 202);
+  assert.equal(await initialized.text(), '');
+  assert.equal(f.client.calls.length, 0);
+
+  const batch = await f.rawMcp(
+    'POST',
+    headers,
+    JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'ping' }]),
+  );
+  assert.notEqual(batch.status, 400);
+  await batch.arrayBuffer();
+  assert.equal(f.client.calls.length, 0);
+});
+
 const MEDIA_KEY = /(^|[_-])(media|image|video|attachment)s?($|[_-])/i;
 function mediaKeys(value: unknown, path = '$'): string[] {
   if (Array.isArray(value)) return value.flatMap((entry, index) => mediaKeys(entry, `${path}[${index}]`));
