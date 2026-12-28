@@ -75,7 +75,11 @@ export interface XReadMetrics {
   impression_count: number | null;
 }
 
-export interface XReadPost {
+export type XReadExtent =
+  | { extent: 'full'; extent_reason: null }
+  | { extent: 'partial'; extent_reason: 'article_body_absent' };
+
+export type XReadPost = XReadExtent & {
   id: string;
   url: string;
   author: { id: string; handle: string | null; name: string | null };
@@ -83,11 +87,9 @@ export interface XReadPost {
   title: string | null;
   text: string;
   body_source: string;
-  extent: string;
-  extent_reason: string | null;
   metrics: XReadMetrics;
   links: string[];
-}
+};
 
 export interface XReadSuccess {
   status: 'ok';
@@ -174,7 +176,8 @@ function validPost(value: unknown): value is XReadPost {
   if (typeof value.created_at !== 'string' || !validInstant(value.created_at)) return false;
   if (!nullableString(value.title) || typeof value.text !== 'string' || value.text.trim() === '') return false;
   if (typeof value.body_source !== 'string' || !['article', 'note', 'text'].includes(value.body_source)) return false;
-  if (typeof value.extent !== 'string' || value.extent.trim() === '' || !nullableString(value.extent_reason)) return false;
+  if (!(value.extent === 'full' && value.extent_reason === null) &&
+      !(value.extent === 'partial' && value.extent_reason === 'article_body_absent')) return false;
   if (!isObject(value.metrics) || !exactKeys(value.metrics, METRIC_KEYS)) return false;
   if (!Object.values(value.metrics).every(nonNegativeIntegerOrNull)) return false;
   return Array.isArray(value.links) && value.links.every((link) => typeof link === 'string');
@@ -182,6 +185,23 @@ function validPost(value: unknown): value is XReadPost {
 
 function isXReadFailureStatus(value: unknown): value is XReadFailureStatus {
   return typeof value === 'string' && failureNames.has(value);
+}
+
+// Producer read_service.py failure() and reader.py _transport_code/_invalid
+// emit only these fixed texts and bounded field/status tokens.
+function safeFailureDetail(status: XReadFailureStatus, detail: string): string {
+  if (detail === status) return detail;
+  if (status === 'daily_limit' && /^[0-9]+ of [0-9]+ reads used today$/.test(detail)) return detail;
+  if (status === 'read_in_progress' && detail === 'read in progress') return detail;
+  if (status === 'internal_error' && detail === 'state unavailable') return detail;
+  if (status === 'token_refused' && detail === 'token unreadable') return detail;
+  if (status === 'x_error') {
+    if (/^http_[1-5][0-9]{2}$/.test(detail) || ['api_error', 'response_invalid'].includes(detail)) return detail;
+    if (/^response_invalid: (?:errors|includes|includes\.users|entities|entities\.urls|public_metrics|post|id|author_id|article|note_tweet|body|data)$/.test(detail)) return detail;
+    if (/^response_invalid: created_at:(?:not_text|bad_format|no_offset|out_of_domain)$/.test(detail)) return detail;
+    if (/^response_invalid: public_metrics\.(?:repost_count|like_count|reply_count|quote_count|bookmark_count|impression_count):(?:not_integer|out_of_domain)$/.test(detail)) return detail;
+  }
+  return 'X read failed';
 }
 
 export function parseXReadResult(value: unknown): XReadResult | undefined {
@@ -204,7 +224,7 @@ export function parseXReadResult(value: unknown): XReadResult | undefined {
   if (isXReadFailureStatus(value.status)) {
     if (!exactKeys(value, ['status', 'detail'])) return undefined;
     if (typeof value.detail !== 'string' || value.detail.trim() === '') return undefined;
-    return { status: value.status, detail: value.detail };
+    return { status: value.status, detail: safeFailureDetail(value.status, value.detail) };
   }
   return undefined;
 }

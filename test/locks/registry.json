@@ -90,6 +90,18 @@
         {
           "file": "test/x-read.test.ts",
           "name": "x-read function name is one configuration value with the collectors default"
+        },
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read rejects bad credentials before body validation and returns a typed oversized-body error"
+        },
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read typed upstream failures suppress unsafe detail"
+        },
+        {
+          "file": "test/x-read.test.ts",
+          "name": "x-read accepts producer extent modes and rejects unknown or inconsistent extent"
         }
       ]
     }

@@ -356,8 +356,8 @@ test('x-read typed upstream failures suppress unsafe detail', async (t) => {
     assert.notEqual(response.status, 200);
     assert.equal(response.body.status, failure.status);
     assert.equal(leaked(response.body), false);
-    if (index < 2) assert.equal(response.body.detail, 'X read failed');
-    else assert.deepEqual(response.body, failure);
+    const expected = index < 2 ? { ...failure, detail: 'X read failed' } : failure;
+    assert.deepEqual(response.body, expected);
     assert.equal(f.client.calls.length, index + 1);
   }
 });
@@ -379,8 +379,8 @@ test('x-read accepts producer extent modes and rejects unknown or inconsistent e
     f.client.result = result;
     const response = await f.post();
     assert.equal(response.status, mode.status);
-    if (mode.status === 200) assert.deepEqual(response.body, result);
-    else assert.equal(response.body.error.code, 'x_read_failed');
+    const expected = mode.status === 200 ? result : { error: { code: 'x_read_failed', message: 'the X read could not be completed' } };
+    assert.deepEqual(response.body, expected);
     assert.equal(f.client.calls.length, index + 1);
   }
 });

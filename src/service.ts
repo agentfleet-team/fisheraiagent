@@ -434,22 +434,30 @@ export function createService(options: ServiceOptions): Server {
   }
 
   async function postXRead(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    let body: unknown;
-    try {
-      body = await readJsonBody(req);
-    } catch {
-      sendError(res, 400, 'invalid_request');
-      return;
-    }
-    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-      sendError(res, 400, 'invalid_request');
-      return;
-    }
+    const invalidRequest = (): void => {
+      send(res, 400, { error: { code: 'invalid_request', message: 'request body must be JSON with a "link" string' } });
+    };
     let tenants: Tenant[] | undefined;
     try {
       tenants = hasTenants ? loadTenants() : undefined;
     } catch {
       sendError(res, 500, 'invalid_config');
+      return;
+    }
+    const token = bearerToken(req);
+    if (!token || !tenants?.some((tenant) => callerAuthorized(tenant, token))) {
+      sendError(res, 401, 'unauthorized');
+      return;
+    }
+    let body: unknown;
+    try {
+      body = await readJsonBody(req, false);
+    } catch {
+      invalidRequest();
+      return;
+    }
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      invalidRequest();
       return;
     }
     const tenant = bearerTenant(req, tenants, field(body, 'tenant'));
@@ -459,7 +467,7 @@ export function createService(options: ServiceOptions): Server {
     }
     const rawLink = field(body, 'link');
     if (typeof rawLink !== 'string' || !isXReadLink(rawLink)) {
-      sendError(res, 400, 'invalid_request');
+      invalidRequest();
       return;
     }
     if (!xReadLimiter.allow(tenant.id, X_READ_HOURLY_LIMIT)) {
@@ -731,20 +739,25 @@ function routeTemplate(method: string, path: string): LogRoute {
   return 'other';
 }
 
-function readJsonBody(req: IncomingMessage): Promise<unknown> {
+function readJsonBody(req: IncomingMessage, destroyOnOverflow = true): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let oversized = false;
     req.on('data', (chunk: Buffer) => {
+      if (oversized) return;
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
+        oversized = true;
+        chunks.length = 0;
         reject(new Error('request body too large'));
-        req.destroy();
+        if (destroyOnOverflow) req.destroy();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (oversized) return;
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       } catch {
