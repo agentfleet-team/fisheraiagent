@@ -122,7 +122,7 @@ test('M1: a stdio client lists exactly one tool with a JSON schema; the call ret
   });
   try {
     const { tools } = await mcp.client.listTools();
-    assert.equal(tools.length, 1);
+    assert.equal(tools.length, 2);
     const tool = tools[0];
     assert.equal(tool.name, 'get_transcript');
     const schema = tool.inputSchema as {

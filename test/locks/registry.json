@@ -104,6 +104,48 @@
           "name": "x-read accepts producer extent modes and rejects unknown or inconsistent extent"
         }
       ]
+    },
+    {
+      "id": "mcp-read-x-post",
+      "source": "agentfleet-team/fisheraiagent#337",
+      "tests": [
+        {
+          "file": "test/mcp-x-read.test.ts",
+          "name": "A1: a client lists get_transcript and read_x_post, each with a JSON schema"
+        },
+        {
+          "file": "test/mcp-x-read.test.ts",
+          "name": "A2: one POST to the route with the link, the bearer and the client name; the object comes back unchanged"
+        },
+        {
+          "file": "test/mcp-x-read.test.ts",
+          "name": "A2: the stub refuses a wrong method, path or body shape (it can fail)"
+        },
+        {
+          "file": "test/mcp-x-read.test.ts",
+          "name": "A3: no address, no bearer, an empty link and a link above 512 characters make no request"
+        },
+        {
+          "file": "test/mcp-x-read.test.ts",
+          "name": "A4: every row of the reply mapping gives its tool result, one request each"
+        },
+        {
+          "file": "test/mcp-x-read.test.ts",
+          "name": "A4: the time limit aborts a stalled request after one attempt"
+        },
+        {
+          "file": "test/mcp-x-read.test.ts",
+          "name": "A5: the bearer and a service detail marker are in no tool result and no log line"
+        },
+        {
+          "file": "test/mcp-x-read.test.ts",
+          "name": "real entry: the tool through the real route, in memory"
+        },
+        {
+          "file": "test/mcp-x-read.test.ts",
+          "name": "real entry: the spawned stdio server lists two tools and reads through the real route"
+        }
+      ]
     }
   ]
 }
