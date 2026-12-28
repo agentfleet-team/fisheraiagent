@@ -6,6 +6,7 @@ import { codeOf } from './errors.js';
 import { consoleSink, log } from './log.js';
 import { createGeminiCaller } from './gemini.js';
 import { createService } from './service.js';
+import { createXReadClient } from './x-read.js';
 
 try {
   const config = loadServiceConfig();
@@ -26,6 +27,7 @@ try {
     serviceToken: config.serviceToken,
     tenantsFile: config.tenantsFile,
     tenantsJson: config.tenantsJson,
+    xReadClient: createXReadClient(config.xReadFunction),
     maxConcurrentJobsPerClient: config.maxConcurrentJobsPerClient,
     maxJobsPerHourPerClient: config.maxJobsPerHourPerClient,
     trustedProxies: config.trustedProxyIps,

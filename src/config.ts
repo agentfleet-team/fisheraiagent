@@ -5,6 +5,7 @@ import {
   parseTrustedProxyIps,
 } from './client-limit.js';
 import { TranscriptError } from './errors.js';
+import { validXReadFunctionName, X_READ_FUNCTION_DEFAULT } from './x-read.js';
 
 export interface Config {
   apiKey: string;
@@ -27,6 +28,7 @@ export interface ServiceConfig {
   serviceToken?: string;
   tenantsFile?: string;
   tenantsJson?: string;
+  xReadFunction: string;
   // Per-client job-creation limits for the anonymous surface (no
   // SERVICE_TOKEN): in-flight jobs per client and accepted submissions
   // per client per sliding hour.
@@ -189,6 +191,10 @@ export function loadServiceConfig(env: NodeJS.ProcessEnv = process.env): Service
 
   const tenantsFile = (env.TENANTS_FILE ?? '').trim() || undefined;
   const tenantsJson = (env.TENANTS_JSON ?? '').trim() || undefined;
+  const xReadFunction = (env.X_READ_FUNCTION ?? '').trim() || X_READ_FUNCTION_DEFAULT;
+  if (!validXReadFunctionName(xReadFunction)) {
+    throw new TranscriptError('invalid_config', 'X_READ_FUNCTION must be a Lambda function name');
+  }
   const googleCredentials = (env.GOOGLE_APPLICATION_CREDENTIALS ?? '').trim() || undefined;
   const googleCredentialsJson = (env.GOOGLE_CREDENTIALS_JSON ?? '').trim() || undefined;
   const googleOauthJson = (env.GOOGLE_OAUTH_JSON ?? '').trim() || undefined;
@@ -233,6 +239,7 @@ export function loadServiceConfig(env: NodeJS.ProcessEnv = process.env): Service
     serviceToken,
     tenantsFile,
     tenantsJson,
+    xReadFunction,
     maxConcurrentJobsPerClient,
     maxJobsPerHourPerClient,
     trustedProxyIps,

@@ -144,6 +144,102 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TextDeliveryFailure'
+  /v1/x/read:
+    post:
+      summary: Read the text of one X post
+      operationId: readXPost
+      description: >
+        Requires the bearer credential of a configured tenant, including when
+        SERVICE_TOKEN is unset. The caller normally sends only `link`: when
+        exactly one configured tenant accepts that bearer credential, that
+        tenant is used. A caller may instead name `tenant`; the id is a claim
+        and the bearer token must pass that tenant's caller check, exactly as
+        POST /v1/messages. Unknown, ambiguous, missing or wrong tenant
+        credentials receive the same 401 body. The service validates an x.com
+        or twitter.com status link, or a bare numeric post id, before any
+        function call. At most 20 accepted requests per tenant in a sliding
+        hour, held in memory and reset on restart. The configured AWS Lambda
+        function is invoked once with `link` and the tenant id as `caller`;
+        failures are returned without a retry. The result is text only:
+        structural image, video, media and attachment fields are removed at
+        this service boundary.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [link]
+              additionalProperties: true
+              properties:
+                link:
+                  type: string
+                  description: x.com/twitter.com status link or bare numeric post id.
+                  example: https://x.com/acct/status/1003
+                tenant:
+                  type: string
+                  description: Optional tenant id claim; required when one bearer credential is shared by multiple tenants.
+      responses:
+        '200':
+          description: The function's typed text-read result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/XReadSuccess'
+        '400':
+          description: Invalid JSON, link or tenant field, or the function's typed bad_link failure.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Error'
+                  - $ref: '#/components/schemas/XReadFailure'
+        '401':
+          description: Missing, wrong, unknown or ambiguous tenant bearer credential. No function call or rate allowance spent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: The function reports the post is protected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/XReadFailure'
+        '404':
+          description: The function reports the post was not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/XReadFailure'
+        '409':
+          description: The function reports a read of this post is already in progress.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/XReadFailure'
+        '429':
+          description: Tenant is over the service's sliding-hour limit, or the function reports rate_limited or daily_limit.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Error'
+                  - $ref: '#/components/schemas/XReadFailure'
+        '500':
+          description: The tenants document or x-read configuration is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: The function call failed or returned no usable typed result, or the function returned token_refused, network, x_error or internal_error. No retry is made.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/Error'
+                  - $ref: '#/components/schemas/XReadFailure'
   /v1/jobs:
     post:
       summary: Submit a transcription job
@@ -378,6 +474,113 @@ components:
           type: integer
           minimum: 100
           maximum: 599
+    XReadSuccess:
+      type: object
+      required: [status, route, cached, cost_usd, day_reads, day_limit, post]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        route:
+          type: string
+        cached:
+          type: boolean
+        cost_usd:
+          type: number
+          minimum: 0
+        day_reads:
+          type: integer
+          minimum: 0
+        day_limit:
+          type: integer
+          minimum: 1
+        post:
+          $ref: '#/components/schemas/XReadPost'
+    XReadPost:
+      type: object
+      required: [id, url, author, created_at, title, text, body_source, extent, extent_reason, metrics, links]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: '^[0-9]{1,19}$'
+        url:
+          type: string
+        author:
+          type: object
+          required: [id, handle, name]
+          additionalProperties: false
+          properties:
+            id:
+              type: string
+            handle:
+              type: string
+              nullable: true
+            name:
+              type: string
+              nullable: true
+        created_at:
+          type: string
+          format: date-time
+        title:
+          type: string
+          nullable: true
+        text:
+          type: string
+          minLength: 1
+        body_source:
+          type: string
+          enum: [article, note, text]
+        extent:
+          type: string
+        extent_reason:
+          type: string
+          nullable: true
+        metrics:
+          type: object
+          required: [repost_count, like_count, reply_count, quote_count, bookmark_count, impression_count]
+          additionalProperties: false
+          properties:
+            repost_count:
+              type: integer
+              nullable: true
+              minimum: 0
+            like_count:
+              type: integer
+              nullable: true
+              minimum: 0
+            reply_count:
+              type: integer
+              nullable: true
+              minimum: 0
+            quote_count:
+              type: integer
+              nullable: true
+              minimum: 0
+            bookmark_count:
+              type: integer
+              nullable: true
+              minimum: 0
+            impression_count:
+              type: integer
+              nullable: true
+              minimum: 0
+        links:
+          type: array
+          items:
+            type: string
+    XReadFailure:
+      type: object
+      required: [status, detail]
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum: [bad_link, not_found, protected, rate_limited, token_refused, network, x_error, daily_limit, read_in_progress, internal_error]
+        detail:
+          type: string
+          minLength: 1
     Job:
       type: object
       required: [job_id, status]

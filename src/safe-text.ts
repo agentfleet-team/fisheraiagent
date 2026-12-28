@@ -37,6 +37,7 @@ const MESSAGES = Object.freeze({
   bad_model_output: brand('the model returned output in an unexpected format'),
   invalid_config: brand('the service configuration is invalid'),
   invalid_request: brand('request body must be JSON with a "url" string'),
+  x_read_failed: brand('the X read could not be completed'),
   unauthorized: brand('Authorization: Bearer <SERVICE_TOKEN> is required'),
   not_found: brand('unknown route or job_id'),
   internal_error: brand('unexpected server error'),
