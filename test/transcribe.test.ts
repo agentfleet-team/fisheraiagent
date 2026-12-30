@@ -1244,6 +1244,38 @@ test('gaps A2: failed malformed and empty clips leave gaps beside the good clip 
   assert.deepEqual(result.blocks.at(-1), { start: 70, end: 78, text: 'recovered.' });
 });
 
+test('gaps A2: an over-limit block in a clip keeps the text of that clip', async () => {
+  const { caller, calls } = geminiDouble([
+    { text: fullWindow, usage: tokens(4000) },
+    { text: EMPTY, usage: tokens(4000) }, { text: EMPTY, usage: tokens(4000) },
+    { text: 'LANGUAGE: en\n[0 - 1] first.\n[1 - 10] second.' },
+    ...Array.from({ length: 3 }, () => ({ text: EMPTY })),
+    { text: EMPTY },
+  ]);
+  const result = await transcribeVideo('hWe-j78vNpc', deps(caller));
+  assert.deepEqual(result.blocks.slice(5), [
+    { start: 40, end: 41, text: 'first.' },
+    { start: 41, end: 50, text: 'second.' },
+  ]);
+  assert.deepEqual(result.gaps, [{ start: 50, end: 80 }]);
+  assert.equal(calls.length, 8);
+  assert.deepEqual(calls.filter((c) => c.singleAttempt).map((c) => [c.startOffsetSeconds, c.endOffsetSeconds]),
+    [[40, 50], [50, 60], [60, 70], [70, 80]]);
+});
+
+test('gaps N-a: a full-length window with text below the cap returns the transcript', async () => {
+  const { caller, calls } = geminiDouble([
+    { text: fullWindow, usage: tokens(4000) },
+    { text: fullWindow, usage: tokens(4000) },
+    { text: 'LANGUAGE: en\n[0 - 8] third.\n[8 - 16] done.', usage: tokens(4000) },
+    { text: EMPTY },
+  ]);
+  const result = await transcribeVideo('hWe-j78vNpc', { ...deps(caller), maxVideoSeconds: 100 });
+  assert.deepEqual(result.blocks.at(-1), { start: 88, end: 96, text: 'done.' });
+  assert.deepEqual(result.gaps, [{ start: 96, end: 120 }]);
+  assert.equal(calls.length, 4);
+});
+
 test('gaps A3: only ten of eleven empty windows get clips and all missing ranges are named', async () => {
   const windows = Array.from({ length: 11 }, (_, i) => [
     { text: EMPTY, usage: tokens(4000) }, { text: EMPTY, usage: tokens(4000) },

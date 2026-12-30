@@ -315,6 +315,14 @@
         },
         {
           "file": "test/transcribe.test.ts",
+          "name": "gaps A2: an over-limit block in a clip keeps the text of that clip"
+        },
+        {
+          "file": "test/transcribe.test.ts",
+          "name": "gaps N-a: a full-length window with text below the cap returns the transcript"
+        },
+        {
+          "file": "test/transcribe.test.ts",
           "name": "gaps A4: pure coverage scan names start middle and proved tail but omits short ranges"
         },
         {
