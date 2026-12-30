@@ -372,6 +372,10 @@
         {
           "file": "test/web/browser.spec.ts",
           "name": "gaps A7: list copy and both downloads at 390px in zh-TW"
+        },
+        {
+          "file": "test/gemini.test.ts",
+          "name": "gaps transport: a recovery clip disables SDK automatic continuation"
         }
       ]
     }

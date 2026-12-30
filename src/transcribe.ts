@@ -501,7 +501,7 @@ async function transcribeWindow(
             try {
               const res = await deps.caller({
                 videoUrl,
-                retryMedia: false,
+                singleAttempt: true,
                 prompt: clipPrompt(deps.maxBlockSeconds, clipSeconds, true),
                 startOffsetSeconds: start,
                 endOffsetSeconds: start + clipSeconds,
