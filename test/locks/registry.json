@@ -254,6 +254,48 @@
           "name": "the request log line has the route name and no token or link text"
         }
       ]
+    },
+    {
+      "id": "remote-transcript-mcp",
+      "source": "agentfleet-team/fisheraiagent#345 AC8",
+      "tests": [
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "transcript A1: scoped caller submits and reads through the real handler with packaged config and cache"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "transcript A2: X-only scope hides and refuses both job tools before starting a job"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "transcript A3: another tenant and an unknown or HTTP-created job all return not_found"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "transcript A4: bounded parts reassemble the original JSON even for one oversized Unicode block"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "transcript limits: HTTP and MCP share tenant hourly allowance and length failures use fixed job errors"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "transcript boundary: malformed arguments and a bad URL refuse before any work"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "transcript failure: raw provider text and credentials cannot reach results or logs"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "transcript pending: client concurrency is shared with HTTP and released at settlement"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "transcript discovery: absent routes grants all tools and a cross-scope shared token is ambiguous"
+        }
+      ]
     }
   ]
 }

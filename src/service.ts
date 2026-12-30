@@ -193,6 +193,7 @@ export function createService(options: ServiceOptions): Server {
     callerOnFinished?.(jobId);
   };
   const jobs = new JobStore(deps);
+  const mcpJobTenants = new Map<string, string>();
   const log = loggerFor(options.log);
   const limiter = new TenantRateLimiter();
   const messageLimiter = new TenantRateLimiter(() => options.now?.().getTime() ?? Date.now());
@@ -508,9 +509,8 @@ export function createService(options: ServiceOptions): Server {
     };
   }
 
-  // POST /mcp: the remote MCP endpoint with the one tool `read_x_post`.
-  // Authentication is the same as the X read route (a tenant whose caller
-  // token passes for `x_read`), decided before the body is read.
+  // A token must resolve to one tenant across all supported MCP scopes.
+  // Resolve once, before reading the body, so scopes cannot select tenants.
   async function mcpEndpoint(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const unauthorized = (): void => {
       res.writeHead(401, { 'content-type': 'application/json', 'www-authenticate': 'Bearer' });
@@ -528,7 +528,10 @@ export function createService(options: ServiceOptions): Server {
       sendError(res, 500, 'invalid_config');
       return;
     }
-    const tenant = bearerTenant(req, tenants, undefined, 'x_read');
+    const token = bearerToken(req);
+    const matches = tenants?.filter((entry) =>
+      callerAuthorizedFor(entry, 'x_read', token) || callerAuthorizedFor(entry, 'jobs', token));
+    const tenant = matches?.length === 1 ? matches[0] : undefined;
     if (!tenant) {
       unauthorized();
       return;
@@ -540,7 +543,13 @@ export function createService(options: ServiceOptions): Server {
       sendError(res, 400, 'invalid_request');
       return;
     }
-    await handleMcpRequest(req, res, body, { read: (link) => readXPostFor(tenant, link) });
+    await handleMcpRequest(req, res, body, {
+      read: callerAuthorizedFor(tenant, 'x_read', token) ? (link) => readXPostFor(tenant, link) : undefined,
+      transcript: callerAuthorizedFor(tenant, 'jobs', token) ? {
+        submit: (url) => submitMcpTranscript(req, tenant, url),
+        get: (jobId) => mcpJobTenants.get(jobId) === tenant.id ? jobs.get(jobId) : undefined,
+      } : undefined,
+    });
   }
 
   async function postText(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -585,6 +594,57 @@ export function createService(options: ServiceOptions): Server {
     const status = result.status === 'sent' ? 200 : result.code === 'delivery_refused' ? 403 :
       result.code === 'invalid_config' ? 500 : 502;
     send(res, status, result);
+  }
+
+  type JobSubmission = { status: 202; body: { job_id: string } } |
+    { status: 400 | 429; body: ErrorBody };
+
+  function submitResolvedJob(
+    videoId: string, byokKey: string, tenant: Tenant | undefined, callerVerified: boolean,
+    origin?: JobOrigin, saveBlocked?: SaveBlock, deliverTo?: ChannelId,
+  ): JobSubmission {
+    let apiKey = byokKey;
+    if (apiKey === '' && callerVerified && tenant?.gemini_key_env !== undefined) {
+      apiKey = (process.env[tenant.gemini_key_env] ?? '').trim();
+    }
+    if (apiKey === '') return { status: 400, body: errorBody('missing_key') };
+    const perHour = tenant?.limits?.jobs_per_hour;
+    if (tenant && perHour !== undefined && !limiter.allow(tenant.id, perHour)) {
+      return { status: 429, body: errorBody('rate_limited') };
+    }
+    const deliver = callerVerified && tenant?.discord_delivery !== undefined ? deliverTo : undefined;
+    const jobId = jobs.submit(videoId, apiKey, origin, saveBlocked, tenant?.limits, deliver, tenant?.captions);
+    return { status: 202, body: { job_id: jobId } };
+  }
+
+  async function submitMcpTranscript(req: IncomingMessage, tenant: Tenant, url: string): Promise<XReadOutcome> {
+    let videoId: string;
+    try {
+      videoId = parseYouTubeVideoId(url);
+    } catch (err) {
+      return { status: 400, body: errorBody(codeOf(err)) };
+    }
+    const ticket = clientLimiter?.tryAdmit(
+      clientIp(req.socket.remoteAddress, req.headers['cf-connecting-ip'], proxyTrust),
+    );
+    if (clientLimiter !== undefined && ticket === undefined) {
+      return { status: 429, body: errorBody('rate_limited') };
+    }
+    let submitted = false;
+    try {
+      const outcome = submitResolvedJob(videoId, '', tenant, true);
+      if (outcome.status === 202) {
+        const jobId = outcome.body.job_id;
+        // Remove bindings for jobs already pruned by the existing store.
+        for (const id of mcpJobTenants.keys()) if (!jobs.get(id)) mcpJobTenants.delete(id);
+        mcpJobTenants.set(jobId, tenant.id);
+        if (ticket !== undefined) pendingClients.set(jobId, ticket.client);
+        submitted = true;
+      }
+      return outcome;
+    } finally {
+      if (!submitted && ticket !== undefined) clientLimiter?.cancel(ticket);
+    }
   }
 
   async function submitJob(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -733,34 +793,12 @@ export function createService(options: ServiceOptions): Server {
           saveBlocked = 'unauthorized';
         }
       }
-      // The key this job spends is the caller's own when it sends one.
-      // A keyless request may instead spend the tenant key its verified
-      // caller credential unlocked; a denied claim never falls back to
-      // it, and neither does an unset variable. The value lives only in
-      // this closure and the Gemini client it builds — never a job
-      // record, a log line or an error.
-      let apiKey = byokKey;
-      if (apiKey === '' && callerVerified && tenant?.gemini_key_env !== undefined) {
-        apiKey = (process.env[tenant.gemini_key_env] ?? '').trim();
-      }
-      if (apiKey === '') {
-        sendError(res, 400, 'missing_key');
+      const outcome = submitResolvedJob(videoId, byokKey, tenant, callerVerified, origin, saveBlocked, deliverTo);
+      if (outcome.status !== 202) {
+        send(res, outcome.status, outcome.body);
         return;
       }
-      // Per-tenant limits apply only to the authenticated caller they came
-      // with: an unauthenticated claim never spends a tenant's allowance.
-      const perHour = tenant?.limits?.jobs_per_hour;
-      if (tenant && perHour !== undefined && !limiter.allow(tenant.id, perHour)) {
-        sendError(res, 429, 'rate_limited');
-        return;
-      }
-      // A delivery target counts only for a caller-verified tenant that
-      // holds a delivery token; anything weaker — no caller check, a
-      // denied claim, a tenant without discord_delivery — is ignored
-      // exactly like no target at all.
-      const deliver =
-        callerVerified && tenant?.discord_delivery !== undefined ? deliverTo : undefined;
-      const jobId = jobs.submit(videoId, apiKey, origin, saveBlocked, tenant?.limits, deliver, tenant?.captions);
+      const jobId = outcome.body.job_id;
       // The booking is now the job's: the hourly hit stays, and the
       // in-flight half returns via deps.onJobFinished when the store
       // settles the job.
