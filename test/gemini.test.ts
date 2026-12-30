@@ -340,3 +340,31 @@ test('a media retry without request context and a clean first call each log no e
   await caller({ videoUrl: VIDEO_URL, prompt: 'P' }); // first attempt succeeds
   assert.deepEqual(logs, []);
 });
+
+test('gaps transport: a recovery clip disables the real caller media retry', async () => {
+  let requests = 0;
+  const transport = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input));
+    const body = JSON.parse(String(init?.body));
+    assert.equal(url.origin, 'https://generativelanguage.googleapis.com');
+    assert.equal(url.pathname, '/v1/models/test-model:generateContent');
+    assert.equal(init?.method, 'POST');
+    assert.equal(body.contents?.length, 1);
+    assert.equal(body.contents[0].role, 'user');
+    assert.deepEqual(body.contents[0].parts, [
+      { fileData: { fileUri: VIDEO_URL }, videoMetadata: { startOffset: '40s', endOffset: '50s' } },
+      { text: 'P' },
+    ]);
+    requests++;
+    const error = apiError(400, MEDIA_FAULT_MESSAGE);
+    return new Response(JSON.stringify(error.body), { status: 400, headers: { 'Content-Type': 'application/json' } });
+  };
+  await assert.rejects(() => transport('https://wrong.example/', { method: 'GET', body: '{}' }));
+  assert.equal(requests, 0);
+  const caller = createGeminiCaller({ apiKey: 'test-key', model: 'test-model', fetch: transport,
+    sleep: async () => assert.fail('a recovery clip must not retry') });
+  await assert.rejects(() => caller({ videoUrl: VIDEO_URL, prompt: 'P',
+    startOffsetSeconds: 40, endOffsetSeconds: 50, retryMedia: false }),
+    (err: unknown) => err instanceof TranscriptError && err.code === 'upstream_media_error');
+  assert.equal(requests, 1);
+});

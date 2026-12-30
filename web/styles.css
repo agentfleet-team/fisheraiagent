@@ -365,6 +365,10 @@ h1 {
   overflow-wrap: anywhere;
 }
 
+#blocks .gap {
+  color: var(--ink-2);
+}
+
 #blocks .ts {
   font-variant-numeric: tabular-nums;
   font-size: 0.875rem;

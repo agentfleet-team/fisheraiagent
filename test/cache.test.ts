@@ -109,3 +109,19 @@ test('a cache entry written under format version 2 is not served under the curre
   assert.equal(result.blocks.length, 5);
   assert.equal(readdirSync(cacheDir).length, 2);
 });
+
+test('gaps A5: the immediately preceding format is a miss under the current default', async () => {
+  const { TRANSCRIPT_FORMAT_VERSION } = await import('../src/cache.js');
+  const cacheDir = mkdtempSync(join(tmpdir(), 'fa-cache-'));
+  let calls = 0;
+  const caller: GeminiCaller = async (req) => {
+    calls++;
+    return { text: req.startOffsetSeconds ? 'LANGUAGE: en' : fixture('model-good.txt'), status: 'completed' };
+  };
+  const d = { caller, model: 'test-model', maxBlockSeconds: 8, cacheDir };
+  await transcribeYouTube('hWe-j78vNpc', { ...d, formatVersion: TRANSCRIPT_FORMAT_VERSION - 1 });
+  await transcribeYouTube('hWe-j78vNpc', d);
+  assert.equal(calls, 4);
+  await transcribeYouTube('hWe-j78vNpc', d);
+  assert.equal(calls, 4);
+});

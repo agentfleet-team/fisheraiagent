@@ -16,7 +16,7 @@ import {
   type JobOrigin,
   type Tenant,
 } from './tenants.js';
-import type { Transcript } from './transcript.js';
+import { transcriptRows, type Transcript } from './transcript.js';
 import {
   createWebdavStore,
   WebdavError,
@@ -135,7 +135,7 @@ export function renderTranscriptFile(
       `- Language: ${transcript.language}`,
       `- Covered: ${clock(covered)}`,
     ].join('\n');
-    const blocks = transcript.blocks.map((b) => `**[${clock(b.start)}]** ${b.text}`).join('\n\n');
+    const blocks = transcriptRows(transcript).map((b) => `**[${clock(b.start)}${b.gap ? ` - ${clock(b.end)}` : ''}]** ${b.text}`).join('\n\n');
     return blocks === '' ? `${head}\n` : `${head}\n\n${blocks}\n`;
   }
   const header =
@@ -144,12 +144,12 @@ export function renderTranscriptFile(
     `Source: ${transcript.source_url}\n` +
     `Captured: ${now.toISOString().slice(0, 10)}\n\n`;
   if (extension === '.srt') {
-    const cues = transcript.blocks
+    const cues = transcriptRows(transcript)
       .map((b, i) => `${i + 1}\n${srtStamp(b.start)} --> ${srtStamp(b.end)}\n${b.text}`)
       .join('\n\n');
     return `${header}${cues}\n`;
   }
-  const lines = transcript.blocks.map((b) => `[${clock(b.start)}] ${b.text}`).join('\n');
+  const lines = transcriptRows(transcript).map((b) => `[${clock(b.start)}${b.gap ? ` - ${clock(b.end)}` : ''}] ${b.text}`).join('\n');
   return `${header}${lines}\n`;
 }
 

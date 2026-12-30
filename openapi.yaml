@@ -740,6 +740,17 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/TranscriptBlock'
+        gaps:
+          type: array
+          description: Gemini ranges without text, in video seconds. Absent when none exist.
+          items:
+            type: object
+            required: [start, end]
+            properties:
+              start:
+                type: number
+              end:
+                type: number
         source:
           type: string
           enum: [captions:manual, captions:auto, gemini]

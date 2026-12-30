@@ -209,3 +209,25 @@ test('M2: remote mode submits and polls the HTTP service; missing key -> missing
     await svc.close();
   }
 });
+
+test('gaps A8: the local get_transcript tool returns the producer gaps field', async () => {
+  const { createMcpServer } = await import('../src/mcp.js');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair();
+  const server = createMcpServer({ env: { GEMINI_API_KEY: KEY, CACHE_DIR: mkdtempSync(join(tmpdir(), 'fa-gap-mcp-')) },
+    captionReader: async () => ({ kind: 'none' }),
+    caller: async (req) => {
+      assert.equal(req.videoUrl, 'https://www.youtube.com/watch?v=hWe-j78vNpc');
+      assert.equal(typeof req.prompt, 'string');
+      const start = req.startOffsetSeconds ?? 0;
+      return { text: start < 240 ? 'LANGUAGE: en\n[0 - 8] words.' : 'LANGUAGE: en', status: 'completed' };
+    } });
+  const client = new Client({ name: 'gap-test', version: '0' });
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  try {
+    const result = await client.callTool({ name: 'get_transcript', arguments: { url: VIDEO_URL } });
+    assert.notEqual(result.isError, true);
+    assert.deepEqual(JSON.parse(resultText(result)).gaps, [{ start: 8, end: 120 }]);
+  } finally { await client.close(); await server.close(); }
+});

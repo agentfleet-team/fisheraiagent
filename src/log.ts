@@ -88,6 +88,7 @@ export type LogCode =
 export type ExtraCallReason =
   | 'strict_retry'
   | 'empty_full_window'
+  | 'empty_window_clip'
   | 'subclip'
   | 'tail_reask'
   | 'media_retry'
@@ -171,7 +172,7 @@ const ID_FIELD_FORMATS: Partial<Record<keyof LogFields, RegExp>> = {
   source: /^(captions:manual|captions:auto|gemini)$/,
   policy: /^(manual|manual-or-auto|off)$/,
   reason:
-    /^(invalid_timestamp|block_too_long|end_before_start|out_of_order|no_blocks|strict_retry|empty_full_window|subclip|tail_reask|media_retry|continuation|blocked|timeout|empty|parse|http|unreachable|auto|none)$/,
+    /^(invalid_timestamp|block_too_long|end_before_start|out_of_order|no_blocks|strict_retry|empty_full_window|empty_window_clip|subclip|tail_reask|media_retry|continuation|blocked|timeout|empty|parse|http|unreachable|auto|none)$/,
 };
 
 export const consoleSink: LogSink = (line) => console.log(line);

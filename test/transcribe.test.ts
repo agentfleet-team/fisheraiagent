@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { transcribeVideo, type TranscribeDeps } from '../src/transcribe.js';
+import * as transcription from '../src/transcribe.js';
+import { transcribeYouTube, transcribeVideo, type TranscribeDeps } from '../src/transcribe.js';
 import type { GeminiCaller, GeminiVideoRequest, GeminiVideoResponse } from '../src/gemini.js';
 import { TranscriptError } from '../src/errors.js';
 
@@ -511,13 +512,14 @@ test('usage metadata is logged for every Gemini call', async () => {
     { text: 'LANGUAGE: en\n[00:00 - 00:08] only block.', usage },
     { text: EMPTY, usage }, // full-length bill: strict-retried, then silence
     { text: EMPTY, usage },
+    ...Array.from({ length: 4 }, () => ({ text: EMPTY, usage })),
     { error: pastEnd },
   ]);
   const logs: string[] = [];
   const d = { ...deps(caller), log: (line: string) => logs.push(line) };
   await transcribeVideo('hWe-j78vNpc', d);
   const lines = logs.filter((l) => l.startsWith('gemini_call'));
-  assert.equal(lines.length, 3);
+  assert.equal(lines.length, 7);
   for (const line of lines) {
     assert.ok(line.includes('video=hWe-j78vNpc'));
     assert.ok(line.includes('inputTokens=1200'));
@@ -607,6 +609,7 @@ test('a window billed near the reference count is not the tail', async () => {
     { text: 'LANGUAGE: en\n[00:00 - 00:08] a.', usage: tokens(4000) },
     { text: EMPTY, usage: tokens(3900) },
     { text: EMPTY, usage: tokens(3900) }, // the strict re-ask
+    ...Array.from({ length: 4 }, () => ({ text: EMPTY })),
     { error: pastEnd }, // the next window's offset proves the video ended
   ]);
   const t = await transcribeVideo('hWe-j78vNpc', deps(caller));
@@ -619,6 +622,7 @@ test('a window billed near the reference count is not the tail', async () => {
       [0, 40],
       [40, 80],
       [40, 80],
+      [40, 50], [50, 60], [60, 70], [70, 80],
       [80, 120],
     ],
   );
@@ -654,6 +658,7 @@ test('a short first window still seeds the reference, and an equal count is not 
     { text: 'LANGUAGE: en\n[00:00 - 00:08] a.\n[00:08 - 00:16] last.', usage: tokens(1800) },
     { text: EMPTY, usage: tokens(1800) }, // 1800 >= 1800 * 0.97: full-length, not the tail
     { text: 'LANGUAGE: en' }, // the strict re-ask still reports no speech
+    ...Array.from({ length: 4 }, () => ({ text: EMPTY })),
     { error: pastEnd }, // [80,120) lands past the video end
   ]);
   const t = await transcribeVideo('hWe-j78vNpc', deps(caller));
@@ -666,6 +671,7 @@ test('a short first window still seeds the reference, and an equal count is not 
       [0, 40],
       [40, 80],
       [40, 80],
+      [40, 50], [50, 60], [60, 70], [70, 80],
       [80, 120],
     ],
   );
@@ -854,6 +860,7 @@ test('a full-length window whose answer drops every block is strict-retried, the
     { text: full('a'), usage: tokens(4000) },
     { text: outOfClip, usage: tokens(4000) },
     { text: EMPTY, usage: tokens(4000) }, // the strict re-ask stays empty
+    ...Array.from({ length: 4 }, () => ({ text: EMPTY })),
     { text: full('c'), usage: tokens(4000) },
     { text: full('stretched'), usage: tokens(1800) }, // tail answer, discarded
     { text: tail, usage: tokens(1800) },
@@ -870,6 +877,7 @@ test('a full-length window whose answer drops every block is strict-retried, the
       [0, 40],
       [40, 80],
       [40, 80],
+      [40, 50], [50, 60], [60, 70], [70, 80],
       [80, 120],
       [120, 160],
       [120, 139],
@@ -896,6 +904,7 @@ test('a header-only answer on a full-length window is strict-retried, then the l
     { text: 'LANGUAGE: en\n[00:00 - 00:08] only block.', usage: tokens(4000) },
     { text: EMPTY, usage: tokens(4000) }, // full-length bill: not the video end
     { text: EMPTY, usage: tokens(4000) }, // the strict re-ask stays empty
+    ...Array.from({ length: 4 }, () => ({ text: EMPTY })),
     { error: pastEnd }, // [80,120) proves the video really ended
   ]);
   const t = await transcribeVideo('hWe-j78vNpc', deps(caller));
@@ -908,6 +917,7 @@ test('a header-only answer on a full-length window is strict-retried, then the l
       [0, 40],
       [40, 80],
       [40, 80],
+      [40, 50], [50, 60], [60, 70], [70, 80],
       [80, 120],
     ],
   );
@@ -919,7 +929,7 @@ test('a model that reports silence on every full-length window fails at the vide
   const w0 = ['LANGUAGE: en', ...[0, 8, 16, 24, 32].map((s) => `[${s} - ${s + 8}] w.`)].join('\n');
   const { calls, caller } = geminiDouble([
     { text: w0, usage: tokens(4000) },
-    ...Array.from({ length: 6 }, () => ({ text: EMPTY, usage: tokens(4000) })),
+    ...Array.from({ length: 12 }, () => ({ text: EMPTY, usage: tokens(4000) })),
   ]);
   const d = { ...deps(caller), maxVideoSeconds: 100 };
   await assert.rejects(
@@ -930,7 +940,7 @@ test('a model that reports silence on every full-length window fails at the vide
   // silence; [120,160) starts past the 100 s bound, so no call is spent.
   assert.deepEqual(
     calls.map((c) => c.startOffsetSeconds),
-    [0, 40, 40, 80, 80],
+    [0, 40, 40, 40, 50, 60, 70, 80, 80, 80, 90, 100, 110],
   );
 });
 
@@ -982,6 +992,7 @@ test('a full-length window strict re-ask logs empty_full_window with the window 
     { text: 'LANGUAGE: en\n[00:00 - 00:08] only block.', usage: tokens(4000) },
     { text: EMPTY, usage: tokens(4000) }, // full-length bill: not the video end
     { text: EMPTY, usage: tokens(4000) }, // the strict re-ask stays empty
+    ...Array.from({ length: 4 }, () => ({ text: EMPTY })),
     { error: pastEnd }, // [80,120) proves the video really ended
   ]);
   const logs: string[] = [];
@@ -989,7 +1000,8 @@ test('a full-length window strict re-ask logs empty_full_window with the window 
   await transcribeVideo('hWe-j78vNpc', d);
   assert.deepEqual(
     logs.filter((l) => l.startsWith('gemini_extra_call')),
-    ['gemini_extra_call video=hWe-j78vNpc reason=empty_full_window windowStart=40'],
+    ['gemini_extra_call video=hWe-j78vNpc reason=empty_full_window windowStart=40',
+      ...Array(4).fill('gemini_extra_call video=hWe-j78vNpc reason=empty_window_clip windowStart=40')],
   );
 });
 
@@ -1201,4 +1213,80 @@ test('a continuation that itself spends a strict retry logs one event per call',
     ],
   );
   assert.ok(!logs.some((l) => l.includes("can't provide")));
+});
+
+const fullWindow = ['LANGUAGE: en', ...[0, 8, 16, 24, 32].map((s) => `[${s} - ${s + 8}] words.`)].join('\n');
+
+test('gaps A1: four clips recover a full empty window in order at video times', async () => {
+  const { caller, calls } = geminiDouble([
+    { text: fullWindow, usage: tokens(4000) },
+    { text: EMPTY, usage: tokens(4000) }, { text: EMPTY, usage: tokens(4000) },
+    ...Array.from({ length: 4 }, () => ({ text: 'LANGUAGE: en\n[0 - 8] recovered.' })),
+    { text: EMPTY },
+  ]);
+  const result = await transcribeVideo('hWe-j78vNpc', deps(caller));
+  assert.deepEqual(calls.slice(3, 7).map((c) => [c.startOffsetSeconds, c.endOffsetSeconds]),
+    [[40, 50], [50, 60], [60, 70], [70, 80]]);
+  assert.deepEqual(result.blocks.slice(5).map((b) => [b.start, b.end]), [[40, 48], [50, 58], [60, 68], [70, 78]]);
+  assert.ok(!('gaps' in result));
+});
+
+test('gaps A2: failed malformed and empty clips leave gaps beside the good clip without retry', async () => {
+  const { caller, calls } = geminiDouble([
+    { text: fullWindow, usage: tokens(4000) },
+    { text: EMPTY, usage: tokens(4000) }, { text: EMPTY, usage: tokens(4000) },
+    { error: new Error('transport failed') }, { text: 'malformed' }, { text: EMPTY },
+    { text: 'LANGUAGE: en\n[0 - 8] recovered.' }, { text: EMPTY },
+  ]);
+  const result = await transcribeVideo('hWe-j78vNpc', deps(caller));
+  assert.equal(calls.length, 8);
+  assert.deepEqual(result.gaps, [{ start: 40, end: 70 }]);
+  assert.deepEqual(result.blocks.at(-1), { start: 70, end: 78, text: 'recovered.' });
+});
+
+test('gaps A3: only ten of eleven empty windows get clips and all missing ranges are named', async () => {
+  const windows = Array.from({ length: 11 }, (_, i) => [
+    { text: EMPTY, usage: tokens(4000) }, { text: EMPTY, usage: tokens(4000) },
+    ...(i < 10 ? Array.from({ length: 4 }, () => ({ text: EMPTY })) : []),
+  ]).flat();
+  const { caller, calls } = geminiDouble([
+    { text: fullWindow, usage: tokens(4000) }, ...windows, { text: EMPTY },
+  ]);
+  const result = await transcribeVideo('hWe-j78vNpc', { ...deps(caller), maxVideoSeconds: 600 });
+  assert.equal(calls.filter((c) => c.endOffsetSeconds! - c.startOffsetSeconds! === 10).length, 40);
+  assert.equal(calls.length, 64);
+  assert.deepEqual(result.gaps, [{ start: 40, end: 480 }]);
+});
+
+test('gaps A4: pure coverage scan names start middle and proved tail but omits short ranges', () => {
+  const block = (start: number, end: number) => ({ start, end, text: 'words.' });
+  for (const [blocks, provedEnd, expected] of [
+    [[block(10, 20)], 0, [{ start: 0, end: 10 }]],
+    [[block(0, 8), block(20, 28)], 0, [{ start: 8, end: 20 }]],
+    [[block(0, 8)], 40, [{ start: 8, end: 40 }]],
+    [[block(0, 8), block(17, 24)], 33, []],
+    [[block(0, 8)], 0, []],
+    [[block(0, 20), block(10, 16), block(20, 30)], 40, [{ start: 30, end: 40 }]],
+  ] as const) assert.deepEqual(transcription.transcriptGaps(blocks, 40, provedEnd), expected);
+});
+
+test('gaps A4 entry: an empty continuation leaves an interior gap named from final blocks', async () => {
+  const { caller } = geminiDouble([
+    { text: 'LANGUAGE: en\n[0 - 8] unfinished', usage: tokens(4000) },
+    { text: EMPTY }, { text: fullWindow, usage: tokens(4000) }, { text: EMPTY },
+  ]);
+  const result = await transcribeVideo('hWe-j78vNpc', deps(caller));
+  assert.deepEqual(result.gaps, [{ start: 8, end: 40 }]);
+});
+
+test('gaps A5: a missing range is never cached and the second request calls the model again', async () => {
+  const { caller, calls } = geminiDouble(Array.from({ length: 2 }, () => [
+    { text: 'LANGUAGE: en\n[0 - 8] start.' },
+    { text: 'LANGUAGE: en\n[0 - 8] later.' }, { text: EMPTY },
+  ]).flat());
+  const d = deps(caller);
+  const first = await transcribeYouTube('hWe-j78vNpc', d);
+  assert.deepEqual(first.gaps, [{ start: 8, end: 40 }]);
+  assert.deepEqual(await transcribeYouTube('hWe-j78vNpc', d), first);
+  assert.equal(calls.length, 6);
 });

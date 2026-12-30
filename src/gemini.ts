@@ -7,6 +7,7 @@ import { loggerFor, type LogSink } from './log.js';
 export interface GeminiVideoRequest {
   videoUrl: string;
   prompt: string;
+  retryMedia?: boolean;
   startOffsetSeconds?: number;
   endOffsetSeconds?: number;
   // Where the request sits in the window loop: the media-ingestion retry
@@ -186,7 +187,7 @@ export function createGeminiCaller(options: {
       return await generate();
     } catch (err) {
       const mapped = mapSdkError(err, options.model);
-      if (!(mapped instanceof TranscriptError) || mapped.code !== 'upstream_media_error') {
+      if (request.retryMedia === false || !(mapped instanceof TranscriptError) || mapped.code !== 'upstream_media_error') {
         throw mapped;
       }
     }

@@ -23,6 +23,7 @@
       queued: 'Job queued…',
       running: 'Transcribing… a long video can take a few minutes.',
       copied: 'Copied to clipboard.',
+      gapMarker: 'No text for this part: no speech was found, or the model gave no answer.',
       copyFailed: 'Copy failed. Select the text and copy it manually.',
       copy: 'Copy',
       downloadTxt: 'Download .txt',
@@ -74,6 +75,7 @@
       queued: '工作已排入佇列……',
       running: '產生中……影片較長時可能需要幾分鐘。',
       copied: '已複製到剪貼簿。',
+      gapMarker: '此段沒有文字：可能沒有語音，或模型未提供回答。',
       copyFailed: '複製失敗，請選取文字後手動複製。',
       copy: '複製',
       downloadTxt: '下載 .txt',
@@ -397,22 +399,28 @@
     return `${pad(h, 2)}:${pad(m, 2)}:${pad(s, 2)},${pad(rem, 3)}`;
   }
 
+  const rows = (result) => [
+    ...result.blocks,
+    ...(result.gaps || []).map((gap) => ({ ...gap, text: t('gapMarker'), gap: true })),
+  ].sort((a, b) => a.start - b.start);
+
   const toTxt = (t_) =>
-    t_.blocks.map((b) => `[${fmtClock(b.start)}] ${b.text}`).join('\n') + '\n';
+    rows(t_).map((b) => `[${fmtClock(b.start)}${b.gap ? ` - ${fmtClock(b.end)}` : ''}] ${b.text}`).join('\n') + '\n';
 
   const toSrt = (t_) =>
-    t_.blocks
+    rows(t_)
       .map((b, i) => `${i + 1}\n${srtTime(b.start)} --> ${srtTime(b.end)}\n${b.text}`)
       .join('\n\n') + '\n';
 
   function renderResult(result) {
     transcript = result;
     blocksList.replaceChildren();
-    for (const block of result.blocks) {
+    for (const block of rows(result)) {
       const li = document.createElement('li');
       const ts = document.createElement('span');
       ts.className = 'ts';
-      ts.textContent = `[${fmtClock(block.start)}]`;
+      ts.textContent = `[${fmtClock(block.start)}${block.gap ? ` - ${fmtClock(block.end)}` : ''}]`;
+      if (block.gap) li.className = 'gap';
       const text = document.createElement('span');
       text.textContent = block.text;
       li.append(ts, text);

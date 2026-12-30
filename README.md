@@ -63,6 +63,15 @@ curl http://localhost:8080/v1/jobs/<job_id>
 #     "error"?: {"code": "...", "message": "..."}}
 ```
 
+Gemini results may include optional `gaps: [{start, end}]` in video seconds. A range
+without text of at least one quarter of a window is marked in the page, copied
+text, downloads, saved files and Discord files. The marker says that no speech
+was found or the model gave no answer; it does not claim the range was silent.
+After the strict re-ask, each empty full-length window is tried as four clips,
+up to ten windows per video. Results with gaps are not cached, so another run
+can recover the missing text. Caption results keep their existing format.
+Both MCP transcript answers preserve the optional field.
+
 Service environment variables:
 
 | Variable | Required | Default | What it does |

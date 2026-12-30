@@ -1,4 +1,4 @@
-import type { Transcript } from '../transcript.js';
+import { transcriptRows, type Transcript } from '../transcript.js';
 
 function pad(n: number, width = 2): string {
   return String(n).padStart(width, '0');
@@ -23,14 +23,14 @@ function srtTimestamp(seconds: number): string {
 }
 
 export function transcriptToTxt(transcript: Transcript): string {
-  const lines = transcript.blocks.map(
-    (b) => `[${formatDuration(b.start)}] ${b.text}`,
+  const lines = transcriptRows(transcript).map(
+    (b) => `[${formatDuration(b.start)}${b.gap ? ` - ${formatDuration(b.end)}` : ''}] ${b.text}`,
   );
   return `Transcript: ${transcript.source_url}\nLanguage: ${transcript.language}\n\n${lines.join('\n')}\n`;
 }
 
 export function transcriptToSrt(transcript: Transcript): string {
-  return transcript.blocks
+  return transcriptRows(transcript)
     .map(
       (b, i) =>
         `${i + 1}\n${srtTimestamp(b.start)} --> ${srtTimestamp(b.end)}\n${b.text}`,
