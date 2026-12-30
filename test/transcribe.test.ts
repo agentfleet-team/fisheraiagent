@@ -1263,6 +1263,61 @@ test('gaps A2: an over-limit block in a clip keeps the text of that clip', async
     [[40, 50], [50, 60], [60, 70], [70, 80]]);
 });
 
+test('gaps A2: a clip accepts the same blocks as a normal window for each answer shape', async (t) => {
+  const shapes = [
+    ['plain', '[0 - 5] first.\n[5 - 10] second.', 2],
+    ['over-limit', '[0 - 1] first.\n[1 - 10] second.', 3],
+    ['nested in an over-limit block', '[0 - 10] outer.\n[2 - 5] inner.', 3],
+    ['nested in a block inside the limit', '[0 - 8] outer.\n[2 - 5] inner.', 2],
+    ['overlap', '[0 - 6] first.\n[4 - 10] second.', 2],
+    ['duplicate', '[0 - 5] first.\n[0 - 5] first.', 2],
+    ['zero length', '[0 - 5] first.\n[5 - 5] zero.\n[5 - 9] last.', 3],
+    ['past the clip end', '[0 - 5] first.\n[11 - 15] beyond.', 2],
+    ['across the clip end', '[0 - 5] first.\n[5 - 14] across.', 3],
+  ] as const;
+  for (const [name, blocks, normalCalls] of shapes) {
+    await t.test(name, async () => {
+      const answer = { text: `${EMPTY}\n${blocks}` };
+      const normal = geminiDouble([
+        answer, ...Array.from({ length: normalCalls - 1 }, () => ({ text: EMPTY })),
+      ]);
+      const clip = geminiDouble([
+        { text: fullWindow, usage: tokens(4000) },
+        { text: EMPTY, usage: tokens(4000) }, { text: EMPTY, usage: tokens(4000) },
+        answer, ...Array.from({ length: 4 }, () => ({ text: EMPTY })),
+      ]);
+      const expected = await transcribeVideo('hWe-j78vNpc', deps(normal.caller, 10));
+      assert.equal(normal.calls.length, normalCalls);
+      const recovered = await transcribeVideo('hWe-j78vNpc', deps(clip.caller));
+      assert.equal(clip.calls.length, 8);
+      assert.deepEqual(recovered.blocks.filter((b) => b.start >= 40), expected.blocks.map((b) => ({
+        ...b, start: b.start + 40, end: b.end + 40,
+      })));
+    });
+  }
+});
+
+test('gaps A2: a nested block in a clip does not fail the job', async (t) => {
+  for (const end of [8, 10]) {
+    await t.test(`outer block ends at ${end}`, async () => {
+      const { caller, calls } = geminiDouble([
+        { text: fullWindow, usage: tokens(4000) },
+        { text: EMPTY, usage: tokens(4000) }, { text: EMPTY, usage: tokens(4000) },
+        { text: `${EMPTY}\n[0 - ${end}] outer.\n[2 - 5] inner.` },
+        { text: `${EMPTY}\n[0 - 8] next.` },
+        { text: EMPTY }, { text: EMPTY }, { text: EMPTY },
+      ]);
+      const result = await transcribeVideo('hWe-j78vNpc', deps(caller));
+      assert.deepEqual(result.blocks.slice(5), [
+        { start: 40, end: 40 + end, text: 'outer.' },
+        { start: 50, end: 58, text: 'next.' },
+      ]);
+      assert.deepEqual(result.gaps, [{ start: 58, end: 80 }]);
+      assert.equal(calls.length, 8);
+    });
+  }
+});
+
 test('gaps N-a: a full-length window with text below the cap returns the transcript', async () => {
   const { caller, calls } = geminiDouble([
     { text: fullWindow, usage: tokens(4000) },

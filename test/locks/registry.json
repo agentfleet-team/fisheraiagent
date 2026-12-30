@@ -319,6 +319,14 @@
         },
         {
           "file": "test/transcribe.test.ts",
+          "name": "gaps A2: a clip accepts the same blocks as a normal window for each answer shape"
+        },
+        {
+          "file": "test/transcribe.test.ts",
+          "name": "gaps A2: a nested block in a clip does not fail the job"
+        },
+        {
+          "file": "test/transcribe.test.ts",
           "name": "gaps N-a: a full-length window with text below the cap returns the transcript"
         },
         {
