@@ -513,7 +513,7 @@ async function transcribeWindow(
                 outputTokens: res.usage?.candidatesTokenCount,
                 totalTokens: res.usage?.totalTokenCount,
               });
-              const parsed = parseModelOutput(res.text, deps.maxBlockSeconds, { allowEmpty: true });
+              const parsed = parseModelOutput(res.text, deps.maxBlockSeconds, { allowEmpty: true, allowOverLimitBlocks: true });
               recovered.push(...shiftClipBlocks(parsed.blocks, start, start + clipSeconds));
               if (parsed.language !== 'unknown') language = parsed.language;
             } catch {
@@ -707,7 +707,7 @@ export async function transcribeVideo(videoId: string, deps: TranscribeDeps): Pr
       return result();
     }
     // Proven reach bounds even a run whose empty answers add no blocks.
-    if (out.fullLengthEnd !== undefined && out.fullLengthEnd > maxVideoSeconds) {
+    if (out.blocks.length === 0 && out.fullLengthEnd !== undefined && out.fullLengthEnd > maxVideoSeconds) {
       throw new TranscriptError('video_too_long', 'video exceeds the length limit');
     }
     // Coverage past the length limit rejects the video even when the
