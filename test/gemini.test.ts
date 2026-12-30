@@ -349,6 +349,8 @@ test('gaps transport: a recovery clip disables the real caller media retry', asy
     assert.equal(url.origin, 'https://generativelanguage.googleapis.com');
     assert.equal(url.pathname, '/v1/models/test-model:generateContent');
     assert.equal(init?.method, 'POST');
+    assert.deepEqual(Object.keys(body).sort(), ['contents', 'generationConfig']);
+    assert.deepEqual(body.generationConfig, {});
     assert.equal(body.contents?.length, 1);
     assert.equal(body.contents[0].role, 'user');
     assert.deepEqual(body.contents[0].parts, [
@@ -360,6 +362,8 @@ test('gaps transport: a recovery clip disables the real caller media retry', asy
     return new Response(JSON.stringify(error.body), { status: 400, headers: { 'Content-Type': 'application/json' } });
   };
   await assert.rejects(() => transport('https://wrong.example/', { method: 'GET', body: '{}' }));
+  await assert.rejects(() => transport('https://generativelanguage.googleapis.com/v1/models/test-model:generateContent',
+    { method: 'POST', body: JSON.stringify({ contents: [], unexpected: true }) }));
   assert.equal(requests, 0);
   const caller = createGeminiCaller({ apiKey: 'test-key', model: 'test-model', fetch: transport,
     sleep: async () => assert.fail('a recovery clip must not retry') });
@@ -377,6 +381,8 @@ test('gaps transport: a recovery clip disables SDK automatic continuation', asyn
     assert.equal(url.origin, 'https://generativelanguage.googleapis.com');
     assert.equal(url.pathname, '/v1/models/test-model:generateContent');
     assert.equal(init?.method, 'POST');
+    assert.deepEqual(Object.keys(body).sort(), ['contents', 'generationConfig']);
+    assert.deepEqual(body.generationConfig, {});
     assert.deepEqual(body.contents, [{ role: 'user', parts: [
       { fileData: { fileUri: VIDEO_URL }, videoMetadata: { startOffset: '40s', endOffset: '50s' } },
       { text: 'P' },
@@ -390,6 +396,8 @@ test('gaps transport: a recovery clip disables SDK automatic continuation', asyn
     }] }), { headers: { 'Content-Type': 'application/json' } });
   };
   await assert.rejects(() => transport('https://wrong.example/', { method: 'GET', body: '{}' }));
+  await assert.rejects(() => transport('https://generativelanguage.googleapis.com/v1/models/test-model:generateContent',
+    { method: 'POST', body: JSON.stringify({ contents: [], unexpected: true }) }));
   assert.equal(requests, 0);
   const caller = createGeminiCaller({ apiKey: 'test-key', model: 'test-model', fetch: transport });
   const result = await caller({ videoUrl: VIDEO_URL, prompt: 'P',
