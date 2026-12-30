@@ -7,6 +7,7 @@ import { loggerFor, type LogSink } from './log.js';
 export interface GeminiVideoRequest {
   videoUrl: string;
   prompt: string;
+  singleAttempt?: boolean;
   startOffsetSeconds?: number;
   endOffsetSeconds?: number;
   // Where the request sits in the window loop: the media-ingestion retry
@@ -161,6 +162,7 @@ export function createGeminiCaller(options: {
     const generate = async (): Promise<GeminiVideoResponse> => {
       const response = await ai.models.generateContent({
         model: options.model,
+        config: request.singleAttempt ? { automaticContinuation: false } : undefined,
         contents: [{ role: 'user', parts: [videoPart, { text: request.prompt }] }],
       });
 
@@ -186,7 +188,7 @@ export function createGeminiCaller(options: {
       return await generate();
     } catch (err) {
       const mapped = mapSdkError(err, options.model);
-      if (!(mapped instanceof TranscriptError) || mapped.code !== 'upstream_media_error') {
+      if (request.singleAttempt === true || !(mapped instanceof TranscriptError) || mapped.code !== 'upstream_media_error') {
         throw mapped;
       }
     }

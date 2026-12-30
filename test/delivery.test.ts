@@ -885,3 +885,30 @@ test('D18: the fake Discord refuses a POST to an unknown channel with 10003 and 
   assert.equal(accepted.status, 200);
   assert.equal(discord.posts.length, 1);
 });
+
+test('gaps A6: delivery counts missing ranges inside the existing limit and retains the attachment marker', async () => {
+  const discord = new FakeDiscord();
+  discord.channels.set(CHAN, channelInGuild(CHAN));
+  setTenantEnv();
+  try {
+    const tenants = parseTenantsJson(JSON.stringify({ tenants: [tenantWithDelivery()] }), 'test');
+    const deliver = createTranscriptDeliverer({ loadTenants: () => tenants,
+      discord: (token) => createDiscordApi({ token, fetchImpl: discord.fetchImpl }), metadata: async () => ({}) });
+    const target = parseChannelId(CHAN)!;
+    // Producer shape: src/transcribe.ts result() lines 667-678 and transcriptGaps() lines 634-646.
+    const transcript = { video_id: VIDEO_A, source_url: `https://www.youtube.com/watch?v=${VIDEO_A}`,
+      language: 'en', source: 'gemini' as const,
+      blocks: [{ start: 0, end: 8, text: 'before.' }, { start: 40, end: 48, text: 'after.' }],
+      gaps: [{ start: 8, end: 40 }] };
+    assert.equal((await deliver({ kind: 'discord', guild_id: GUILD, channel_id: CHAN }, target, { transcript }))?.status, 'sent');
+    assert.equal(discord.posts[0].payload.content, `Transcript: ${transcript.source_url}\nLanguage: en — 0:48 covered\nRanges without text: 1\n- before.\n- after.`);
+    assert.match(discord.posts[0].file!.data, /\[0:08 - 0:40\] No text for this part:/);
+    const { gaps, ...normal } = transcript;
+    await deliver({ kind: 'discord', guild_id: GUILD, channel_id: CHAN }, target, { transcript: normal });
+    assert.equal(discord.posts[1].payload.content, `Transcript: ${transcript.source_url}\nLanguage: en — 0:48 covered\n- before.\n- after.`);
+    await deliver({ kind: 'discord', guild_id: GUILD, channel_id: CHAN }, target,
+      { transcript: { ...transcript, blocks: [{ start: 0, end: 8, text: 'x'.repeat(5000) }] } });
+    assert.ok(discord.posts[2].payload.content!.length <= 2000);
+    assert.match(discord.posts[2].payload.content!, /Ranges without text: 1/);
+  } finally { clearTenantEnv(); }
+});

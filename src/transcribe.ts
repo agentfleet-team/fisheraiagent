@@ -9,7 +9,7 @@ import { clipPrompt, STRICT_RETRY_SUFFIX } from './prompts.js';
 import { readCachedTranscript, TRANSCRIPT_FORMAT_VERSION, writeCachedTranscript } from './cache.js';
 import { DEFAULT_MAX_VIDEO_SECONDS, DEFAULT_WINDOW_SECONDS } from './config.js';
 import { canonicalVideoUrl } from './youtube-url.js';
-import type { Transcript, TranscriptBlock } from './transcript.js';
+import type { Transcript, TranscriptBlock, TranscriptGap } from './transcript.js';
 
 export interface TranscribeDeps {
   caller: GeminiCaller;
@@ -370,8 +370,8 @@ interface WindowOutcome {
   language: string;
   // True when the window's first call reports no speech (or its start
   // offset lands past the video end): the video is finished. A window
-  // billed at the full-window reference reports the same answer as
-  // recorded silence instead, so it never sets this.
+  // billed at the full-window reference leaves coverage missing instead,
+  // so it never sets this.
   empty: boolean;
   // Whether the most recent successful response covering this window's
   // range finished normally ('completed'). A truncated response is
@@ -385,6 +385,8 @@ interface WindowOutcome {
   // its clip was re-asked at the estimated real end and no later window
   // exists.
   videoEnded: boolean;
+  fullLengthEnd?: number;
+  recoveredEmptyWindow?: boolean;
 }
 
 // The length bound for this video: the tenant's own limit, else the
@@ -414,6 +416,7 @@ async function transcribeWindow(
   coveredEndAtWindowStart?: number,
   priorRoundCompleted?: boolean,
   fullWindowTokens?: number,
+  recoverEmptyWindow = false,
 ): Promise<WindowOutcome> {
   const blocks: TranscriptBlock[] = [];
   let language = 'unknown';
@@ -425,21 +428,18 @@ async function transcribeWindow(
   // media: it can hold silence but it can never be the end of the video.
   let fullLengthWindow = false;
 
-  // Clip-relative block times shifted into video time and clamped at the
-  // window end; a block the clamp drops is counted once on the log with
-  // the window start, never with its text.
-  const shiftAndLog = (o: RoundResult): TranscriptBlock[] => {
-    const kept = shiftClipBlocks(o.blocks, clipStart, windowEnd);
-    const dropped = o.blocks.length - kept.length;
+  const acceptClipBlocks = (incoming: TranscriptBlock[], start: number, end: number): number => {
+    const kept = shiftClipBlocks(incoming, start, end);
+    const dropped = incoming.length - kept.length;
     if (dropped > 0) {
       loggerFor(deps.log)('clip_blocks_dropped', { windowStart, count: dropped });
     }
-    return kept;
+    return mergeNewBlocks(blocks, kept);
   };
 
   for (let round = 0; ; round++) {
     let out: RoundResult;
-    let shifted: TranscriptBlock[] = [];
+    let added: number;
     try {
       out = await callRoundChecked(videoId, videoUrl, clipStart, windowEnd, deps, windowStart);
       // A later window billed far under the reference is the tail: the
@@ -465,7 +465,7 @@ async function transcribeWindow(
         });
         out = await callRoundChecked(videoId, videoUrl, clipStart, windowEnd, deps, windowStart, true);
       }
-      shifted = shiftAndLog(out);
+      added = acceptClipBlocks(out.blocks, clipStart, windowEnd);
       if (round === 0) {
         // A window billed at or over the full-window reference is
         // full-length media: the API charged for the whole clip, so the
@@ -478,14 +478,48 @@ async function transcribeWindow(
           fullWindowTokens !== undefined &&
           out.promptTokens !== undefined &&
           out.promptTokens >= fullWindowTokens * TAIL_TOKEN_RATIO;
-        if (fullLengthWindow && shifted.length === 0) {
+        if (fullLengthWindow && added === 0) {
           loggerFor(deps.log)('gemini_extra_call', {
             video: parseVideoId(videoId),
             reason: 'empty_full_window',
             windowStart,
           });
           out = await callRoundChecked(videoId, videoUrl, clipStart, windowEnd, deps, windowStart, false, true);
-          shifted = shiftAndLog(out);
+          added = acceptClipBlocks(out.blocks, clipStart, windowEnd);
+        }
+        if (fullLengthWindow && added === 0 && recoverEmptyWindow) {
+          const clipSeconds = (windowEnd - windowStart) / 4;
+          for (let i = 0; i < 4; i++) {
+            const start = windowStart + i * clipSeconds;
+            loggerFor(deps.log)('gemini_extra_call', {
+              video: parseVideoId(videoId), reason: 'empty_window_clip', windowStart,
+            });
+            try {
+              const res = await deps.caller({
+                videoUrl,
+                singleAttempt: true,
+                prompt: clipPrompt(deps.maxBlockSeconds, clipSeconds, true),
+                startOffsetSeconds: start,
+                endOffsetSeconds: start + clipSeconds,
+                logContext: { video: parseVideoId(videoId), windowStart },
+              });
+              loggerFor(deps.log)('gemini_call', {
+                video: parseVideoId(videoId),
+                inputTokens: res.usage?.promptTokenCount,
+                outputTokens: res.usage?.candidatesTokenCount,
+                totalTokens: res.usage?.totalTokenCount,
+              });
+              const parsed = parseModelOutput(res.text, deps.maxBlockSeconds, { allowEmpty: true, allowOverLimitBlocks: true });
+              acceptClipBlocks(parsed.blocks, start, start + clipSeconds);
+              if (parsed.language !== 'unknown') language = parsed.language;
+            } catch {
+              continue;
+            }
+          }
+          return {
+            blocks, language, empty: false, lastRoundCompleted: out.status === 'completed',
+            promptTokens: out.promptTokens, videoEnded: false, fullLengthEnd: windowEnd, recoveredEmptyWindow: true,
+          };
         }
       }
     } catch (err) {
@@ -519,14 +553,12 @@ async function transcribeWindow(
       }
     }
     if (out.language !== 'unknown') language = out.language;
-    const added = mergeNewBlocks(blocks, shifted);
 
     if (out.noMoreContent) {
       // Round 0: the whole window is speechless (or starts past the video
       // end), so the video is over — unless its token count proved it
-      // full-length media, where an empty answer even after the strict
-      // re-ask is recorded as silence and the loop goes on. A rerun: the
-      // range is confirmed silence and the window's coverage stands.
+      // full-length media, where recovery is bounded and the loop goes on.
+      // A rerun leaves its uncovered range for the final gap scan.
       return {
         blocks,
         language,
@@ -534,15 +566,15 @@ async function transcribeWindow(
         lastRoundCompleted,
         promptTokens,
         videoEnded,
+        fullLengthEnd: fullLengthWindow ? windowEnd : undefined,
       };
     }
     if (blocks.length === 0) {
-      // A full-length window whose answer stayed all-dropped after the
-      // strict re-ask is recorded as silence; the loop continues at the
-      // next window. Any other window's all-dropped answer is unusable
-      // output, not evidence of silence.
+      // A full-length empty window beyond the recovery budget still
+      // contributes its proved reach to the final gap scan.
       if (fullLengthWindow) {
-        return { blocks, language, empty: false, lastRoundCompleted, promptTokens, videoEnded };
+        return { blocks, language, empty: false, lastRoundCompleted, promptTokens, videoEnded,
+          fullLengthEnd: windowEnd };
       }
       throw new TranscriptError('bad_model_output', 'model output contained no usable blocks for the clip');
     }
@@ -590,7 +622,23 @@ async function transcribeWindow(
     });
   }
 
-  return { blocks, language, empty: false, lastRoundCompleted, promptTokens, videoEnded };
+  return { blocks, language, empty: false, lastRoundCompleted, promptTokens, videoEnded,
+    fullLengthEnd: fullLengthWindow ? windowEnd : undefined };
+}
+
+export function transcriptGaps(
+  blocks: readonly TranscriptBlock[],
+  windowSeconds: number,
+  fullLengthEnd = 0,
+): TranscriptGap[] {
+  const gaps: TranscriptGap[] = [];
+  let covered = 0;
+  for (const block of blocks) {
+    if (block.start - covered >= windowSeconds / 4) gaps.push({ start: covered, end: block.start });
+    covered = Math.max(covered, block.end);
+  }
+  if (fullLengthEnd - covered >= windowSeconds / 4) gaps.push({ start: covered, end: fullLengthEnd });
+  return gaps;
 }
 
 export async function transcribeVideo(videoId: string, deps: TranscribeDeps): Promise<Transcript> {
@@ -608,15 +656,19 @@ export async function transcribeVideo(videoId: string, deps: TranscribeDeps): Pr
   // window is itself short or the response carried no usage metadata
   // there is no reference and the coverage rules below decide alone.
   let fullWindowTokens: number | undefined;
+  let fullLengthEnd = 0;
+  let recoveredWindows = 0;
 
   const result = (): Transcript => {
     assertOrderedEnds(blocks);
+    const gaps = transcriptGaps(blocks, windowSeconds, fullLengthEnd);
     return {
       video_id: videoId,
       source_url: videoUrl,
       language,
       blocks,
       source: 'gemini',
+      ...(gaps.length ? { gaps } : {}),
     };
   };
 
@@ -631,8 +683,13 @@ export async function transcribeVideo(videoId: string, deps: TranscribeDeps): Pr
       blocks.at(-1)?.end,
       lastRoundCompleted,
       fullWindowTokens,
+      recoveredWindows < 10,
     );
+    if (out.fullLengthEnd !== undefined) {
+      fullLengthEnd = Math.max(fullLengthEnd, out.fullLengthEnd);
+    }
 
+    if (out.recoveredEmptyWindow) recoveredWindows++;
     if (out.language !== 'unknown') language = out.language;
     blocks.push(...out.blocks);
     lastRoundCompleted = out.lastRoundCompleted;
@@ -644,12 +701,8 @@ export async function transcribeVideo(videoId: string, deps: TranscribeDeps): Pr
       }
       return result();
     }
-    // A window recorded as silence contributes no coverage, but its full
-    // bill proves the video runs through the whole window: once that
-    // proven reach crosses the length limit the video is too long. This
-    // is also what bounds the loop when the model reports silence without
-    // end — coverage alone cannot grow to meet the bound.
-    if (out.blocks.length === 0 && windowStart + windowSeconds > maxVideoSeconds) {
+    // Proven reach bounds even a run whose empty answers add no blocks.
+    if (out.blocks.length === 0 && out.fullLengthEnd !== undefined && out.fullLengthEnd > maxVideoSeconds) {
       throw new TranscriptError('video_too_long', 'video exceeds the length limit');
     }
     // Coverage past the length limit rejects the video even when the
@@ -727,7 +780,7 @@ export async function transcribeYouTube(videoId: string, deps: TranscribeDeps): 
     }
   }
   const transcript = await transcribeVideo(videoId, deps);
-  await writeCachedTranscript(
+  if (!transcript.gaps?.length) await writeCachedTranscript(
     deps.cacheDir,
     transcript,
     deps.model,

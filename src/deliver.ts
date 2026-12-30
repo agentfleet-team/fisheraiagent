@@ -90,6 +90,7 @@ function renderDelivery(
     `Transcript: ${transcript.source_url}`,
     `Language: ${transcript.language} — ${formatDuration(covered)} covered`,
   ];
+  if (transcript.gaps?.length) head.push(`Ranges without text: ${transcript.gaps.length}`);
   const excerptLines: string[] = [];
   for (const block of transcript.blocks.slice(0, FIRST_LINES)) {
     const text = block.text.replace(/\s+/g, ' ').trim();

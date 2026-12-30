@@ -955,3 +955,26 @@ test('loadTenantsFile rejects bad shapes with invalid_config', () => {
   writeFileSync(file, JSON.stringify({ tenants: [{ id: 'x', gemini_key_env: '  ' }] }));
   assert.throws(() => loadTenantsFile(file), /gemini_key_env/);
 });
+
+test('gaps A6: saved txt md and srt put the marker at its video range', () => {
+  // Producer shape: src/transcribe.ts result() lines 667-678 and transcriptGaps() lines 634-646.
+  const transcript = { video_id: VIDEO_A, source_url: 'https://youtu.be/hWe-j78vNpc', language: 'en',
+    source: 'gemini' as const,
+    blocks: [{ start: 0, end: 8, text: 'before.' }, { start: 40, end: 48, text: 'after.' }],
+    gaps: [{ start: 8, end: 40 }] };
+  const marker = 'No text for this part: no speech was found, or the model gave no answer.';
+  for (const extension of ['.txt', '.md', '.srt'] as const) {
+    const result = renderTranscriptFile(transcript, META, extension, FIXED_NOW);
+    assert.ok(result.indexOf('before.') < result.indexOf(marker));
+    assert.ok(result.indexOf(marker) < result.indexOf('after.'));
+    assert.ok(result.includes(extension === '.srt' ? '00:00:08,000 --> 00:00:40,000' : '[0:08 - 0:40]'));
+    const { gaps, ...normal } = transcript;
+    const original = renderTranscriptFile(normal, META, extension, FIXED_NOW);
+    const expected = {
+      '.md': `# My Great Video!\n\n- Channel: Test Channel\n- Source: [${transcript.source_url}](${transcript.source_url})\n- Captured: 2026-11-22\n- Language: en\n- Covered: 0:48\n\n**[0:00]** before.\n\n**[0:40]** after.\n`,
+      '.txt': `Title: My Great Video!\nChannel: Test Channel\nSource: ${transcript.source_url}\nCaptured: 2026-11-22\n\n[0:00] before.\n[0:40] after.\n`,
+      '.srt': `Title: My Great Video!\nChannel: Test Channel\nSource: ${transcript.source_url}\nCaptured: 2026-11-22\n\n1\n00:00:00,000 --> 00:00:08,000\nbefore.\n\n2\n00:00:40,000 --> 00:00:48,000\nafter.\n`,
+    };
+    assert.equal(original, expected[extension]);
+  }
+});

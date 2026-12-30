@@ -712,3 +712,19 @@ test('format helpers: duration and srt timestamps', () => {
   assert.match(srt, /1\n00:00:00,000 --> 00:00:01,500\nhello/);
   assert.match(srt, /2\n00:00:01,500 --> 00:00:03,000\nworld/);
 });
+
+test('gaps A6: Discord text and subtitle markers sit between the adjacent blocks', async () => {
+  const { transcriptToTxt } = await import('../src/bot/format.js');
+  // Producer shape: src/transcribe.ts result() lines 667-678 and transcriptGaps() lines 634-646.
+  const transcript = {
+    video_id: VIDEO_ID, source_url: VIDEO_URL, language: 'en', source: 'gemini' as const,
+    blocks: [{ start: 0, end: 8, text: 'before.' }, { start: 40, end: 48, text: 'after.' }],
+    gaps: [{ start: 8, end: 40 }],
+  };
+  const marker = 'No text for this part: no speech was found, or the model gave no answer.';
+  assert.equal(transcriptToTxt(transcript), `Transcript: ${VIDEO_URL}\nLanguage: en\n\n[0:00] before.\n[0:08 - 0:40] ${marker}\n[0:40] after.\n`);
+  assert.equal(transcriptToSrt(transcript), `1\n00:00:00,000 --> 00:00:08,000\nbefore.\n\n2\n00:00:08,000 --> 00:00:40,000\n${marker}\n\n3\n00:00:40,000 --> 00:00:48,000\nafter.\n`);
+  const { gaps, ...normal } = transcript;
+  assert.equal(transcriptToTxt(normal), `Transcript: ${VIDEO_URL}\nLanguage: en\n\n[0:00] before.\n[0:40] after.\n`);
+  assert.equal(transcriptToSrt(normal), '1\n00:00:00,000 --> 00:00:08,000\nbefore.\n\n2\n00:00:40,000 --> 00:00:48,000\nafter.\n');
+});

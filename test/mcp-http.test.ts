@@ -745,3 +745,34 @@ test('transcript discovery: absent routes grants all tools and a cross-scope sha
   assert.equal((await response.json()).error.code, 'unauthorized');
   assert.deepEqual(ambiguous.keys, []);
 });
+
+test('gaps A8 entry: remote get_transcript parts preserve gaps through the real packaged service', async (t) => {
+  const f = await transcriptFixture(t, {
+    tenantsJson: JSON.stringify({ tenants: [{ ...otherTenant, routes: ['jobs'], gemini_key_env: TRANSCRIPT_KEY_ENV }] }),
+    captionReader: async () => ({ kind: 'none' }),
+    callerFactory: () => async (req) => {
+      assert.equal(req.videoUrl, 'https://www.youtube.com/watch?v=hWe-j78vNpc');
+      assert.equal(typeof req.prompt, 'string');
+      const start = req.startOffsetSeconds ?? 0;
+      return { text: start < 240 ? `LANGUAGE: en\n[0 - 8] ${'字'.repeat(4000)}.` : 'LANGUAGE: en', status: 'completed' };
+    },
+  });
+  const client = await f.connect(OTHER_TOKEN);
+  const submitted = await transcriptTool(client, 'submit_transcript', { url: VIDEO_URL });
+  let part = await settledTranscript(client, submitted.json.job_id);
+  let joined = '';
+  let parts = 0;
+  for (;;) {
+    assert.equal(part.isError, false);
+    joined += part.json.transcript_json;
+    parts++;
+    if (part.json.next_position === null) break;
+    part = await transcriptTool(client, 'get_transcript', { job_id: submitted.json.job_id, position: part.json.next_position });
+  }
+  assert.ok(parts > 1);
+  assert.deepEqual(JSON.parse(joined).gaps, [{ start: 8, end: f.config.windowSeconds }]);
+  const schema = readFileSync(new URL('../openapi.yaml', import.meta.url), 'utf8')
+    .split('    Transcript:\n')[1].split('    TranscriptBlock:\n')[0];
+  assert.match(schema, /        gaps:\n          type: array/);
+  assert.doesNotMatch(schema.split('      properties:')[0], /gaps/);
+});

@@ -296,6 +296,104 @@
           "name": "transcript discovery: absent routes grants all tools and a cross-scope shared token is ambiguous"
         }
       ]
+    },
+    {
+      "id": "transcript-named-gaps",
+      "source": "agentfleet-team/fisheraiagent#347 AC8",
+      "tests": [
+        {
+          "file": "test/transcribe.test.ts",
+          "name": "gaps A1: four clips recover a full empty window in order at video times"
+        },
+        {
+          "file": "test/transcribe.test.ts",
+          "name": "gaps A2: failed malformed and empty clips leave gaps beside the good clip without retry"
+        },
+        {
+          "file": "test/transcribe.test.ts",
+          "name": "gaps A3: only ten of eleven empty windows get clips and all missing ranges are named"
+        },
+        {
+          "file": "test/transcribe.test.ts",
+          "name": "gaps A2: an over-limit block in a clip keeps the text of that clip"
+        },
+        {
+          "file": "test/transcribe.test.ts",
+          "name": "gaps A2: a clip accepts the same blocks as a normal window for each answer shape"
+        },
+        {
+          "file": "test/transcribe.test.ts",
+          "name": "gaps A2: a nested block in a clip does not fail the job"
+        },
+        {
+          "file": "test/transcribe.test.ts",
+          "name": "gaps N-a: a full-length window with text below the cap returns the transcript"
+        },
+        {
+          "file": "test/transcribe.test.ts",
+          "name": "gaps A4: pure coverage scan names start middle and proved tail but omits short ranges"
+        },
+        {
+          "file": "test/transcribe.test.ts",
+          "name": "gaps A4 entry: an empty continuation leaves an interior gap named from final blocks"
+        },
+        {
+          "file": "test/transcribe.test.ts",
+          "name": "gaps A5: a missing range is never cached and the second request calls the model again"
+        },
+        {
+          "file": "test/cache.test.ts",
+          "name": "gaps A5: the immediately preceding format is a miss under the current default"
+        },
+        {
+          "file": "test/bot.test.ts",
+          "name": "gaps A6: Discord text and subtitle markers sit between the adjacent blocks"
+        },
+        {
+          "file": "test/save.test.ts",
+          "name": "gaps A6: saved txt md and srt put the marker at its video range"
+        },
+        {
+          "file": "test/delivery.test.ts",
+          "name": "gaps A6: delivery counts missing ranges inside the existing limit and retains the attachment marker"
+        },
+        {
+          "file": "test/mcp.test.ts",
+          "name": "gaps A8: the local get_transcript tool returns the producer gaps field"
+        },
+        {
+          "file": "test/mcp-http.test.ts",
+          "name": "gaps A8 entry: remote get_transcript parts preserve gaps through the real packaged service"
+        },
+        {
+          "file": "test/gemini.test.ts",
+          "name": "gaps transport: a recovery clip disables the real caller media retry"
+        },
+        {
+          "file": "test/digest.test.ts",
+          "name": "gaps consumer: the digest contract accepts a producer transcript with optional gaps"
+        },
+        {
+          "file": "test/web/browser.spec.ts",
+          "name": "gaps A7: list copy and both downloads at 1280px in en-US"
+        },
+        {
+          "file": "test/web/browser.spec.ts",
+          "name": "gaps A7: list copy and both downloads at 390px in en-US"
+        },
+        {
+          "file": "test/web/browser.spec.ts",
+          "name": "gaps A7: list copy and both downloads at 1280px in zh-TW"
+        },
+        {
+          "file": "test/web/browser.spec.ts",
+          "name": "gaps A7: list copy and both downloads at 390px in zh-TW"
+        },
+        {
+          "file": "test/gemini.test.ts",
+          "name": "gaps transport: a recovery clip disables SDK automatic continuation"
+        }
+      ]
     }
   ]
 }

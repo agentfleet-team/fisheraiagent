@@ -113,3 +113,15 @@ No state scrolls sideways at 390 px.
 - `npm run build`, `npm test` and `npm run test:web` pass with no test edits.
 - `npm run check:design` exits 0 with zero findings on `web/`.
 - The CI design step is a gate: exit 2 fails the job.
+
+## Missing transcript ranges (#347)
+
+A gap appears between its adjacent transcript rows, with its start and end in
+video time. The fixed marker uses the browser language in the list, clipboard
+text and both downloads. The subtitle marker is one cue over the whole range.
+Secondary text uses `--ink-2`; the marker words carry the meaning. Existing
+rows without gaps keep their output. Tests cover both languages at 1280 and
+390 px, including downloads and the timestamp gutter.
+
+Refactoring: Introduce Special Case. Owner: `principle-model-the-domain` and
+`principle-prove-it-works`.

@@ -185,7 +185,7 @@ export function createMcpServer(deps: McpDeps = {}): McpServer {
     {
       title: 'Get YouTube transcript',
       description:
-        "Return the full timed transcript of a YouTube video as the same JSON document the fisheraiagent CLI prints ({video_id, source_url, language, blocks[]}). Gemini is the transcription engine; the caller's own GEMINI_API_KEY is used for the call and is never logged, stored or returned. With FISHERAIAGENT_URL set the job runs on that fisheraiagent service; without it, transcription runs in-process (CACHE_DIR, GEMINI_MODEL, MAX_BLOCK_SECONDS apply). max_block_seconds applies only to the in-process mode. On failure the result is an error whose text is a fixed {\"error\":{\"code\",\"message\"}} document.",
+        "Return the full timed transcript of a YouTube video as the same JSON document the fisheraiagent CLI prints ({video_id, source_url, language, blocks[], optional gaps[{start,end}]}). Gemini is the transcription engine; the caller's own GEMINI_API_KEY is used for the call and is never logged, stored or returned. With FISHERAIAGENT_URL set the job runs on that fisheraiagent service; without it, transcription runs in-process (CACHE_DIR, GEMINI_MODEL, MAX_BLOCK_SECONDS apply). max_block_seconds applies only to the in-process mode. On failure the result is an error whose text is a fixed {\"error\":{\"code\",\"message\"}} document.",
       inputSchema: {
         url: z.string().describe('A YouTube watch/share URL or an 11-character video id.'),
         max_block_seconds: z

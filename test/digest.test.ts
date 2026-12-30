@@ -1137,3 +1137,11 @@ test('F1: the fit does nothing when it cannot reach the max under its rules', ()
   assert.equal(fitModelOutput(withSentences(2600), 0, 2400, 2850), undefined);
   assert.equal(fitModelOutput('not json', 0, 2400, 2850), undefined);
 });
+
+test('gaps consumer: the digest contract accepts a producer transcript with optional gaps', () => {
+  const input = JSON.parse(fixture('request.json'));
+  input.sources[0].transcript.gaps = [{ start: 8, end: 40 }];
+  const parsed = parseEpisodeRequest(input);
+  assert.ok(parsed);
+  assert.deepEqual(parsed.sources[0].transcript.blocks, input.sources[0].transcript.blocks);
+});

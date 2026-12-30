@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { chromium, type Browser, type BrowserContext, type Page, type Request } from 'playwright-core';
@@ -31,7 +30,7 @@ const KEY_FORBIDDEN = 'WEB-TEST-KEY-FORBIDDEN-zz44';
 const KEY_OFFLINE = 'WEB-TEST-KEY-OFFLINE-zz55';
 const GEMINI_HOST = 'https://generativelanguage.googleapis.com';
 const LS_KEY = 'geminiApiKey';
-const SHOTS = fileURLToPath(new URL('./out/', import.meta.url));
+const SHOTS = mkdtempSync(join(tmpdir(), 'fa-web-shots-'));
 
 const calls: { apiKey: string; req: GeminiVideoRequest }[] = [];
 const logs: string[] = [];
@@ -111,7 +110,7 @@ before(async () => {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   mkdirSync(SHOTS, { recursive: true });
-  browser = await chromium.launch();
+  browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL });
 });
 
 after(async () => {
@@ -578,3 +577,60 @@ test('C14: the page loads its assets at build-versioned URLs', async () => {
     await page.context().close();
   }
 });
+
+for (const locale of ['en-US', 'zh-TW']) for (const width of [1280, 390]) {
+  test(`gaps A7: list copy and both downloads at ${width}px in ${locale}`, async () => {
+    const { page } = await newPage({ locale, width });
+    try {
+      // Producer shape: src/transcribe.ts result() lines 667-678 and transcriptGaps() lines 634-646.
+      const result = { video_id: VIDEO_OK, source_url: `https://www.youtube.com/watch?v=${VIDEO_OK}`,
+        language: 'en', source: 'gemini',
+        blocks: [{ start: 0, end: 8, text: 'before.' }, { start: 40, end: 48, text: 'after.' }],
+        gaps: [{ start: 8, end: 40 }] };
+      const fixtureResponse = (method: string, path: string, body: unknown) => {
+        if (path === '/v1/jobs' && method === 'POST' &&
+            JSON.stringify(body) === JSON.stringify({ url: `https://youtu.be/${VIDEO_OK}` })) {
+          return { status: 202, json: { job_id: 'gap-fixture' } };
+        }
+        if (path === '/v1/jobs/gap-fixture' && method === 'GET' && body === null) {
+          return { status: 200, json: { job_id: 'gap-fixture', status: 'done', result } };
+        }
+        throw new Error('stub refusal: invalid transcript job request');
+      };
+      assert.throws(() => fixtureResponse('DELETE', '/v1/jobs', {}), /stub refusal/);
+      assert.throws(() => fixtureResponse('POST', '/v1/jobs', { url: 'invalid', extra: true }), /stub refusal/);
+      await page.route('**/v1/jobs**', async (route) => {
+        const request = route.request();
+        return route.fulfill(fixtureResponse(request.method(), new URL(request.url()).pathname,
+          request.postData() ? request.postDataJSON() : null));
+      });
+      await page.goto(`${base}/`);
+      await storeKey(page, KEY_OK);
+      await submitUrl(page, `https://youtu.be/${VIDEO_OK}`);
+      await page.waitForSelector('#blocks li');
+      const marker = locale === 'en-US'
+        ? 'No text for this part: no speech was found, or the model gave no answer.'
+        : '此段沒有文字：可能沒有語音，或模型未提供回答。';
+      const text = await page.locator('#blocks li').allTextContents();
+      assert.equal(text.length, 3);
+      assert.equal(text[1], `[0:08 - 0:40]${marker}`);
+      assert.match(text[0], /before/);
+      assert.match(text[2], /after/);
+      await page.click('#copy-btn');
+      const expected = `[0:00] before.\n[0:08 - 0:40] ${marker}\n[0:40] after.\n`;
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
+      for (const [button, content] of [
+        ['#download-txt', expected],
+        ['#download-srt', `1\n00:00:00,000 --> 00:00:08,000\nbefore.\n\n2\n00:00:08,000 --> 00:00:40,000\n${marker}\n\n3\n00:00:40,000 --> 00:00:48,000\nafter.\n`],
+      ]) {
+        const [downloaded] = await Promise.all([page.waitForEvent('download'), page.click(button)]);
+        assert.equal(readFileSync((await downloaded.path())!, 'utf8'), content);
+      }
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      const ts = await page.locator('#blocks li').nth(1).locator('.ts').boundingBox();
+      const body = await page.locator('#blocks li').nth(1).locator('span').nth(1).boundingBox();
+      assert.ok(ts && body && ts.x + ts.width <= body.x);
+      await page.screenshot({ path: join(SHOTS, `gaps-${locale}-${width}.png`), fullPage: true });
+    } finally { await page.context().close(); }
+  });
+}
