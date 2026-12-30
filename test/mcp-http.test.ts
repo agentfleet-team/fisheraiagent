@@ -2,6 +2,14 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadServiceConfig } from '../src/config.js';
+import { captionsTranscript, type CaptionRead } from '../src/captions.js';
+import { TranscriptError } from '../src/errors.js';
+import { TRANSCRIPT_FORMAT_VERSION, writeCachedTranscript } from '../src/cache.js';
+import type { ServiceOptions } from '../src/service.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { X_READ_LINK_MAX } from '../src/mcp-x-read.js';
@@ -21,7 +29,7 @@ const LINK = 'https://x.com/acct/status/1003';
 const SECRET_TEXT = 'fixture-mcp-http-secret-text';
 
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
-const tenant = { id: 'reader', caller: { token_sha256: digest(TOKEN) } };
+const tenant = { id: 'reader', caller: { token_sha256: digest(TOKEN) }, routes: ['x_read'] };
 const otherTenant = { id: 'other', caller: { token_sha256: digest(OTHER_TOKEN) } };
 const messagesOnly = { id: 'messages-only', caller: { token_sha256: digest(MESSAGES_TOKEN) }, routes: ['messages'] };
 
@@ -86,6 +94,7 @@ async function fixture(
   t: import('node:test').TestContext,
   tenants: unknown[] = [tenant, otherTenant, messagesOnly],
   tenantsJson?: string,
+  overrides: Partial<ServiceOptions> = {},
 ) {
   const logs: string[] = [];
   let time = 0;
@@ -99,6 +108,7 @@ async function fixture(
     xReadClient: client,
     now: () => new Date(time),
     log: (line) => logs.push(line),
+    ...overrides,
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -442,4 +452,296 @@ test('the request log line has the route name and no token or link text', async 
   for (const secret of [TOKEN, 'wrong', LINK, '1003', 'acct', SECRET_TEXT]) {
     assert.equal(leaks(f.logs, secret), false, secret);
   }
+});
+
+const VIDEO_URL = 'https://youtu.be/hWe-j78vNpc';
+const TRANSCRIPT_KEY = 'fixture-transcript-key';
+const TRANSCRIPT_KEY_ENV = 'FISHER_TEST_MCP_TRANSCRIPT_KEY';
+// CaptionRead is the src/captions.ts reader union (lines 33-37).
+// captionsTranscript (lines 107-119) produces the exact stored transcript.
+const MANUAL_READ: Extract<CaptionRead, { kind: 'manual' | 'auto' }> = {
+  kind: 'manual', language: 'en', durationSeconds: 4,
+  cues: [{ start: 0, end: 4, text: 'A complete transcript.' }],
+};
+
+async function transcriptFixture(t: import('node:test').TestContext, overrides: Partial<ServiceOptions> = {}) {
+  const cacheDir = mkdtempSync(join(tmpdir(), 'mcp-transcript-'));
+  t.after(() => rmSync(cacheDir, { recursive: true, force: true }));
+  const config = loadServiceConfig({ CACHE_DIR: cacheDir });
+  const packaged = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(config.model, packaged.config.geminiModel);
+  process.env[TRANSCRIPT_KEY_ENV] = TRANSCRIPT_KEY;
+  t.after(() => { delete process.env[TRANSCRIPT_KEY_ENV]; });
+  const keys: string[] = [];
+  const reads: string[] = [];
+  const f = await fixture(t, [tenant, {
+    ...otherTenant, routes: ['jobs'], gemini_key_env: TRANSCRIPT_KEY_ENV,
+    limits: { jobs_per_hour: 2, max_video_seconds: 10 },
+  }, messagesOnly], undefined, {
+    model: config.model, maxBlockSeconds: config.maxBlockSeconds,
+    windowSeconds: config.windowSeconds, defaultMaxVideoSeconds: config.maxVideoSeconds,
+    maxConcurrentJobsPerClient: config.maxConcurrentJobsPerClient,
+    maxJobsPerHourPerClient: config.maxJobsPerHourPerClient,
+    trustedProxies: config.trustedProxyIps, cacheDir,
+    callerFactory: (key) => {
+      assert.equal(key, TRANSCRIPT_KEY);
+      keys.push(key);
+      return async () => { throw new Error('caption jobs must never invoke a model'); };
+    },
+    captionReader: async (videoId) => {
+      assert.match(videoId, /^[A-Za-z0-9_-]{11}$/);
+      reads.push(videoId);
+      return structuredClone(MANUAL_READ);
+    },
+    ...overrides,
+  });
+  return { ...f, keys, reads, cacheDir, config };
+}
+
+async function transcriptTool(mcp: Client, name: string, args: Record<string, unknown>) {
+  const result = await mcp.callTool({ name, arguments: args });
+  const content = result.content as { type: string; text: string }[];
+  assert.equal(content.length, 1);
+  assert.equal(content[0].type, 'text');
+  assert.ok(content[0].text.startsWith('{'), content[0].text);
+  return { isError: result.isError === true, json: JSON.parse(content[0].text) };
+}
+
+async function settledTranscript(mcp: Client, job_id: string) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const result = await transcriptTool(mcp, 'get_transcript', { job_id });
+    if (result.json.status !== 'queued' && result.json.status !== 'running') return result;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  assert.fail('transcript job did not settle');
+}
+
+test('transcript A1: scoped caller submits and reads through the real handler with packaged config and cache', async (t) => {
+  const f = await transcriptFixture(t);
+  const mcp = await f.connect(OTHER_TOKEN);
+  assert.deepEqual((await mcp.listTools()).tools.map((tool) => tool.name), ['submit_transcript', 'get_transcript']);
+  const submitted = await transcriptTool(mcp, 'submit_transcript', { url: VIDEO_URL });
+  assert.equal(submitted.isError, false);
+  assert.match(submitted.json.job_id, /^[a-f0-9-]{36}$/);
+  const result = await settledTranscript(mcp, submitted.json.job_id);
+  assert.equal(result.isError, false);
+  assert.equal(result.json.status, 'done');
+  assert.equal(result.json.next_position, null);
+  assert.deepEqual(JSON.parse(result.json.transcript_json), captionsTranscript('hWe-j78vNpc', MANUAL_READ, 8));
+  assert.deepEqual(f.keys, [TRANSCRIPT_KEY]);
+  assert.deepEqual(f.reads, ['hWe-j78vNpc']);
+  const httpView = await fetch(`${f.base}/v1/jobs/${submitted.json.job_id}`);
+  assert.deepEqual((await httpView.json()).result, JSON.parse(result.json.transcript_json));
+  // Cache records are written by src/cache.ts writeCachedTranscript (lines 61-78).
+  const cached = { ...captionsTranscript('hWe-j78vNpc', MANUAL_READ, 8), source: 'gemini' as const };
+  await writeCachedTranscript(f.cacheDir, cached, f.config.model, 8, f.config.windowSeconds, TRANSCRIPT_FORMAT_VERSION);
+  const repeated = await transcriptTool(mcp, 'submit_transcript', { url: VIDEO_URL });
+  assert.deepEqual(JSON.parse((await settledTranscript(mcp, repeated.json.job_id)).json.transcript_json), cached);
+  assert.deepEqual(f.reads, ['hWe-j78vNpc']);
+});
+
+test('transcript A2: X-only scope hides and refuses both job tools before starting a job', async (t) => {
+  const f = await transcriptFixture(t);
+  const mcp = await f.connect();
+  assert.deepEqual((await mcp.listTools()).tools.map((tool) => tool.name), ['read_x_post']);
+  for (const [name, args] of [
+    ['submit_transcript', { url: VIDEO_URL }],
+    ['get_transcript', { job_id: 'unknown' }],
+  ] as const) {
+    const refused = await mcp.callTool({ name, arguments: args });
+    assert.equal(refused.isError, true);
+    assert.match(JSON.stringify(refused.content), /not found/i);
+  }
+  assert.deepEqual(f.keys, []);
+  assert.deepEqual(f.reads, []);
+});
+
+test('transcript A3: another tenant and an unknown or HTTP-created job all return not_found', async (t) => {
+  const f = await transcriptFixture(t, {
+    tenantsJson: JSON.stringify({ tenants: [
+      { ...tenant, routes: ['jobs'], gemini_key_env: TRANSCRIPT_KEY_ENV },
+      { ...otherTenant, routes: ['jobs'], gemini_key_env: TRANSCRIPT_KEY_ENV },
+    ] }),
+  });
+  const owner = await f.connect(OTHER_TOKEN);
+  const other = await f.connect(TOKEN);
+  const submitted = await transcriptTool(owner, 'submit_transcript', { url: VIDEO_URL });
+  assert.equal((await settledTranscript(owner, submitted.json.job_id)).json.status, 'done');
+  const denied = await transcriptTool(other, 'get_transcript', { job_id: submitted.json.job_id });
+  const absent = await transcriptTool(other, 'get_transcript', { job_id: 'unknown' });
+  assert.equal(denied.isError, true);
+  assert.equal(denied.json.error.code, 'not_found');
+  assert.deepEqual(denied, absent);
+  const httpJob = await fetch(`${f.base}/v1/jobs`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${OTHER_TOKEN}` },
+    body: JSON.stringify({ url: VIDEO_URL, tenant: 'other' }),
+  });
+  assert.equal(httpJob.status, 202);
+  const httpId = (await httpJob.json()).job_id;
+  assert.deepEqual(await transcriptTool(owner, 'get_transcript', { job_id: httpId }), absent);
+  const restarted = await transcriptFixture(t);
+  assert.deepEqual(await transcriptTool(await restarted.connect(OTHER_TOKEN), 'get_transcript', { job_id: submitted.json.job_id }), absent);
+});
+
+test('transcript A4: bounded parts reassemble the original JSON even for one oversized Unicode block', async (t) => {
+  const read = structuredClone(MANUAL_READ);
+  read.cues[0].text = '中文🎧\n"\\'.repeat(6000);
+  const f = await transcriptFixture(t, { captionReader: async (id) => {
+    assert.equal(id, 'hWe-j78vNpc');
+    return read;
+  } });
+  const mcp = await f.connect(OTHER_TOKEN);
+  const submitted = await transcriptTool(mcp, 'submit_transcript', { url: VIDEO_URL });
+  let part = await settledTranscript(mcp, submitted.json.job_id);
+  let joined = '';
+  let parts = 0;
+  for (;;) {
+    assert.equal(part.isError, false);
+    assert.equal(part.json.position, joined.length);
+    assert.ok(part.json.transcript_json.length <= 3000);
+    assert.ok(Buffer.byteLength(JSON.stringify(part.json)) < 50_000);
+    const wire = await f.rawMcp('POST', {
+      ...MCP_HEADERS, authorization: `Bearer ${OTHER_TOKEN}`, 'mcp-protocol-version': '2025-03-26',
+    }, JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: {
+      name: 'get_transcript', arguments: { job_id: submitted.json.job_id, position: part.json.position },
+    } }));
+    assert.equal(wire.status, 200);
+    const wireBody = await wire.text();
+    assert.ok(Buffer.byteLength(wireBody) < 64 * 1024);
+    assert.deepEqual(JSON.parse(JSON.parse(wireBody).result.content[0].text), part.json);
+    joined += part.json.transcript_json;
+    parts++;
+    if (part.json.next_position === null) break;
+    assert.equal(part.json.next_position, joined.length);
+    part = await transcriptTool(mcp, 'get_transcript', { job_id: submitted.json.job_id, position: part.json.next_position });
+  }
+  assert.ok(parts > 1);
+  assert.deepEqual(JSON.parse(joined), captionsTranscript('hWe-j78vNpc', read, 8));
+  const invalid = await transcriptTool(mcp, 'get_transcript', { job_id: submitted.json.job_id, position: joined.length + 1 });
+  assert.equal(invalid.json.error.code, 'invalid_request');
+});
+
+test('transcript limits: HTTP and MCP share tenant hourly allowance and length failures use fixed job errors', async (t) => {
+  const f = await transcriptFixture(t);
+  const mcp = await f.connect(OTHER_TOKEN);
+  const first = await transcriptTool(mcp, 'submit_transcript', { url: VIDEO_URL });
+  await settledTranscript(mcp, first.json.job_id);
+  const http = await fetch(`${f.base}/v1/jobs`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${OTHER_TOKEN}` },
+    body: JSON.stringify({ url: VIDEO_URL, tenant: 'other' }),
+  });
+  assert.equal(http.status, 202);
+  const limited = await transcriptTool(mcp, 'submit_transcript', { url: VIDEO_URL });
+  assert.equal(limited.isError, true);
+  assert.equal(limited.json.error.code, 'rate_limited');
+  const missing = await transcriptFixture(t, { tenantsJson: JSON.stringify({ tenants: [
+    { ...otherTenant, routes: ['jobs'] },
+  ] }) });
+  const noKey = await transcriptTool(await missing.connect(OTHER_TOKEN), 'submit_transcript', { url: VIDEO_URL });
+  assert.equal(noKey.json.error.code, 'missing_key');
+  assert.deepEqual(missing.keys, []);
+  const long = await transcriptFixture(t, { knownDurationSeconds: async (id) => {
+    assert.equal(id, 'hWe-j78vNpc');
+    return 11;
+  } });
+  const longClient = await long.connect(OTHER_TOKEN);
+  const longJob = await transcriptTool(longClient, 'submit_transcript', { url: VIDEO_URL });
+  const failed = await settledTranscript(longClient, longJob.json.job_id);
+  assert.equal(failed.isError, true);
+  assert.equal(failed.json.error.code, 'video_too_long');
+  assert.deepEqual(long.keys, []);
+});
+
+test('transcript boundary: malformed arguments and a bad URL refuse before any work', async (t) => {
+  const f = await transcriptFixture(t);
+  const mcp = await f.connect(OTHER_TOKEN);
+  const cases: [string, Record<string, unknown>][] = [
+    ['submit_transcript', {}], ['submit_transcript', { url: 5 }],
+    ['submit_transcript', { url: '' }], ['submit_transcript', { url: VIDEO_URL, tenant: 'reader' }],
+    ['submit_transcript', { url: VIDEO_URL, api_key: TRANSCRIPT_KEY }],
+    ['get_transcript', {}], ['get_transcript', { job_id: 4 }],
+    ['get_transcript', { job_id: '' }], ['get_transcript', { job_id: 'unknown', position: -1 }],
+    ['get_transcript', { job_id: 'unknown', position: 0.5 }],
+    ['get_transcript', { job_id: 'unknown', position: '1' }],
+    ['get_transcript', { job_id: 'unknown', position: Number.MAX_SAFE_INTEGER + 1 }],
+  ];
+  for (const [name, args] of cases) {
+    const result = await mcp.callTool({ name, arguments: args });
+    assert.equal(result.isError, true, JSON.stringify(args));
+  }
+  const badUrl = await transcriptTool(mcp, 'submit_transcript', { url: 'https://example.com/video' });
+  assert.equal(badUrl.json.error.code, 'invalid_url');
+  assert.deepEqual(f.keys, []);
+  assert.deepEqual(f.reads, []);
+});
+
+test('transcript failure: raw provider text and credentials cannot reach results or logs', async (t) => {
+  const f = await transcriptFixture(t, { knownDurationSeconds: async (id) => {
+    assert.match(id, /^[A-Za-z0-9_-]{11}$/);
+    if (id === 'hWe-j78vNpc') throw new TranscriptError('upstream_rejected', SECRET_TEXT);
+    return undefined;
+  } });
+  for (const secret of [SECRET_TEXT, TRANSCRIPT_KEY, OTHER_TOKEN]) assert.equal(leaks([secret], secret), true);
+  const mcp = await f.connect(OTHER_TOKEN);
+  const submitted = await transcriptTool(mcp, 'submit_transcript', { url: VIDEO_URL });
+  const result = await settledTranscript(mcp, submitted.json.job_id);
+  assert.equal(result.isError, true);
+  assert.equal(result.json.error.code, 'upstream_rejected');
+  const neighbour = await transcriptTool(mcp, 'submit_transcript', { url: 'https://youtu.be/dQw4w9WgXcQ' });
+  const good = await settledTranscript(mcp, neighbour.json.job_id);
+  assert.equal(good.isError, false);
+  assert.equal(JSON.parse(good.json.transcript_json).video_id, 'dQw4w9WgXcQ');
+  for (const secret of [SECRET_TEXT, TRANSCRIPT_KEY, OTHER_TOKEN]) {
+    assert.equal(leaks([...f.logs, JSON.stringify(result)], secret), false);
+  }
+});
+
+
+test('transcript pending: client concurrency is shared with HTTP and released at settlement', async (t) => {
+  let release!: () => void;
+  const waiting = new Promise<void>((resolve) => { release = resolve; });
+  t.after(() => release());
+  const f = await transcriptFixture(t, {
+    maxConcurrentJobsPerClient: 1,
+    captionReader: async (id) => {
+      assert.equal(id, 'hWe-j78vNpc');
+      await waiting;
+      return structuredClone(MANUAL_READ);
+    },
+  });
+  const mcp = await f.connect(OTHER_TOKEN);
+  const first = await transcriptTool(mcp, 'submit_transcript', { url: VIDEO_URL });
+  const pending = await transcriptTool(mcp, 'get_transcript', { job_id: first.json.job_id });
+  assert.equal(pending.isError, false);
+  assert.ok(['queued', 'running'].includes(pending.json.status));
+  assert.equal(pending.json.transcript_json, undefined);
+  assert.equal((await transcriptTool(mcp, 'get_transcript', { job_id: first.json.job_id, position: 1 })).json.error.code, 'invalid_request');
+  const limited = await transcriptTool(mcp, 'submit_transcript', { url: VIDEO_URL });
+  assert.equal(limited.json.error.code, 'rate_limited');
+  const http = await fetch(`${f.base}/v1/jobs`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${OTHER_TOKEN}` },
+    body: JSON.stringify({ url: VIDEO_URL, tenant: 'other' }),
+  });
+  assert.equal(http.status, 429);
+  release();
+  assert.equal((await settledTranscript(mcp, first.json.job_id)).json.status, 'done');
+  const second = await transcriptTool(mcp, 'submit_transcript', { url: VIDEO_URL });
+  assert.equal(second.isError, false);
+  assert.equal((await settledTranscript(mcp, second.json.job_id)).json.status, 'done');
+});
+
+test('transcript discovery: absent routes grants all tools and a cross-scope shared token is ambiguous', async (t) => {
+  const f = await transcriptFixture(t, {
+    tenantsJson: JSON.stringify({ tenants: [{ ...otherTenant, gemini_key_env: TRANSCRIPT_KEY_ENV }] }),
+  });
+  const mcp = await f.connect(OTHER_TOKEN);
+  assert.deepEqual((await mcp.listTools()).tools.map((tool) => tool.name), ['read_x_post', 'submit_transcript', 'get_transcript']);
+  const ambiguous = await transcriptFixture(t, { tenantsJson: JSON.stringify({ tenants: [
+    { ...tenant, routes: ['x_read'] },
+    { ...otherTenant, caller: tenant.caller, routes: ['jobs'] },
+  ] }) });
+  const response = await ambiguous.rawMcp('POST', { ...MCP_HEADERS, authorization: `Bearer ${TOKEN}` }, INIT_BODY);
+  assert.equal(response.status, 401);
+  assert.equal((await response.json()).error.code, 'unauthorized');
+  assert.deepEqual(ambiguous.keys, []);
 });
