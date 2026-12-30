@@ -428,21 +428,18 @@ async function transcribeWindow(
   // media: it can hold silence but it can never be the end of the video.
   let fullLengthWindow = false;
 
-  // Clip-relative block times shifted into video time and clamped at the
-  // window end; a block the clamp drops is counted once on the log with
-  // the window start, never with its text.
-  const shiftAndLog = (o: RoundResult): TranscriptBlock[] => {
-    const kept = shiftClipBlocks(o.blocks, clipStart, windowEnd);
-    const dropped = o.blocks.length - kept.length;
+  const acceptClipBlocks = (incoming: TranscriptBlock[], start: number, end: number): number => {
+    const kept = shiftClipBlocks(incoming, start, end);
+    const dropped = incoming.length - kept.length;
     if (dropped > 0) {
       loggerFor(deps.log)('clip_blocks_dropped', { windowStart, count: dropped });
     }
-    return kept;
+    return mergeNewBlocks(blocks, kept);
   };
 
   for (let round = 0; ; round++) {
     let out: RoundResult;
-    let shifted: TranscriptBlock[] = [];
+    let added: number;
     try {
       out = await callRoundChecked(videoId, videoUrl, clipStart, windowEnd, deps, windowStart);
       // A later window billed far under the reference is the tail: the
@@ -468,7 +465,7 @@ async function transcribeWindow(
         });
         out = await callRoundChecked(videoId, videoUrl, clipStart, windowEnd, deps, windowStart, true);
       }
-      shifted = shiftAndLog(out);
+      added = acceptClipBlocks(out.blocks, clipStart, windowEnd);
       if (round === 0) {
         // A window billed at or over the full-window reference is
         // full-length media: the API charged for the whole clip, so the
@@ -481,18 +478,17 @@ async function transcribeWindow(
           fullWindowTokens !== undefined &&
           out.promptTokens !== undefined &&
           out.promptTokens >= fullWindowTokens * TAIL_TOKEN_RATIO;
-        if (fullLengthWindow && shifted.length === 0) {
+        if (fullLengthWindow && added === 0) {
           loggerFor(deps.log)('gemini_extra_call', {
             video: parseVideoId(videoId),
             reason: 'empty_full_window',
             windowStart,
           });
           out = await callRoundChecked(videoId, videoUrl, clipStart, windowEnd, deps, windowStart, false, true);
-          shifted = shiftAndLog(out);
+          added = acceptClipBlocks(out.blocks, clipStart, windowEnd);
         }
-        if (fullLengthWindow && shifted.length === 0 && recoverEmptyWindow) {
+        if (fullLengthWindow && added === 0 && recoverEmptyWindow) {
           const clipSeconds = (windowEnd - windowStart) / 4;
-          const recovered: TranscriptBlock[] = [];
           for (let i = 0; i < 4; i++) {
             const start = windowStart + i * clipSeconds;
             loggerFor(deps.log)('gemini_extra_call', {
@@ -514,14 +510,14 @@ async function transcribeWindow(
                 totalTokens: res.usage?.totalTokenCount,
               });
               const parsed = parseModelOutput(res.text, deps.maxBlockSeconds, { allowEmpty: true, allowOverLimitBlocks: true });
-              recovered.push(...shiftClipBlocks(parsed.blocks, start, start + clipSeconds));
+              acceptClipBlocks(parsed.blocks, start, start + clipSeconds);
               if (parsed.language !== 'unknown') language = parsed.language;
             } catch {
               continue;
             }
           }
           return {
-            blocks: recovered, language, empty: false, lastRoundCompleted: out.status === 'completed',
+            blocks, language, empty: false, lastRoundCompleted: out.status === 'completed',
             promptTokens: out.promptTokens, videoEnded: false, fullLengthEnd: windowEnd, recoveredEmptyWindow: true,
           };
         }
@@ -557,7 +553,6 @@ async function transcribeWindow(
       }
     }
     if (out.language !== 'unknown') language = out.language;
-    const added = mergeNewBlocks(blocks, shifted);
 
     if (out.noMoreContent) {
       // Round 0: the whole window is speechless (or starts past the video
